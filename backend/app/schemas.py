@@ -21,7 +21,11 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     user_id: int
     username: str
+    name: str
+    email: str
+    phone: str | None = None
     role: str
+    status: str
     message: str
     access_token: str
 
@@ -252,3 +256,32 @@ class CodeItem(BaseModel):
     code: str
     name: str
     description: str | None = None
+
+
+class KnowledgeChunkOut(BaseModel):
+    chunk_id: int
+    knowledge_job_id: int
+    document_id: int
+    chunk_no: int
+    page_no: int | None
+    section_title: str | None
+    chunk_text: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PromptOut(BaseModel):
+    prompt_id: int
+    result_type_code: str
+    prompt_title: str
+    prompt_content: str
+    is_active: bool
+
+    model_config = {"from_attributes": True}
+
+
+class PromptUpdate(BaseModel):
+    prompt_title: str | None = None
+    prompt_content: str
+    is_active: bool | None = True

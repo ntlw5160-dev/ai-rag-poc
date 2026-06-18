@@ -8,7 +8,7 @@ from app.auth import hash_password
 from app.config import settings
 from app.database import SessionLocal
 from app.models import User
-from app.routers import analyses, auth, codes, documents, knowledge, projects, results, users
+from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users
 from app.services.file_storage import ensure_upload_dir
 
 
@@ -59,6 +59,7 @@ app.include_router(results.router_results)
 app.include_router(results.router_versions)
 app.include_router(results.router_reanalysis)
 app.include_router(codes.router)
+app.include_router(prompts.router)
 
 
 @app.get("/health")

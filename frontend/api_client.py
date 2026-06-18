@@ -37,10 +37,9 @@ class APIClient:
 
     def login(self, username: str, password: str) -> dict:
         with httpx.Client(timeout=60) as client:
-            data = self._handle(
+            return self._handle(
                 client.post(f"{self.base_url}/auth/login", json={"username": username, "password": password})
             )
-            return data
 
     def logout(self) -> dict:
         with httpx.Client(timeout=30) as client:
@@ -49,6 +48,10 @@ class APIClient:
     def register(self, payload: dict) -> dict:
         with httpx.Client(timeout=30) as client:
             return self._handle(client.post(f"{self.base_url}/users/register", json=payload))
+
+    def get_user(self, user_id: int) -> dict:
+        with httpx.Client(timeout=30) as client:
+            return self._handle(client.get(f"{self.base_url}/users/{user_id}", headers=self._headers()))
 
     def list_users(self, **params) -> list:
         with httpx.Client(timeout=30) as client:
@@ -79,16 +82,6 @@ class APIClient:
         with httpx.Client(timeout=30) as client:
             return self._handle(client.get(f"{self.base_url}/projects", params=params, headers=self._headers()))
 
-    def get_project(self, project_id: int) -> dict:
-        with httpx.Client(timeout=30) as client:
-            return self._handle(client.get(f"{self.base_url}/projects/{project_id}", headers=self._headers()))
-
-    def update_project(self, project_id: int, payload: dict) -> dict:
-        with httpx.Client(timeout=30) as client:
-            return self._handle(
-                client.patch(f"{self.base_url}/projects/{project_id}", json=payload, headers=self._headers())
-            )
-
     def upload_document(self, fields: dict, file_name: str, file_bytes: bytes) -> dict:
         files = {"file": (file_name, file_bytes, "application/pdf")}
         with httpx.Client(timeout=120) as client:
@@ -104,26 +97,12 @@ class APIClient:
         with httpx.Client(timeout=30) as client:
             return self._handle(client.get(f"{self.base_url}/documents/{document_id}", headers=self._headers()))
 
-    def delete_document(self, document_id: int) -> dict:
-        with httpx.Client(timeout=30) as client:
-            return self._handle(client.delete(f"{self.base_url}/documents/{document_id}", headers=self._headers()))
-
     def build_knowledge(self, document_id: int, requested_by: int) -> dict:
         with httpx.Client(timeout=300) as client:
             return self._handle(
                 client.post(
                     f"{self.base_url}/knowledge/build",
                     json={"document_id": document_id, "requested_by": requested_by},
-                    headers=self._headers(),
-                )
-            )
-
-    def rebuild_knowledge(self, document_id: int, requested_by: int, reason: str | None = None) -> dict:
-        with httpx.Client(timeout=300) as client:
-            return self._handle(
-                client.post(
-                    f"{self.base_url}/knowledge/rebuild",
-                    json={"document_id": document_id, "requested_by": requested_by, "reason": reason},
                     headers=self._headers(),
                 )
             )
@@ -136,14 +115,10 @@ class APIClient:
         with httpx.Client(timeout=30) as client:
             return self._handle(client.get(f"{self.base_url}/knowledge/jobs/{job_id}", headers=self._headers()))
 
-    def search_knowledge_test(self, query_text: str, filters: dict | None = None) -> list:
-        with httpx.Client(timeout=60) as client:
+    def list_knowledge_chunks(self, job_id: int) -> list:
+        with httpx.Client(timeout=30) as client:
             return self._handle(
-                client.post(
-                    f"{self.base_url}/knowledge/search-test",
-                    json={"query_text": query_text, "filters": filters or {}},
-                    headers=self._headers(),
-                )
+                client.get(f"{self.base_url}/knowledge/jobs/{job_id}/chunks", headers=self._headers())
             )
 
     def run_analysis(self, document_id: int, requested_by: int, memo: str | None = None) -> dict:
@@ -218,17 +193,19 @@ class APIClient:
                 client.get(f"{self.base_url}/analysis-versions/{analysis_version_id}", headers=self._headers())
             )
 
-    def get_document_types(self) -> list:
-        with httpx.Client(timeout=30) as client:
-            return self._handle(client.get(f"{self.base_url}/codes/document-types", headers=self._headers()))
-
     def get_result_types(self) -> list:
         with httpx.Client(timeout=30) as client:
             return self._handle(client.get(f"{self.base_url}/codes/result-types", headers=self._headers()))
 
-    def get_change_types(self) -> list:
+    def list_prompts(self) -> list:
         with httpx.Client(timeout=30) as client:
-            return self._handle(client.get(f"{self.base_url}/codes/change-types", headers=self._headers()))
+            return self._handle(client.get(f"{self.base_url}/prompts", headers=self._headers()))
+
+    def update_prompt(self, result_type_code: str, payload: dict) -> dict:
+        with httpx.Client(timeout=30) as client:
+            return self._handle(
+                client.patch(f"{self.base_url}/prompts/{result_type_code}", json=payload, headers=self._headers())
+            )
 
 
 api = APIClient()

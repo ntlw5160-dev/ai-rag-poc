@@ -104,24 +104,23 @@ cd "Cursor AI"
 
 ---
 
-## 화면 ↔ API 매핑
+## 화면 ↔ API 매핑 (화면정의서 + API 정의서)
 
-| 화면 | 페이지 | API |
-|------|--------|-----|
-| SCR-001 | 로그인 | POST /auth/login |
-| SCR-002 | 사용자 등록 | POST /users/register |
-| SCR-004 | 사용자 관리 | GET/PATCH /users |
-| SCR-005 | 사업 관리 | /projects |
-| SCR-006 | 문서 등록 | POST /documents/upload |
-| SCR-007 | 문서 목록/상세 | GET/DELETE /documents |
-| SCR-008 | 참고지식 관리 | /knowledge/* |
-| SCR-009 | 지식 검색 테스트 | POST /knowledge/search-test |
-| SCR-010 | RFP 분석 실행 | POST /analyses/run |
-| SCR-011 | 분석 진행 상태 | /analyses/{id}/* |
-| SCR-012 | 분석 결과 조회 | GET /analysis-results |
-| SCR-013 | 분석 결과 수정 | POST /analysis-results/manual-edit |
-| SCR-014 | 재분석 요청 | /reanalysis-requests |
-| SCR-015 | 분석 버전 이력 | /analysis-versions |
+| 화면 | 화면명 | Streamlit | API |
+|------|--------|-----------|-----|
+| SCR-001 | 로그인 | 1_SCR001 | POST /auth/login |
+| SCR-002 | 사용자 등록 | 2_SCR002 | POST /users/register |
+| SCR-003 | 아이디/비밀번호 찾기 | 3_SCR003 | (안내 UI) |
+| SCR-004 | 사용자 정보 수정 | 4_SCR004 | GET/PATCH /users/{id} |
+| SCR-005 | 메인 | 5_SCR005 | /documents/upload, /analyses/run |
+| SCR-006 | 분석결과 | 6_SCR006 | /analysis-results, manual-edit, reanalysis |
+| SCR-007 | 분석결과 조회 | 7_SCR007 | /analysis-versions |
+| SCR-008 | 관리자 | 8_SCR008 | 집계 API 조합 |
+| SCR-009 | 사용자 관리 | 9_SCR009 | GET/PATCH /users |
+| SCR-010 | 사용자 수정(관리자) | 10_SCR010 | GET/PATCH /users/{id} |
+| SCR-011 | 지식관리 | 11_SCR011 | /knowledge/build, /documents/upload |
+| SCR-012 | 지식화 상세 | 12_SCR012 | /knowledge/jobs/{id}/chunks |
+| SCR-013 | 시스템 관리 | 13_SCR013 | GET/PATCH /prompts |
 
 `frontend\.env`:
 

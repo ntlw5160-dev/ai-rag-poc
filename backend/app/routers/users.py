@@ -47,6 +47,16 @@ def list_users(
     return query.order_by(User.created_at.desc()).all()
 
 
+@router.get("/{user_id}", response_model=UserOut)
+def get_user(user_id: int, current: CurrentUser, db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="사용자를 찾을 수 없습니다.")
+    if current.role != "ADMIN" and current.user_id != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="권한이 없습니다.")
+    return user
+
+
 @router.patch("/{user_id}/status", response_model=MessageResponse)
 def update_user_status(user_id: int, payload: UserStatusUpdate, _: AdminUser, db: Session = Depends(get_db)):
     user = db.get(User, user_id)

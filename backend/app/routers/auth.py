@@ -31,7 +31,11 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     return LoginResponse(
         user_id=user.user_id,
         username=user.username,
+        name=user.name,
+        email=user.email,
+        phone=user.phone,
         role=user.role,
+        status=user.status,
         message="로그인 성공",
         access_token=token,
     )

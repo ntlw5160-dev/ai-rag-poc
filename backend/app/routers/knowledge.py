@@ -3,10 +3,11 @@ from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
 from app.database import get_db
-from app.models import KnowledgeJob
+from app.models import KnowledgeChunk, KnowledgeJob
 from app.schemas import (
     ChunkSearchResult,
     KnowledgeBuildRequest,
+    KnowledgeChunkOut,
     KnowledgeJobOut,
     KnowledgeRebuildRequest,
     KnowledgeSearchTestRequest,
@@ -53,6 +54,19 @@ def get_job(knowledge_job_id: int, _: CurrentUser, db: Session = Depends(get_db)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="지식화 작업을 찾을 수 없습니다.")
     return job
+
+
+@router.get("/jobs/{knowledge_job_id}/chunks", response_model=list[KnowledgeChunkOut])
+def list_job_chunks(knowledge_job_id: int, _: CurrentUser, db: Session = Depends(get_db)):
+    job = db.get(KnowledgeJob, knowledge_job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="지식화 작업을 찾을 수 없습니다.")
+    return (
+        db.query(KnowledgeChunk)
+        .filter(KnowledgeChunk.knowledge_job_id == knowledge_job_id)
+        .order_by(KnowledgeChunk.chunk_no)
+        .all()
+    )
 
 
 @router.post("/search-test", response_model=list[ChunkSearchResult])

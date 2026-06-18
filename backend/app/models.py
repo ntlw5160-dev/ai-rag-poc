@@ -168,3 +168,15 @@ class RagSearchLog(Base):
     similarity_score: Mapped[float | None] = mapped_column(Numeric(10, 8))
     rank_no: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SystemPrompt(Base):
+    __tablename__ = "system_prompts"
+    prompt_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    result_type_code: Mapped[str] = mapped_column(String(20), ForeignKey("result_types.result_type_code"), nullable=False)
+    prompt_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    prompt_content: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.user_id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

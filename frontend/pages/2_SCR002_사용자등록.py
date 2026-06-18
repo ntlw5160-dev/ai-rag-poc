@@ -7,16 +7,16 @@ st.set_page_config(page_title="SCR-002 사용자 등록", layout="centered")
 init_session()
 
 st.title("SCR-002 사용자 등록")
-st.caption("API-USER-001 POST /users/register")
+st.caption("신규 사용자가 계정 등록을 신청합니다. · API-USER-001")
 
 with st.form("register_form"):
     username = st.text_input("아이디")
     password = st.text_input("비밀번호", type="password")
     password2 = st.text_input("비밀번호 재입력", type="password")
-    name = st.text_input("이름")
-    email = st.text_input("이메일")
+    name = st.text_input("사용자 이름")
     phone = st.text_input("전화번호")
-    submitted = st.form_submit_button("등록", type="primary")
+    email = st.text_input("이메일")
+    submitted = st.form_submit_button("등록", type="primary", use_container_width=True)
 
 if submitted:
     if password != password2:
@@ -27,6 +27,8 @@ if submitted:
                 {"username": username, "password": password, "name": name, "email": email, "phone": phone}
             )
             st.success(result["message"])
-            st.write(result)
+            st.write(f"user_id: {result['user_id']}, status: {result['status']}")
         except Exception as exc:
             show_api_error(exc)
+
+st.page_link("pages/1_SCR001_로그인.py", label="로그인 페이지로", icon="🔐")
