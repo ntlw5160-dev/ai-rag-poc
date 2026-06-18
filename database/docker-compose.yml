@@ -1,0 +1,25 @@
+# Run on Notebook 3 (10.11.11.13)
+# docker compose up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rfp_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rfp_analysis
+      POSTGRES_USER: rfp_user
+      POSTGRES_PASSWORD: change_me
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./rfp_analysis_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rfp_user -d rfp_analysis"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
