@@ -16,18 +16,26 @@ def register_user(payload: UserRegisterRequest, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="이미 사용 중인 이메일입니다.")
 
-    user = User(
-        username=payload.username,
-        password_hash=hash_password(payload.password),
-        name=payload.name,
-        email=payload.email,
-        phone=payload.phone,
-        role="USER",
-        status="APPROVED",
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
+    try:
+        user = User(
+            username=payload.username,
+            password_hash=hash_password(payload.password),
+            name=payload.name,
+            email=payload.email,
+            phone=payload.phone,
+            role="USER",
+            status="APPROVED",
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"회원가입 저장 실패: {exc}",
+        ) from exc
+
     return UserRegisterResponse(user_id=user.user_id, status=user.status, message="사용자 등록이 완료되었습니다.")
 
 
