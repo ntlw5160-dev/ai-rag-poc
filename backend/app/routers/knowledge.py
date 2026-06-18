@@ -1,0 +1,62 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.auth import CurrentUser
+from app.database import get_db
+from app.models import KnowledgeJob
+from app.schemas import (
+    ChunkSearchResult,
+    KnowledgeBuildRequest,
+    KnowledgeJobOut,
+    KnowledgeRebuildRequest,
+    KnowledgeSearchTestRequest,
+)
+from app.services.knowledge_service import build_knowledge, search_knowledge
+
+router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+@router.post("/build", response_model=KnowledgeJobOut)
+def build(payload: KnowledgeBuildRequest, _: CurrentUser, db: Session = Depends(get_db)):
+    try:
+        return build_knowledge(db, payload.document_id, payload.requested_by)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/rebuild", response_model=KnowledgeJobOut)
+def rebuild(payload: KnowledgeRebuildRequest, _: CurrentUser, db: Session = Depends(get_db)):
+    try:
+        return build_knowledge(db, payload.document_id, payload.requested_by)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/jobs", response_model=list[KnowledgeJobOut])
+def list_jobs(
+    _: CurrentUser,
+    db: Session = Depends(get_db),
+    document_id: int | None = Query(None),
+    status: str | None = Query(None),
+):
+    query = db.query(KnowledgeJob)
+    if document_id:
+        query = query.filter(KnowledgeJob.document_id == document_id)
+    if status:
+        query = query.filter(KnowledgeJob.status == status)
+    return query.order_by(KnowledgeJob.knowledge_job_id.desc()).all()
+
+
+@router.get("/jobs/{knowledge_job_id}", response_model=KnowledgeJobOut)
+def get_job(knowledge_job_id: int, _: CurrentUser, db: Session = Depends(get_db)):
+    job = db.get(KnowledgeJob, knowledge_job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="지식화 작업을 찾을 수 없습니다.")
+    return job
+
+
+@router.post("/search-test", response_model=list[ChunkSearchResult])
+def search_test(payload: KnowledgeSearchTestRequest, _: CurrentUser, db: Session = Depends(get_db)):
+    document_id = (payload.filters or {}).get("document_id")
+    hits = search_knowledge(db, payload.query_text, document_id=document_id)
+    return [ChunkSearchResult(**hit) for hit in hits]

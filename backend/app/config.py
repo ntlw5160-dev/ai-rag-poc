@@ -1,0 +1,17 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "postgresql+psycopg2://rfp_user:change_me@10.11.11.13:5432/rfp_analysis"
+    secret_key: str = "rfp-poc-secret-change-in-production"
+    access_token_expire_minutes: int = 480
+    upload_dir: str = "./storage/uploads"
+    cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
+    ollama_base_url: str = "http://10.11.11.12:11434"
+    ollama_model: str = "qwen3:8b"
+    use_mock_llm: bool = True
+
+
+settings = Settings()

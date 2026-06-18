@@ -1,7 +1,9 @@
 -- =============================================================================
 -- RFP Analysis System - Full PostgreSQL DDL
 -- Database: rfp_analysis | Host: 10.11.11.13:5432
--- Usage:  psql -h 10.11.11.13 -U rfp_user -d rfp_analysis -f rfp_analysis_schema.sql
+-- Usage (Notebook 3 native PostgreSQL):
+--   psql -U postgres -f setup_native.sql
+--   psql -h localhost -U rfp_user -d rfp_analysis -f rfp_analysis_schema.sql
 -- =============================================================================
 
 BEGIN;

@@ -1,0 +1,254 @@
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, EmailStr, Field
+
+
+class MessageResponse(BaseModel):
+    message: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    user_id: int
+    username: str
+    role: str
+    message: str
+    access_token: str
+
+
+class LogoutRequest(BaseModel):
+    user_id: int | None = None
+
+
+class UserRegisterRequest(BaseModel):
+    username: str
+    password: str
+    name: str
+    email: EmailStr
+    phone: str | None = None
+
+
+class UserRegisterResponse(BaseModel):
+    user_id: int
+    status: str
+    message: str
+
+
+class UserOut(BaseModel):
+    user_id: int
+    username: str
+    name: str
+    email: str
+    phone: str | None
+    role: str
+    status: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class UserStatusUpdate(BaseModel):
+    status: str
+    reason: str | None = None
+
+
+class UserUpdate(BaseModel):
+    name: str | None = None
+    email: EmailStr | None = None
+    phone: str | None = None
+    role: str | None = None
+    password: str | None = None
+    status: str | None = None
+
+
+class ProjectCreate(BaseModel):
+    project_name: str
+    description: str | None = None
+    created_by: int
+
+
+class ProjectUpdate(BaseModel):
+    project_name: str | None = None
+    description: str | None = None
+
+
+class ProjectOut(BaseModel):
+    project_id: int
+    project_name: str
+    description: str | None
+    created_by: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ProjectDetailOut(ProjectOut):
+    documents: list["DocumentOut"] = []
+
+
+class DocumentOut(BaseModel):
+    document_id: int
+    document_type_code: str
+    project_id: int
+    title: str
+    original_file_name: str
+    file_path: str
+    file_size: int
+    mime_type: str
+    uploader_id: int
+    uploaded_at: datetime
+    description: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class DocumentUploadResponse(BaseModel):
+    document_id: int
+    message: str
+
+
+class KnowledgeBuildRequest(BaseModel):
+    document_id: int
+    requested_by: int
+
+
+class KnowledgeRebuildRequest(BaseModel):
+    document_id: int
+    requested_by: int
+    reason: str | None = None
+
+
+class KnowledgeJobOut(BaseModel):
+    knowledge_job_id: int
+    document_id: int
+    requested_by: int
+    status: str
+    started_at: datetime | None
+    completed_at: datetime | None
+    chunk_count: int
+    embedding_count: int
+    error_message: str | None
+
+    model_config = {"from_attributes": True}
+
+
+class KnowledgeSearchTestRequest(BaseModel):
+    query_text: str
+    filters: dict[str, Any] | None = None
+
+
+class ChunkSearchResult(BaseModel):
+    chunk_id: int
+    document_id: int
+    chunk_no: int
+    page_no: int | None
+    chunk_text: str
+    similarity_score: float
+
+
+class AnalysisRunRequest(BaseModel):
+    document_id: int
+    requested_by: int
+    memo: str | None = None
+
+
+class AnalysisRunResponse(BaseModel):
+    analysis_id: int
+    analysis_version_id: int
+    status: str
+
+
+class AnalysisStatusResponse(BaseModel):
+    status: str
+    message: str
+
+
+class AnalysisOut(BaseModel):
+    analysis_id: int
+    document_id: int
+    requested_by: int
+    requested_at: datetime
+    status: str
+    memo: str | None
+    version_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class AnalysisResultItem(BaseModel):
+    result_type_code: str
+    type_name: str | None = None
+    result_html: str
+
+
+class AnalysisResultsResponse(BaseModel):
+    analysis_version_id: int
+    results: list[AnalysisResultItem]
+
+
+class ManualEditRequest(BaseModel):
+    analysis_id: int
+    version_no: int | None = None
+    version_memo: str
+    change_reason: str | None = None
+    result_htmls: dict[str, str]
+    created_by: int
+
+
+class ManualEditResponse(BaseModel):
+    analysis_version_id: int
+    message: str
+
+
+class ReanalysisRequestCreate(BaseModel):
+    analysis_id: int
+    requested_by: int
+    reason: str
+
+
+class ReanalysisRequestOut(BaseModel):
+    request_id: int
+    status: str
+
+
+class ReanalysisRunRequest(BaseModel):
+    version_no: int | None = None
+    version_memo: str | None = None
+
+
+class ReanalysisRunResponse(BaseModel):
+    analysis_version_id: int
+    status: str
+
+
+class AnalysisVersionOut(BaseModel):
+    analysis_version_id: int
+    analysis_id: int
+    version_no: int
+    change_type_code: str
+    change_reason: str | None
+    version_memo: str | None
+    created_by: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AnalysisVersionDetailOut(AnalysisVersionOut):
+    results: list[AnalysisResultItem] = []
+
+
+class CodeItem(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
