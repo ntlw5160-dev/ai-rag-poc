@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, require_login, show_api_error
 
-st.set_page_config(page_title="SCR-007 분석결과 조회", layout="wide")
 init_session()
 require_login()
 
@@ -54,4 +56,4 @@ if versions:
         except Exception as exc:
             show_api_error(exc)
 
-st.page_link("pages/6_SCR006_분석결과.py", label="SCR-006 분석결과 상세/수정")
+page_link(P.SCR006_ANALYSIS_RESULT, label="SCR-006 분석결과 상세/수정")

@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, require_admin, show_api_error
 
-st.set_page_config(page_title="SCR-012 지식화 상세", layout="wide")
 init_session()
 require_admin()
 
@@ -55,4 +57,4 @@ if st.button("Chunk 목록"):
     except Exception as exc:
         show_api_error(exc)
 
-st.page_link("pages/11_SCR011_지식관리.py", label="지식관리로 돌아가기")
+page_link(P.SCR011_KNOWLEDGE, label="지식관리로 돌아가기")

@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
-from utils import init_session, require_admin, show_api_error
+from navigation import P, page_link
+from utils import clear_user_session, init_session, require_admin, show_api_error
 
-st.set_page_config(page_title="SCR-008 관리자", layout="wide")
 init_session()
 require_admin()
 
@@ -25,13 +27,11 @@ except Exception as exc:
 st.divider()
 st.subheader("관리 메뉴")
 m1, m2, m3 = st.columns(3)
-m1.page_link("pages/9_SCR009_사용자관리.py", label="SCR-009 사용자 관리", icon="👥")
-m2.page_link("pages/11_SCR011_지식관리.py", label="SCR-011 지식관리", icon="📚")
-m3.page_link("pages/13_SCR013_시스템관리.py", label="SCR-013 시스템 관리", icon="⚙️")
+m1.page_link(P.SCR009_USER_MGMT, label="SCR-009 사용자 관리", icon="👥")
+m2.page_link(P.SCR011_KNOWLEDGE, label="SCR-011 지식관리", icon="📚")
+m3.page_link(P.SCR013_SYSTEM, label="SCR-013 시스템 관리", icon="⚙️")
 
 st.divider()
 if st.button("로그아웃"):
-    from utils import clear_user_session
-
     clear_user_session()
     st.rerun()

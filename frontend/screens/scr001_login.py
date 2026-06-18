@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, set_user_session, show_api_error
 
-st.set_page_config(page_title="SCR-001 로그인", layout="centered")
 init_session()
 
 st.title("SCR-001 로그인")
@@ -29,6 +31,6 @@ if submitted:
 st.divider()
 col1, col2 = st.columns(2)
 with col1:
-    st.page_link("pages/2_SCR002_사용자등록.py", label="사용자 등록", icon="📝")
+    page_link(P.SCR002_REGISTER, label="사용자 등록", icon="📝")
 with col2:
-    st.page_link("pages/3_SCR003_아이디비밀번호찾기.py", label="아이디/비밀번호 찾기", icon="❓")
+    page_link(P.SCR003_ACCOUNT_RECOVERY, label="아이디/비밀번호 찾기", icon="❓")

@@ -1,8 +1,10 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
+from navigation import P, page_link
 from utils import init_session
 
-st.set_page_config(page_title="SCR-003 아이디/비밀번호 찾기", layout="centered")
 init_session()
 
 st.title("SCR-003 아이디/비밀번호 찾기")
@@ -28,4 +30,4 @@ with tab2:
         """
     )
 
-st.page_link("pages/1_SCR001_로그인.py", label="로그인 페이지로", icon="🔐")
+page_link(P.SCR001_LOGIN, label="로그인 페이지로", icon="🔐")

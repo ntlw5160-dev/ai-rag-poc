@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, require_login, show_api_error
 
-st.set_page_config(page_title="SCR-006 분석결과", layout="wide")
 init_session()
 require_login()
 
@@ -110,5 +112,5 @@ with c3:
 
 st.divider()
 n1, n2 = st.columns(2)
-n1.page_link("pages/5_SCR005_메인.py", label="메인으로")
-n2.page_link("pages/7_SCR007_분석결과조회.py", label="분석결과 조회")
+n1.page_link(P.SCR005_MAIN, label="메인으로")
+n2.page_link(P.SCR007_ANALYSIS_HISTORY, label="분석결과 조회")

@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, require_admin, show_api_error
 
-st.set_page_config(page_title="SCR-010 사용자 정보 수정(관리자)", layout="wide")
 init_session()
 require_admin()
 
@@ -41,4 +43,4 @@ if user:
             except Exception as exc:
                 show_api_error(exc)
 
-st.page_link("pages/9_SCR009_사용자관리.py", label="사용자 관리로")
+page_link(P.SCR009_USER_MGMT, label="사용자 관리로")

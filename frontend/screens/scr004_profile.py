@@ -1,9 +1,10 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
 from utils import init_session, require_login, show_api_error
 
-st.set_page_config(page_title="SCR-004 사용자 정보 수정", layout="centered")
 init_session()
 require_login()
 

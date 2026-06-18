@@ -1,9 +1,11 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, require_admin, show_api_error
 
-st.set_page_config(page_title="SCR-011 지식관리", layout="wide")
 init_session()
 require_admin()
 
@@ -36,7 +38,6 @@ if st.button("참고문서 등록") and uploaded:
 st.divider()
 st.subheader("지식화 · API-KNW-001/003")
 document_id = st.number_input("document_id", min_value=1, step=1, value=int(st.session_state.get("selected_document_id") or 1))
-keyword = st.text_input("문서명 검색 (목록 필터용 document_id 사용)")
 
 c1, c2 = st.columns(2)
 with c1:
@@ -58,6 +59,6 @@ jobs = st.session_state.get("knowledge_jobs", [])
 if jobs:
     st.dataframe(jobs, use_container_width=True)
     job_id = int(jobs[0]["knowledge_job_id"])
-    st.page_link("pages/12_SCR012_지식화상세.py", label=f"SCR-012 상세 (job_id={job_id})")
+    page_link(P.SCR012_KNOWLEDGE_DETAIL, label=f"SCR-012 상세 (job_id={job_id})")
 
-st.page_link("pages/8_SCR008_관리자.py", label="관리자 홈")
+page_link(P.SCR008_ADMIN, label="관리자 홈")

@@ -1,16 +1,17 @@
+import site_setup  # noqa: F401
+
 import streamlit as st
 
 from api_client import api
+from navigation import P, page_link
 from utils import init_session, load_dashboard_summary, require_login, show_api_error
 
-st.set_page_config(page_title="SCR-005 메인", layout="wide")
 init_session()
 require_login()
 
 st.title("SCR-005 메인 페이지")
 st.caption("RFP 파일 업로드, 분석 실행, 주요 메뉴 이동 · PoC 핵심 진입 화면")
 
-# --- 현황 카드 (화면정의서: RFP/참고문서/분석완료/분석대기) ---
 try:
     summary = load_dashboard_summary()
     c1, c2, c3, c4 = st.columns(4)
@@ -23,7 +24,6 @@ except Exception as exc:
 
 st.divider()
 
-# --- 사업 선택/생성 (documents.project_id 필수) ---
 st.subheader("사업 선택")
 projects = st.session_state.get("projects") or []
 if st.button("사업 목록 불러오기"):
@@ -56,7 +56,6 @@ project_id = st.session_state.selected_project_id or 1
 
 st.divider()
 
-# --- RFP 업로드 ---
 st.subheader("RFP 파일 업로드 · API-DOC-001")
 uploaded = st.file_uploader("PDF 파일만 업로드", type=["pdf"])
 title = st.text_input("문서 제목", value=uploaded.name if uploaded else "")
@@ -79,7 +78,6 @@ if st.button("업로드", type="primary") and uploaded:
 
 st.divider()
 
-# --- 분석 실행 ---
 st.subheader("RFP 분석 · API-ANL-001")
 doc_id = st.number_input(
     "RFP document_id",
@@ -118,6 +116,9 @@ with col_c:
 st.divider()
 st.markdown("**빠른 이동**")
 l1, l2, l3 = st.columns(3)
-l1.page_link("pages/6_SCR006_분석결과.py", label="SCR-006 분석결과")
-l2.page_link("pages/7_SCR007_분석결과조회.py", label="SCR-007 분석결과 조회")
-l3.page_link("pages/8_SCR008_관리자.py", label="SCR-008 관리자") if st.session_state.role == "ADMIN" else l3.write("")
+l1.page_link(P.SCR006_ANALYSIS_RESULT, label="SCR-006 분석결과")
+l2.page_link(P.SCR007_ANALYSIS_HISTORY, label="SCR-007 분석결과 조회")
+if st.session_state.role == "ADMIN":
+    l3.page_link(P.SCR008_ADMIN, label="SCR-008 관리자")
+else:
+    l3.write("")
