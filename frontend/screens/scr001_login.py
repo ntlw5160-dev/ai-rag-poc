@@ -5,9 +5,12 @@ import streamlit as st
 from api_client import api
 from navigation import P, page_link
 from ui import hero
-from utils import init_session, set_user_session, show_api_error
+from utils import init_session, is_logged_in, set_user_session, show_api_error
 
 init_session()
+
+if is_logged_in():
+    st.switch_page(P.SCR005_MAIN)
 
 hero("로그인", "RFP 분석 업무 공간에 접속합니다.")
 
@@ -21,16 +24,17 @@ with left:
         submitted = st.form_submit_button("로그인", type="primary", use_container_width=True)
 
     if submitted:
-        try:
-            data = api.login(username, password)
-            set_user_session(data)
-            if remember:
-                st.session_state.saved_username = username
-            st.success(data["message"])
-            st.session_state.post_login_redirect = P.SCR005_MAIN
-            st.rerun()
-        except Exception as exc:
-            show_api_error(exc)
+        if not username.strip() or not password:
+            st.error("아이디와 비밀번호를 입력하세요.")
+        else:
+            try:
+                data = api.login(username.strip(), password)
+                set_user_session(data)
+                if remember:
+                    st.session_state.saved_username = username.strip()
+                st.switch_page(P.SCR005_MAIN)
+            except Exception as exc:
+                show_api_error(exc)
 
 with right:
     st.markdown("### 처음 사용하시나요?")
