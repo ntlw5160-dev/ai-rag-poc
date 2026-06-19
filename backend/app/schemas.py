@@ -181,6 +181,7 @@ class AnalysisStatusResponse(BaseModel):
     elapsed_seconds: int | None = None
     is_finished: bool = False
     version_count: int = 0
+    error_message: str | None = None
 
 
 class AnalysisOut(BaseModel):
@@ -190,6 +191,7 @@ class AnalysisOut(BaseModel):
     requested_at: datetime
     status: str
     memo: str | None
+    error_message: str | None = None
     version_count: int = 0
 
     model_config = {"from_attributes": True}

@@ -302,6 +302,7 @@ def execute_queued_analysis(analysis_id: int) -> None:
             return
 
         analysis.status = "IN_PROGRESS"
+        analysis.error_message = None
         db.commit()
         started_at = datetime.now(UTC)
         logger.info("Analysis %s started", analysis_id)
@@ -320,8 +321,9 @@ def execute_queued_analysis(analysis_id: int) -> None:
             db.commit()
             elapsed = (datetime.now(UTC) - started_at).total_seconds()
             logger.info("Analysis %s completed in %.1f seconds", analysis_id, elapsed)
-        except (OllamaError, Exception):
+        except (OllamaError, Exception) as exc:
             analysis.status = "FAILED"
+            analysis.error_message = str(exc)
             db.commit()
             elapsed = (datetime.now(UTC) - started_at).total_seconds()
             logger.exception("Analysis %s failed after %.1f seconds", analysis_id, elapsed)

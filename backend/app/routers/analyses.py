@@ -56,7 +56,7 @@ def get_status(analysis_id: int, _: CurrentUser, db: Session = Depends(get_db)):
         "PENDING": "분석 대기 중입니다.",
         "IN_PROGRESS": f"분석 진행 중입니다. 경과 시간: {elapsed_seconds or 0}초",
         "COMPLETED": "분석이 완료되었습니다. 결과 조회가 가능합니다.",
-        "FAILED": "분석이 실패했습니다. Notebook 2 FastAPI 로그를 확인하세요.",
+        "FAILED": analysis.error_message or "분석이 실패했습니다. Notebook 2 FastAPI 로그를 확인하세요.",
         "CANCELLED": "분석이 중단되었습니다.",
     }
 
@@ -69,6 +69,7 @@ def get_status(analysis_id: int, _: CurrentUser, db: Session = Depends(get_db)):
         elapsed_seconds=elapsed_seconds,
         is_finished=is_finished,
         version_count=version_count or 0,
+        error_message=analysis.error_message,
     )
 
 
@@ -87,6 +88,7 @@ def cancel_analysis(analysis_id: int, _: CurrentUser, db: Session = Depends(get_
         analysis_id=analysis.analysis_id,
         requested_at=analysis.requested_at,
         is_finished=True,
+        error_message=analysis.error_message,
     )
 
 
@@ -117,6 +119,7 @@ def list_analyses(
                 requested_at=item.requested_at,
                 status=item.status,
                 memo=item.memo,
+                error_message=item.error_message,
                 version_count=version_count or 0,
             )
         )

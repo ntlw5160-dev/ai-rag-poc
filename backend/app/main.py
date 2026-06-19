@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password
@@ -35,6 +36,15 @@ def seed_admin_user() -> None:
         db.close()
 
 
+def ensure_schema_updates() -> None:
+    db: Session = SessionLocal()
+    try:
+        db.execute(text("ALTER TABLE analyses ADD COLUMN IF NOT EXISTS error_message TEXT"))
+        db.commit()
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_upload_dir()
@@ -49,6 +59,7 @@ async def lifespan(_: FastAPI):
             settings.ollama_model,
         )
     try:
+        ensure_schema_updates()
         seed_admin_user()
     except Exception as exc:
         logger.error(

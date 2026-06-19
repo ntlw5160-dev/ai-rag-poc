@@ -221,13 +221,19 @@ with action_col:
                         if version_id:
                             st.caption(f"\uACB0\uACFC \uBC84\uC804 ID: {version_id}")
                     elif status_text == "FAILED":
-                        st.error(message or "\uBD84\uC11D\uC774 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4.")
+                        st.error("??? ??????.")
+                        if message:
+                            st.caption(message)
                     elif status_text == "CANCELLED":
                         st.warning(message or "\uBD84\uC11D\uC774 \uC911\uB2E8\uB418\uC5C8\uC2B5\uB2C8\uB2E4.")
                     else:
                         st.info(message or f"\uBD84\uC11D \uC9C4\uD589 \uC911\uC785\uB2C8\uB2E4. \uACBD\uACFC \uC2DC\uAC04: {elapsed or 0}\uCD08")
-                    with st.expander("\uC0C1\uC138 \uC0C1\uD0DC \uBCF4\uAE30"):
-                        st.json(status_result)
+                    with st.expander("?? ?? ??"):
+                        st.write(f"?? ID: {status_result.get('analysis_id')}")
+                        st.write(f"??: {status_text}")
+                        st.write(f"?? ??: {elapsed or 0}?")
+                        if status_result.get("error_message"):
+                            st.write(f"?? ??: {status_result.get('error_message')}")
                 except Exception as exc:
                     show_api_error(exc)
     with a3:

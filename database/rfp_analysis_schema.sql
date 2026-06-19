@@ -86,7 +86,8 @@ CREATE TABLE analyses (
     requested_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     status        VARCHAR(30)  NOT NULL DEFAULT 'PENDING'
         CHECK (status IN ('PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'CANCELLED')),
-    memo          TEXT
+    memo          TEXT,
+    error_message TEXT
 );
 
 CREATE TABLE analysis_versions (
