@@ -6,6 +6,8 @@ from app.database import get_db
 from app.models import ChangeType, DocumentType, ResultType
 from app.schemas import CodeItem
 
+from app.services.analysis_service import RESULT_LABELS
+
 router = APIRouter(prefix="/codes", tags=["codes"])
 
 
@@ -18,7 +20,14 @@ def document_types(_: CurrentUser, db: Session = Depends(get_db)):
 @router.get("/result-types", response_model=list[CodeItem])
 def result_types(_: CurrentUser, db: Session = Depends(get_db)):
     rows = db.query(ResultType).all()
-    return [CodeItem(code=r.result_type_code, name=r.type_name, description=r.description) for r in rows]
+    return [
+        CodeItem(
+            code=r.result_type_code,
+            name=RESULT_LABELS.get(r.result_type_code, r.type_name),
+            description=r.description,
+        )
+        for r in rows
+    ]
 
 
 @router.get("/change-types", response_model=list[CodeItem])

@@ -5,6 +5,7 @@ from app.auth import AdminUser
 from app.database import get_db
 from app.models import ResultType, SystemPrompt, User
 from app.schemas import MessageResponse, PromptOut, PromptUpdate
+from app.services.analysis_service import RESULT_INSTRUCTIONS, RESULT_LABELS
 
 router = APIRouter(prefix="/prompts", tags=["prompts"])
 
@@ -18,11 +19,12 @@ def list_prompts(_: AdminUser, db: Session = Depends(get_db)):
     admin = db.query(User).filter(User.username == "admin").first()
     creator_id = admin.user_id if admin else 1
     seeded: list[SystemPrompt] = []
-    for rt in db.query(ResultType).all():
+    for rt in db.query(ResultType).order_by(ResultType.result_type_code).all():
+        code = rt.result_type_code
         prompt = SystemPrompt(
-            result_type_code=rt.result_type_code,
-            prompt_title=rt.type_name,
-            prompt_content=f"{rt.type_name} 분석을 수행하세요.",
+            result_type_code=code,
+            prompt_title=RESULT_LABELS.get(code, rt.type_name),
+            prompt_content=RESULT_INSTRUCTIONS.get(code, f"{rt.type_name} 분석을 수행하세요."),
             is_active=True,
             created_by=creator_id,
         )

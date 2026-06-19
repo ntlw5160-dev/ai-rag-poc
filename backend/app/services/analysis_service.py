@@ -16,6 +16,7 @@ from app.models import (
     RagSearchLog,
     ReanalysisRequest,
     ResultType,
+    SystemPrompt,
 )
 from app.services.knowledge_service import search_knowledge
 from app.services.ollama_service import OllamaError, generate_with_ollama
@@ -85,9 +86,27 @@ def _mock_response(result_type: str, document: Document, document_text: str, mem
     )
 
 
-def _build_prompt(result_type: str, document: Document, document_text: str, memo: str | None, rag_context: str) -> str:
+def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
+    """Load prompt_content from active system_prompts; fall back to defaults when missing."""
+    instructions: dict[str, str] = {}
+    for row in db.query(SystemPrompt).all():
+        if row.is_active and row.prompt_content.strip():
+            instructions[row.result_type_code] = row.prompt_content.strip()
+    for code in RESULT_TYPES:
+        if code not in instructions:
+            instructions[code] = RESULT_INSTRUCTIONS.get(code, RESULT_INSTRUCTIONS["ETC"])
+    return instructions
+
+
+def _build_prompt(
+    result_type: str,
+    document: Document,
+    document_text: str,
+    memo: str | None,
+    rag_context: str,
+    instruction: str,
+) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
-    instruction = RESULT_INSTRUCTIONS.get(result_type, RESULT_INSTRUCTIONS["ETC"])
     return f"""
 /no_think
 
@@ -96,10 +115,9 @@ def _build_prompt(result_type: str, document: Document, document_text: str, memo
 
 작성 규칙:
 - 답변은 한국어로 작성합니다.
-- 근거가 부족한 내용은 추정하지 말고 "확인 필요"로 표시합니다.
-- 중요한 항목은 표 또는 bullet 형태로 정리합니다.
-- 마지막에 "실무 체크포인트" 3~5개를 제시합니다.
-- 내부 추론 과정, <think> 블록, chain-of-thought는 출력하지 않습니다.
+- 아래 "분석 지시"에 적힌 항목, 순서, 형식을 반드시 따르세요.
+- 근거가 부족한 항목은 추정하지 말고 "확인 필요"로 표시합니다.
+- 내부 추론 과정, chain-of-thought는 출력하지 않습니다.
 - HTML 태그를 직접 만들지 말고 일반 텍스트/Markdown 형식으로 작성합니다.
 
 분석 지시:
@@ -122,10 +140,11 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     rag_context = "\n\n".join(
         f"[참고 chunk {hit['chunk_id']}] {hit['chunk_text']}" for hit in search_hits if hit.get("chunk_text")
     )
+    prompt_instructions = _load_active_prompt_instructions(db)
 
     system = (
         "당신은 RFP 분석 전문가입니다. 응답은 반드시 한국어로 작성하고, "
-        "제안서 작성자가 바로 사용할 수 있도록 구체적으로 정리하세요."
+        "관리자가 설정한 분석 지시의 항목과 형식을 정확히 따르세요."
     )
     result_htmls: dict[str, str] = {}
 
@@ -135,7 +154,14 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
             result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=True)
             continue
 
-        prompt = _build_prompt(code, document, document_text, memo, rag_context)
+        prompt = _build_prompt(
+            code,
+            document,
+            document_text,
+            memo,
+            rag_context,
+            prompt_instructions.get(code, RESULT_INSTRUCTIONS["ETC"]),
+        )
         response = _clean_model_response(generate_with_ollama(prompt, system=system))
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
 
