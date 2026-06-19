@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
         env_file=str(_ENV_FILE),
         env_file_encoding="utf-8",
         extra="ignore",
+        env_ignore_empty=True,
     )
 
     database_url: str = "postgresql+psycopg2://rfp_user:change_me@10.11.11.13:5432/rfp_analysis"
@@ -26,5 +28,17 @@ class Settings(BaseSettings):
     knowledge_chunk_overlap: int = 100
     use_mock_llm: bool = False
 
+    @field_validator("use_mock_llm", mode="before")
+    @classmethod
+    def parse_use_mock_llm(cls, value):
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
 
 settings = Settings()
+ENV_FILE_PATH = str(_ENV_FILE)

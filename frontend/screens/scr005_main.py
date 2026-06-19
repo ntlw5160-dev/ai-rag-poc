@@ -23,10 +23,13 @@ hero("대시보드", "프로젝트 선택, RFP 업로드, qwen3 분석 실행을
 try:
     health = api.health()
     if health.get("use_mock_llm"):
+        env_file = health.get("env_file", "backend/.env")
         st.error(
-            "현재 API가 **Mock 분석 모드**(USE_MOCK_LLM=true)입니다. "
-            "Notebook 2 `backend/.env` 에서 `USE_MOCK_LLM=false` 로 변경하고 API를 재시작해야 "
-            "시스템관리에 저장한 프롬프트대로 qwen3 분석이 실행됩니다."
+            f"현재 **Notebook 2 API**가 Mock 모드(USE_MOCK_LLM=true)입니다.\n\n"
+            f"1. Notebook 2에서 `{env_file}` 파일을 열어 `USE_MOCK_LLM=false` 로 수정\n"
+            f"2. 또는 Notebook 2에서 `scripts\\notebook2_disable_mock.ps1` 실행\n"
+            f"3. **Notebook 2에서 uvicorn API 재시작** (Streamlit 재시작만으로는 안 됩니다)\n"
+            f"4. `curl http://10.11.11.12:8000/health` → `\"use_mock_llm\": false` 확인"
         )
     else:
         st.caption(f"qwen3 분석 모드 · 모델: {health.get('ollama_model', 'qwen3:8b')}")

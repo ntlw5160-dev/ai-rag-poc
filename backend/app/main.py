@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password
-from app.config import settings
+from app.config import ENV_FILE_PATH, settings
 from app.database import SessionLocal
 from app.models import User
 from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users
@@ -93,4 +93,5 @@ def health():
         "use_mock_llm": settings.use_mock_llm,
         "ollama_model": settings.ollama_model,
         "ollama_base_url": settings.ollama_base_url,
+        "env_file": ENV_FILE_PATH,
     }
