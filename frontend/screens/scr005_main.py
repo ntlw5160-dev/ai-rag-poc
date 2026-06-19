@@ -187,7 +187,7 @@ with action_col:
     a1, a2, a3 = st.columns(3)
     with a1:
         if st.button(
-            "분석 실행",
+            "\uBD84\uC11D \uC2E4\uD589",
             type="primary",
             use_container_width=True,
             disabled=not doc_id or mock_mode,
@@ -198,15 +198,15 @@ with action_col:
                 st.session_state.selected_analysis_version_id = result.get("analysis_version_id")
                 st.session_state.selected_document_id = doc_id
                 st.session_state.results_context_key = None
-                st.success("분석 작업이 접수되었습니다. 잠시 후 상태 조회를 눌러 완료 여부를 확인하세요.")
-                st.json(result)
+                st.success(f"\uBD84\uC11D \uC791\uC5C5\uC744 \uC2DC\uC791\uD588\uC2B5\uB2C8\uB2E4. \uC791\uC5C5 ID: {result['analysis_id']}")
+                st.caption("\uC0C1\uD0DC \uC870\uD68C\uB97C \uB20C\uB7EC \uC9C4\uD589 \uC0C1\uD669\uC744 \uD655\uC778\uD558\uC138\uC694.")
             except Exception as exc:
                 show_api_error(exc)
     with a2:
-        if st.button("상태 조회", use_container_width=True):
+        if st.button("\uC0C1\uD0DC \uC870\uD68C", use_container_width=True):
             aid = st.session_state.get("selected_analysis_id")
             if not aid:
-                st.warning("먼저 분석을 실행하세요.")
+                st.warning("\uBA3C\uC800 \uBD84\uC11D\uC744 \uC2E4\uD589\uD558\uC138\uC694.")
             else:
                 try:
                     status_result = api.get_analysis_status(int(aid))
@@ -215,27 +215,34 @@ with action_col:
                     status_text = status_result.get("status")
                     message = status_result.get("message", "")
                     elapsed = status_result.get("elapsed_seconds")
+                    version_id = status_result.get("analysis_version_id")
                     if status_text == "COMPLETED":
-                        st.success(message or "분석이 완료되었습니다.")
+                        st.success(message or "\uBD84\uC11D\uC774 \uC644\uB8CC\uB418\uC5C8\uC2B5\uB2C8\uB2E4.")
+                        if version_id:
+                            st.caption(f"\uACB0\uACFC \uBC84\uC804 ID: {version_id}")
                     elif status_text == "FAILED":
-                        st.error(message or "분석이 실패했습니다.")
+                        st.error(message or "\uBD84\uC11D\uC774 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4.")
                     elif status_text == "CANCELLED":
-                        st.warning(message or "분석이 중단되었습니다.")
+                        st.warning(message or "\uBD84\uC11D\uC774 \uC911\uB2E8\uB418\uC5C8\uC2B5\uB2C8\uB2E4.")
                     else:
-                        st.info(message or f"분석 진행 중입니다. 경과 시간: {elapsed or 0}초")
-                    st.json(status_result)
+                        st.info(message or f"\uBD84\uC11D \uC9C4\uD589 \uC911\uC785\uB2C8\uB2E4. \uACBD\uACFC \uC2DC\uAC04: {elapsed or 0}\uCD08")
+                    with st.expander("\uC0C1\uC138 \uC0C1\uD0DC \uBCF4\uAE30"):
+                        st.json(status_result)
                 except Exception as exc:
                     show_api_error(exc)
     with a3:
-        if st.button("분석 중단", use_container_width=True):
+        if st.button("\uBD84\uC11D \uC911\uB2E8", use_container_width=True):
             aid = st.session_state.get("selected_analysis_id")
             if aid:
                 try:
-                    st.json(api.cancel_analysis(int(aid)))
+                    cancel_result = api.cancel_analysis(int(aid))
+                    st.warning(cancel_result.get("message", "\uBD84\uC11D\uC744 \uC911\uB2E8\uD588\uC2B5\uB2C8\uB2E4."))
+                    with st.expander("\uC0C1\uC138 \uC0C1\uD0DC \uBCF4\uAE30"):
+                        st.json(cancel_result)
                 except Exception as exc:
                     show_api_error(exc)
             else:
-                st.warning("선택된 분석이 없습니다.")
+                st.warning("\uC120\uD0DD\uB41C \uBD84\uC11D \uC791\uC5C5\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.")
 
 st.divider()
 st.subheader("빠른 이동")
