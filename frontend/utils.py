@@ -67,6 +67,48 @@ def show_api_error(exc: Exception):
         st.error(str(exc))
 
 
+def document_display_name(doc: dict) -> str:
+    return doc.get("original_file_name") or doc.get("title") or f"document_{doc.get('document_id')}"
+
+
+def build_document_options(docs: list[dict]) -> list[tuple[str, int]]:
+    """Return (label, document_id) pairs. Duplicate filenames get document_id suffix."""
+    names = [document_display_name(doc) for doc in docs]
+    duplicate_names = {name for name in names if names.count(name) > 1}
+    options: list[tuple[str, int]] = []
+    for doc in docs:
+        name = document_display_name(doc)
+        label = f"{name} (#{doc['document_id']})" if name in duplicate_names else name
+        options.append((label, doc["document_id"]))
+    return options
+
+
+def load_projects() -> list[dict]:
+    projects = api.list_projects()
+    st.session_state.projects = projects
+    return projects
+
+
+def load_rfp_documents(project_id: int | None) -> list[dict]:
+    if not project_id:
+        return []
+    return api.list_documents(project_id=project_id, document_type_code="RFP")
+
+
+def resolve_latest_analysis(document_id: int) -> tuple[int, int] | None:
+    """Return (analysis_id, analysis_version_id) for the latest completed analysis."""
+    analyses = api.list_analyses(document_id=document_id)
+    completed = [a for a in analyses if a.get("status") == "COMPLETED"]
+    if not completed:
+        return None
+    latest = completed[0]
+    versions = api.list_analysis_versions(latest["analysis_id"])
+    if not versions:
+        return None
+    latest_version = max(versions, key=lambda v: v.get("version_no", 0))
+    return latest["analysis_id"], latest_version["analysis_version_id"]
+
+
 def load_dashboard_summary() -> dict:
     docs = api.list_documents()
     analyses = api.list_analyses()

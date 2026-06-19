@@ -269,12 +269,12 @@ INSERT INTO document_types (document_type_code, type_name, description) VALUES
     ('COMPANY',  'Company Reference',     '회사 참고 자료');
 
 INSERT INTO result_types (result_type_code, type_name, description) VALUES
-    ('BIZ',   'Project Overview',       '사업개요 분석'),
-    ('REQ',   'Requirements',           '요구사항 분석'),
-    ('GUIDE', 'Proposal Guidelines',    '제안서 작성 지침 분석'),
-    ('DOC',   'Submission Documents',   '제출서류 분석'),
-    ('EVAL',  'Evaluation Items',       '평가항목 분석'),
-    ('ETC',   'Others',                 '기타 항목 분석');
+    ('BIZ',   '사업개요 분석',       '사업개요 분석'),
+    ('REQ',   '요구사항 분석',       '요구사항 분석'),
+    ('GUIDE', '제안서 작성 지침 분석', '제안서 작성 지침 분석'),
+    ('DOC',   '제출서류 분석',       '제출서류 분석'),
+    ('EVAL',  '평가항목 분석',       '평가항목 분석'),
+    ('ETC',   '기타항목 분석',       '기타항목 분석');
 
 INSERT INTO change_types (change_type_code, type_name, description) VALUES
     ('INITIAL',     'Initial Analysis',  '최초 분석'),

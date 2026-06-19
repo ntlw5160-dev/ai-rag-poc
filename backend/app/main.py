@@ -38,6 +38,16 @@ def seed_admin_user() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_upload_dir()
+    if settings.use_mock_llm:
+        logger.warning(
+            "USE_MOCK_LLM=true — Mock 분석 모드입니다. qwen3 사용 시 backend/.env 에 USE_MOCK_LLM=false 설정"
+        )
+    else:
+        logger.info(
+            "qwen3 분석 모드: Ollama %s / model=%s",
+            settings.ollama_base_url,
+            settings.ollama_model,
+        )
     try:
         seed_admin_user()
     except Exception as exc:

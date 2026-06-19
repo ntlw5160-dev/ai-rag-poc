@@ -5,7 +5,15 @@ import streamlit as st
 from api_client import api
 from navigation import P
 from ui import hero
-from utils import init_session, load_dashboard_summary, require_login, show_api_error
+from utils import (
+    build_document_options,
+    init_session,
+    load_dashboard_summary,
+    load_projects,
+    load_rfp_documents,
+    require_login,
+    show_api_error,
+)
 
 init_session()
 require_login()
@@ -28,13 +36,20 @@ project_col, upload_col = st.columns([0.95, 1.05], gap="large")
 
 with project_col:
     st.subheader("프로젝트")
-    projects = st.session_state.get("projects") or []
     if st.button("프로젝트 목록 새로고침", use_container_width=True):
         try:
-            st.session_state.projects = api.list_projects()
-            projects = st.session_state.projects
+            load_projects()
+            st.rerun()
         except Exception as exc:
             show_api_error(exc)
+
+    projects = st.session_state.get("projects")
+    if projects is None:
+        try:
+            projects = load_projects()
+        except Exception as exc:
+            show_api_error(exc)
+            projects = []
 
     if not projects:
         st.caption("문서를 업로드하기 전에 프로젝트를 생성하세요.")
@@ -54,7 +69,11 @@ with project_col:
                     show_api_error(exc)
     else:
         labels = {f"{p['project_id']} - {p['project_name']}": p["project_id"] for p in projects}
-        selected = st.selectbox("프로젝트 선택", list(labels.keys()))
+        default_key = next(
+            (k for k, pid in labels.items() if pid == st.session_state.get("selected_project_id")),
+            list(labels.keys())[0],
+        )
+        selected = st.selectbox("프로젝트 선택", list(labels.keys()), index=list(labels.keys()).index(default_key))
         st.session_state.selected_project_id = labels[selected]
 
 with upload_col:
@@ -88,39 +107,61 @@ st.divider()
 st.subheader("qwen3 분석 실행")
 analysis_col, action_col = st.columns([0.8, 1.2], gap="large")
 
+project_id = st.session_state.get("selected_project_id")
+rfp_docs: list[dict] = []
+if project_id:
+    try:
+        rfp_docs = load_rfp_documents(project_id)
+    except Exception as exc:
+        show_api_error(exc)
+
 with analysis_col:
-    selected_document_id = st.session_state.get("selected_document_id")
-    if not selected_document_id:
+    if not project_id:
+        st.info("프로젝트를 먼저 선택하세요.")
+        doc_id = None
+    elif not rfp_docs:
         st.info("분석할 RFP PDF를 먼저 업로드하세요.")
-    doc_id = st.number_input(
-        "RFP document_id",
-        min_value=1,
-        step=1,
-        value=int(selected_document_id or 1),
-        disabled=not bool(selected_document_id),
-    )
+        doc_id = None
+    else:
+        doc_options = build_document_options(rfp_docs)
+        doc_labels = {label: doc_id for label, doc_id in doc_options}
+        default_label = next(
+            (label for label, did in doc_options if did == st.session_state.get("selected_document_id")),
+            doc_options[0][0],
+        )
+        selected_label = st.selectbox(
+            "RFP PDF 파일",
+            list(doc_labels.keys()),
+            index=list(doc_labels.keys()).index(default_label),
+        )
+        doc_id = doc_labels[selected_label]
+        st.session_state.selected_document_id = doc_id
     memo = st.text_input("분석 메모", placeholder="분석 시 참고할 내용을 입력하세요")
 
 with action_col:
     st.caption("노트북 2 FastAPI가 PDF 텍스트를 추출한 뒤 Ollama qwen3:8b로 항목별 분석을 수행합니다.")
     a1, a2, a3 = st.columns(3)
     with a1:
-        if st.button("분석 실행", type="primary", use_container_width=True, disabled=not bool(selected_document_id)):
+        if st.button("분석 실행", type="primary", use_container_width=True, disabled=not doc_id):
             try:
                 result = api.run_analysis(int(doc_id), st.session_state.user_id, memo or None)
                 st.session_state.selected_analysis_id = result["analysis_id"]
                 st.session_state.selected_analysis_version_id = result["analysis_version_id"]
+                st.session_state.selected_document_id = doc_id
                 st.success("분석이 완료되었습니다.")
                 st.json(result)
             except Exception as exc:
                 show_api_error(exc)
     with a2:
         if st.button("상태 조회", use_container_width=True):
-            aid = st.session_state.get("selected_analysis_id") or doc_id
-            try:
-                st.json(api.get_analysis_status(int(aid)))
-            except Exception as exc:
-                show_api_error(exc)
+            aid = st.session_state.get("selected_analysis_id")
+            if not aid:
+                st.warning("먼저 분석을 실행하세요.")
+            else:
+                try:
+                    st.json(api.get_analysis_status(int(aid)))
+                except Exception as exc:
+                    show_api_error(exc)
     with a3:
         if st.button("분석 중단", use_container_width=True):
             aid = st.session_state.get("selected_analysis_id")
@@ -130,7 +171,7 @@ with action_col:
                 except Exception as exc:
                     show_api_error(exc)
             else:
-                st.warning("선택된 분석 ID가 없습니다.")
+                st.warning("선택된 분석이 없습니다.")
 
 st.divider()
 st.subheader("빠른 이동")

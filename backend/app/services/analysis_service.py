@@ -30,7 +30,7 @@ RESULT_LABELS = {
     "GUIDE": "제안서 작성 지침 분석",
     "DOC": "제출서류 분석",
     "EVAL": "평가항목 분석",
-    "ETC": "기타 항목 분석",
+    "ETC": "기타항목 분석",
 }
 
 RESULT_INSTRUCTIONS = {
