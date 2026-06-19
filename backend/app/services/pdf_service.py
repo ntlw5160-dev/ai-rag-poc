@@ -18,14 +18,22 @@ def extract_pdf_text(file_path: str) -> list[tuple[int, str]]:
     return pages
 
 
-def chunk_pages(pages: list[tuple[int, str]], chunk_size: int = 800) -> list[dict]:
+def chunk_pages(pages: list[tuple[int, str]], chunk_size: int = 800, chunk_overlap: int = 100) -> list[dict]:
+    if chunk_size <= 0:
+        raise ValueError("chunk_size는 1 이상이어야 합니다.")
+    if chunk_overlap < 0:
+        raise ValueError("chunk_overlap은 0 이상이어야 합니다.")
+    if chunk_overlap >= chunk_size:
+        raise ValueError("chunk_overlap은 chunk_size보다 작아야 합니다.")
+
     chunks: list[dict] = []
     chunk_no = 1
+    step = chunk_size - chunk_overlap
     for page_no, text in pages:
         start = 0
         while start < len(text):
             piece = text[start : start + chunk_size]
             chunks.append({"chunk_no": chunk_no, "page_no": page_no, "chunk_text": piece, "section_title": f"Page {page_no}"})
             chunk_no += 1
-            start += chunk_size
+            start += step
     return chunks

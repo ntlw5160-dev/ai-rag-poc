@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen3:8b"
     ollama_timeout_seconds: int = 300
     analysis_max_chars: int = 18000
+    knowledge_chunk_size: int = 800
+    knowledge_chunk_overlap: int = 100
     use_mock_llm: bool = False
 
 

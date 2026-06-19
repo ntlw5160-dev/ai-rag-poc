@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import Document, KnowledgeChunk, KnowledgeJob, VectorEmbedding
 from app.services.pdf_service import chunk_pages, extract_pdf_text
 
@@ -23,7 +24,11 @@ def build_knowledge(db: Session, document_id: int, requested_by: int) -> Knowled
 
     try:
         pages = extract_pdf_text(document.file_path)
-        chunks_data = chunk_pages(pages)
+        chunks_data = chunk_pages(
+            pages,
+            chunk_size=settings.knowledge_chunk_size,
+            chunk_overlap=settings.knowledge_chunk_overlap,
+        )
         for item in chunks_data:
             chunk = KnowledgeChunk(
                 knowledge_job_id=job.knowledge_job_id,

@@ -73,6 +73,8 @@ copy backend\.env.example backend\.env
 DATABASE_URL=postgresql+psycopg2://rfp_user:change_me@10.11.11.13:5432/rfp_analysis
 OLLAMA_BASE_URL=http://10.11.11.12:11434
 OLLAMA_MODEL=qwen3:8b
+KNOWLEDGE_CHUNK_SIZE=800
+KNOWLEDGE_CHUNK_OVERLAP=100
 USE_MOCK_LLM=false
 CORS_ORIGINS=http://10.11.11.13:8501,http://localhost:8501
 ```
@@ -108,6 +110,13 @@ git checkout Cursor-AI
 4. FastAPI가 PDF 텍스트를 추출하고 Ollama qwen3:8b에 분석을 요청합니다.
 5. 분석 결과가 PostgreSQL에 버전별로 저장됩니다.
 6. 사용자는 Streamlit에서 결과를 확인하고 수정/재분석할 수 있습니다.
+
+지식화 청크 기본값:
+
+```env
+KNOWLEDGE_CHUNK_SIZE=800
+KNOWLEDGE_CHUNK_OVERLAP=100
+```
 
 ## 기본 관리자
 
