@@ -277,6 +277,7 @@ class PromptOut(BaseModel):
     prompt_title: str
     prompt_content: str
     is_active: bool
+    updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
