@@ -90,6 +90,7 @@ app.include_router(prompts.router)
 def health():
     return {
         "status": "ok",
+        "api_revision": "analysis-thread-runner-20260619",
         "use_mock_llm": settings.use_mock_llm,
         "ollama_model": settings.ollama_model,
         "ollama_base_url": settings.ollama_base_url,

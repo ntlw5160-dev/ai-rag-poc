@@ -1,4 +1,6 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from threading import Thread
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -15,12 +17,11 @@ router = APIRouter(prefix="/analyses", tags=["analyses"])
 def run(
     payload: AnalysisRunRequest,
     current: CurrentUser,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     try:
         analysis = queue_analysis(db, payload.document_id, current.user_id, payload.memo)
-        background_tasks.add_task(execute_queued_analysis, analysis.analysis_id)
+        Thread(target=execute_queued_analysis, args=(analysis.analysis_id,), daemon=True).start()
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return AnalysisRunResponse(
