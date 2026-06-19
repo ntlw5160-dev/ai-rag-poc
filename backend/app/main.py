@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -32,10 +33,24 @@ def seed_admin_user() -> None:
         db.close()
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_upload_dir()
-    seed_admin_user()
+    try:
+        seed_admin_user()
+    except Exception as exc:
+        logger.error(
+            "Application startup failed: PostgreSQL 연결/초기화 실패. "
+            "backend/.env 의 DATABASE_URL, Notebook3 PostgreSQL(5432) 실행, "
+            "listen_addresses='*', pg_hba.conf(10.11.11.12 허용), 방화벽 5432 확인. "
+            "Notebook2에서: psql -h 10.11.11.13 -U rfp_user -d rfp_analysis"
+        )
+        raise RuntimeError(
+            "PostgreSQL 연결 실패. backend/.env DATABASE_URL 과 Notebook3 DB 설정을 확인하세요."
+        ) from exc
     yield
 
 
