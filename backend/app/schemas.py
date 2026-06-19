@@ -176,6 +176,11 @@ class AnalysisStatusResponse(BaseModel):
     status: str
     message: str
     analysis_version_id: int | None = None
+    analysis_id: int | None = None
+    requested_at: datetime | None = None
+    elapsed_seconds: int | None = None
+    is_finished: bool = False
+    version_count: int = 0
 
 
 class AnalysisOut(BaseModel):

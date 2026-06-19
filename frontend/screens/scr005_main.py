@@ -212,6 +212,17 @@ with action_col:
                     status_result = api.get_analysis_status(int(aid))
                     if status_result.get("analysis_version_id"):
                         st.session_state.selected_analysis_version_id = status_result["analysis_version_id"]
+                    status_text = status_result.get("status")
+                    message = status_result.get("message", "")
+                    elapsed = status_result.get("elapsed_seconds")
+                    if status_text == "COMPLETED":
+                        st.success(message or "분석이 완료되었습니다.")
+                    elif status_text == "FAILED":
+                        st.error(message or "분석이 실패했습니다.")
+                    elif status_text == "CANCELLED":
+                        st.warning(message or "분석이 중단되었습니다.")
+                    else:
+                        st.info(message or f"분석 진행 중입니다. 경과 시간: {elapsed or 0}초")
                     st.json(status_result)
                 except Exception as exc:
                     show_api_error(exc)
