@@ -10,15 +10,15 @@ from utils import init_session, load_dashboard_summary, require_login, show_api_
 init_session()
 require_login()
 
-hero("Dashboard", "Select a project, upload an RFP document, and run analysis from one focused workspace.")
+hero("대시보드", "프로젝트 선택, RFP 업로드, qwen3 분석 실행을 한 화면에서 처리합니다.")
 
 try:
     summary = load_dashboard_summary()
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("RFP documents", summary["rfp_count"])
-    c2.metric("Reference docs", summary["ref_count"])
-    c3.metric("Completed", summary["completed_count"])
-    c4.metric("Pending", summary["pending_count"])
+    c1.metric("RFP 문서", summary["rfp_count"])
+    c2.metric("참고 문서", summary["ref_count"])
+    c3.metric("분석 완료", summary["completed_count"])
+    c4.metric("대기/진행", summary["pending_count"])
 except Exception as exc:
     show_api_error(exc)
 
@@ -27,9 +27,9 @@ st.divider()
 project_col, upload_col = st.columns([0.95, 1.05], gap="large")
 
 with project_col:
-    st.subheader("Project")
+    st.subheader("프로젝트")
     projects = st.session_state.get("projects") or []
-    if st.button("Refresh projects", use_container_width=True):
+    if st.button("프로젝트 목록 새로고침", use_container_width=True):
         try:
             st.session_state.projects = api.list_projects()
             projects = st.session_state.projects
@@ -37,31 +37,31 @@ with project_col:
             show_api_error(exc)
 
     if not projects:
-        st.caption("Create a project before uploading documents.")
+        st.caption("문서를 업로드하기 전에 프로젝트를 생성하세요.")
         with st.form("new_project"):
-            pname = st.text_input("Project name", value="PoC project")
-            pdesc = st.text_input("Description", value="RFP analysis PoC")
-            if st.form_submit_button("Create project", type="primary", use_container_width=True):
+            pname = st.text_input("프로젝트명", value="RFP 분석 PoC")
+            pdesc = st.text_input("설명", value="qwen3 기반 RFP 분석")
+            if st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True):
                 try:
                     p = api.create_project(
                         {"project_name": pname, "description": pdesc, "created_by": st.session_state.user_id}
                     )
                     st.session_state.selected_project_id = p["project_id"]
                     st.session_state.projects = [p]
-                    st.success(f"Project created. ID: {p['project_id']}")
+                    st.success(f"프로젝트가 생성되었습니다. ID: {p['project_id']}")
                 except Exception as exc:
                     show_api_error(exc)
     else:
         labels = {f"{p['project_id']} - {p['project_name']}": p["project_id"] for p in projects}
-        selected = st.selectbox("Select project", list(labels.keys()))
+        selected = st.selectbox("프로젝트 선택", list(labels.keys()))
         st.session_state.selected_project_id = labels[selected]
 
 with upload_col:
-    st.subheader("RFP upload")
+    st.subheader("RFP PDF 업로드")
     project_id = st.session_state.selected_project_id or 1
-    uploaded = st.file_uploader("PDF file", type=["pdf"])
-    title = st.text_input("Document title", value=uploaded.name if uploaded else "")
-    if st.button("Upload", type="primary", use_container_width=True) and uploaded:
+    uploaded = st.file_uploader("PDF 파일", type=["pdf"])
+    title = st.text_input("문서 제목", value=uploaded.name if uploaded else "")
+    if st.button("업로드", type="primary", use_container_width=True) and uploaded:
         try:
             result = api.upload_document(
                 {
@@ -80,7 +80,7 @@ with upload_col:
 
 st.divider()
 
-st.subheader("Run analysis")
+st.subheader("qwen3 분석 실행")
 analysis_col, action_col = st.columns([0.8, 1.2], gap="large")
 
 with analysis_col:
@@ -90,30 +90,30 @@ with analysis_col:
         step=1,
         value=int(st.session_state.get("selected_document_id") or 1),
     )
-    memo = st.text_input("Analysis memo", placeholder="Optional context for this analysis")
+    memo = st.text_input("분석 메모", placeholder="분석 시 참고할 내용을 입력하세요")
 
 with action_col:
-    st.caption("Results are stored as versions and can be edited or reanalyzed later.")
+    st.caption("노트북 2 FastAPI가 PDF 텍스트를 추출한 뒤 Ollama qwen3:8b로 항목별 분석을 수행합니다.")
     a1, a2, a3 = st.columns(3)
     with a1:
-        if st.button("Run", type="primary", use_container_width=True):
+        if st.button("분석 실행", type="primary", use_container_width=True):
             try:
                 result = api.run_analysis(int(doc_id), st.session_state.user_id, memo or None)
                 st.session_state.selected_analysis_id = result["analysis_id"]
                 st.session_state.selected_analysis_version_id = result["analysis_version_id"]
-                st.success("Analysis completed.")
+                st.success("분석이 완료되었습니다.")
                 st.json(result)
             except Exception as exc:
                 show_api_error(exc)
     with a2:
-        if st.button("Status", use_container_width=True):
+        if st.button("상태 조회", use_container_width=True):
             aid = st.session_state.get("selected_analysis_id") or doc_id
             try:
                 st.json(api.get_analysis_status(int(aid)))
             except Exception as exc:
                 show_api_error(exc)
     with a3:
-        if st.button("Cancel", use_container_width=True):
+        if st.button("분석 중단", use_container_width=True):
             aid = st.session_state.get("selected_analysis_id")
             if aid:
                 try:
@@ -121,14 +121,14 @@ with action_col:
                 except Exception as exc:
                     show_api_error(exc)
             else:
-                st.warning("No analysis ID is selected.")
+                st.warning("선택된 분석 ID가 없습니다.")
 
 st.divider()
-st.subheader("Quick links")
+st.subheader("빠른 이동")
 l1, l2, l3 = st.columns(3)
-l1.page_link(P.SCR006_ANALYSIS_RESULT, label="Analysis results", icon=":material/analytics:")
-l2.page_link(P.SCR007_ANALYSIS_HISTORY, label="History", icon=":material/history:")
+l1.page_link(P.SCR006_ANALYSIS_RESULT, label="분석 결과", icon=":material/analytics:")
+l2.page_link(P.SCR007_ANALYSIS_HISTORY, label="분석 이력", icon=":material/history:")
 if st.session_state.role == "ADMIN":
-    l3.page_link(P.SCR008_ADMIN, label="Admin home", icon=":material/admin_panel_settings:")
+    l3.page_link(P.SCR008_ADMIN, label="관리자 홈", icon=":material/admin_panel_settings:")
 else:
     l3.write("")

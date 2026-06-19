@@ -12,6 +12,8 @@ from app.models import User
 from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users
 from app.services.file_storage import ensure_upload_dir
 
+logger = logging.getLogger("uvicorn.error")
+
 
 def seed_admin_user() -> None:
     db: Session = SessionLocal()
@@ -33,9 +35,6 @@ def seed_admin_user() -> None:
         db.close()
 
 
-logger = logging.getLogger("uvicorn.error")
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_upload_dir()
@@ -44,12 +43,12 @@ async def lifespan(_: FastAPI):
     except Exception as exc:
         logger.error(
             "Application startup failed: PostgreSQL 연결/초기화 실패. "
-            "backend/.env 의 DATABASE_URL, Notebook3 PostgreSQL(5432) 실행, "
+            "backend/.env의 DATABASE_URL, Notebook 3 PostgreSQL(5432) 실행, "
             "listen_addresses='*', pg_hba.conf(10.11.11.12 허용), 방화벽 5432 확인. "
-            "Notebook2에서: psql -h 10.11.11.13 -U rfp_user -d rfp_analysis"
+            "Notebook 2에서: psql -h 10.11.11.13 -U rfp_user -d rfp_analysis"
         )
         raise RuntimeError(
-            "PostgreSQL 연결 실패. backend/.env DATABASE_URL 과 Notebook3 DB 설정을 확인하세요."
+            "PostgreSQL 연결 실패. backend/.env DATABASE_URL과 Notebook 3 DB 설정을 확인하세요."
         ) from exc
     yield
 

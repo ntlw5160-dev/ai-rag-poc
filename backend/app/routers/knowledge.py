@@ -18,17 +18,17 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 
 @router.post("/build", response_model=KnowledgeJobOut)
-def build(payload: KnowledgeBuildRequest, _: CurrentUser, db: Session = Depends(get_db)):
+def build(payload: KnowledgeBuildRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
-        return build_knowledge(db, payload.document_id, payload.requested_by)
+        return build_knowledge(db, payload.document_id, current.user_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/rebuild", response_model=KnowledgeJobOut)
-def rebuild(payload: KnowledgeRebuildRequest, _: CurrentUser, db: Session = Depends(get_db)):
+def rebuild(payload: KnowledgeRebuildRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
-        return build_knowledge(db, payload.document_id, payload.requested_by)
+        return build_knowledge(db, payload.document_id, current.user_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

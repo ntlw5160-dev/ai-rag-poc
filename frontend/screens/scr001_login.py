@@ -9,16 +9,16 @@ from utils import init_session, set_user_session, show_api_error
 
 init_session()
 
-hero("Sign in", "Access the RFP analysis workspace.")
+hero("로그인", "RFP 분석 업무 공간에 접속합니다.")
 
 left, right = st.columns([1.1, 0.9], gap="large")
 
 with left:
     with st.form("login_form"):
-        username = st.text_input("Username", placeholder="Enter your username")
-        password = st.text_input("Password", type="password", placeholder="Enter your password")
-        remember = st.checkbox("Remember username")
-        submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+        username = st.text_input("아이디", placeholder="아이디 입력")
+        password = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력")
+        remember = st.checkbox("아이디 저장")
+        submitted = st.form_submit_button("로그인", type="primary", use_container_width=True)
 
     if submitted:
         try:
@@ -27,12 +27,12 @@ with left:
             if remember:
                 st.session_state.saved_username = username
             st.success(data["message"])
-            st.page_link(P.SCR005_MAIN, label="Go to dashboard", icon=":material/dashboard:")
+            st.page_link(P.SCR005_MAIN, label="대시보드로 이동", icon=":material/dashboard:")
         except Exception as exc:
             show_api_error(exc)
 
 with right:
-    st.markdown("### New here?")
-    st.caption("Register an account, then use the workspace after approval according to your team policy.")
-    page_link(P.SCR002_REGISTER, label="Register", icon=":material/person_add:")
-    page_link(P.SCR003_ACCOUNT_RECOVERY, label="Account recovery", icon=":material/search:")
+    st.markdown("### 처음 사용하시나요?")
+    st.caption("사용자 등록 후 관리자 정책에 따라 시스템을 이용할 수 있습니다.")
+    page_link(P.SCR002_REGISTER, label="사용자 등록", icon=":material/person_add:")
+    page_link(P.SCR003_ACCOUNT_RECOVERY, label="아이디/비밀번호 찾기", icon=":material/search:")

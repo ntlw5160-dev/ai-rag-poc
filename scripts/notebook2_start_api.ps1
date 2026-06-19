@@ -1,11 +1,12 @@
-# Notebook 2 (10.11.11.12) - FastAPI 실행
+# Notebook 2 (10.11.11.12) - FastAPI / Ollama qwen3 서버 실행
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location "$Root\backend"
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
-    Write-Host ".env 파일을 생성했습니다. DATABASE_URL 등을 확인하세요."
+    Write-Host "backend\.env 파일을 생성했습니다."
+    Write-Host "DATABASE_URL, OLLAMA_BASE_URL, USE_MOCK_LLM=false 설정을 확인하세요."
 }
 
 if (-not (Test-Path ".venv")) {
@@ -14,4 +15,9 @@ if (-not (Test-Path ".venv")) {
 
 & .\.venv\Scripts\Activate.ps1
 pip install -q -r requirements.txt
+
+Write-Host "Ollama 준비 명령:"
+Write-Host "  ollama pull qwen3:8b"
+Write-Host "  ollama serve"
+Write-Host "FastAPI 시작: http://10.11.11.12:8000"
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload

@@ -12,9 +12,9 @@ router = APIRouter(prefix="/analyses", tags=["analyses"])
 
 
 @router.post("/run", response_model=AnalysisRunResponse)
-def run(payload: AnalysisRunRequest, _: CurrentUser, db: Session = Depends(get_db)):
+def run(payload: AnalysisRunRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
-        analysis, version = run_analysis(db, payload.document_id, payload.requested_by, payload.memo)
+        analysis, version = run_analysis(db, payload.document_id, current.user_id, payload.memo)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return AnalysisRunResponse(

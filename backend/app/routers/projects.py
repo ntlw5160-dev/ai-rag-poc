@@ -3,19 +3,15 @@ from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
 from app.database import get_db
-from app.models import Document, Project, User
+from app.models import Document, Project
 from app.schemas import MessageResponse, ProjectCreate, ProjectDetailOut, ProjectOut, ProjectUpdate
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
 @router.post("", response_model=ProjectOut)
-def create_project(payload: ProjectCreate, _: CurrentUser, db: Session = Depends(get_db)):
-    creator = db.get(User, payload.created_by)
-    if creator is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="created_by 사용자를 찾을 수 없습니다.")
-
-    project = Project(project_name=payload.project_name, description=payload.description, created_by=payload.created_by)
+def create_project(payload: ProjectCreate, current: CurrentUser, db: Session = Depends(get_db)):
+    project = Project(project_name=payload.project_name, description=payload.description, created_by=current.user_id)
     db.add(project)
     db.commit()
     db.refresh(project)

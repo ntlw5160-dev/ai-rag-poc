@@ -3,8 +3,6 @@ from typing import Any
 import httpx
 import streamlit as st
 
-from config import API_BASE_URL
-
 
 class APIError(Exception):
     def __init__(self, message: str, status_code: int | None = None, url: str | None = None):
@@ -34,11 +32,11 @@ class APIClient:
                 response = client.request(method, url, **kwargs)
         except httpx.ConnectError as exc:
             raise APIError(
-                f"API 서버에 연결할 수 없습니다. ({url}) · Notebook 2 API(8000) 실행 및 API_BASE_URL 확인",
+                f"API 서버에 연결할 수 없습니다. ({url}) - Notebook 2 FastAPI(8000) 실행 및 API_BASE_URL을 확인하세요.",
                 url=url,
             ) from exc
         except httpx.TimeoutException as exc:
-            raise APIError(f"API 요청 시간 초과: {url}", url=url) from exc
+            raise APIError(f"API 요청 시간이 초과되었습니다: {url}", url=url) from exc
 
         if response.status_code >= 400:
             detail = response.text
@@ -50,7 +48,7 @@ class APIClient:
             except Exception:
                 pass
             raise APIError(
-                f"[{response.status_code}] {detail} · {method} {url}",
+                f"[{response.status_code}] {detail} - {method} {url}",
                 status_code=response.status_code,
                 url=url,
             )
@@ -112,7 +110,7 @@ class APIClient:
                 detail = response.json().get("detail", detail)
             except Exception:
                 pass
-            raise APIError(f"[{response.status_code}] {detail} · POST {url}", status_code=response.status_code, url=url)
+            raise APIError(f"[{response.status_code}] {detail} - POST {url}", status_code=response.status_code, url=url)
         return response.json()
 
     def list_documents(self, **params) -> list:

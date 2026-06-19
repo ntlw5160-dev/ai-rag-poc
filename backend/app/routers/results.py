@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
@@ -41,12 +40,12 @@ def get_analysis_results(
 
 
 @router_results.post("/manual-edit", response_model=ManualEditResponse)
-def save_manual_edit(payload: ManualEditRequest, _: CurrentUser, db: Session = Depends(get_db)):
+def save_manual_edit(payload: ManualEditRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
         version = manual_edit_results(
             db,
             payload.analysis_id,
-            payload.created_by,
+            current.user_id,
             payload.version_memo,
             payload.result_htmls,
             payload.change_reason,
@@ -57,7 +56,7 @@ def save_manual_edit(payload: ManualEditRequest, _: CurrentUser, db: Session = D
 
 
 @router_reanalysis.post("", response_model=ReanalysisRequestOut)
-def create_reanalysis_request(payload: ReanalysisRequestCreate, _: CurrentUser, db: Session = Depends(get_db)):
+def create_reanalysis_request(payload: ReanalysisRequestCreate, current: CurrentUser, db: Session = Depends(get_db)):
     if not payload.reason.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="재분석 사유를 입력하세요.")
     analysis = db.get(Analysis, payload.analysis_id)
@@ -66,7 +65,7 @@ def create_reanalysis_request(payload: ReanalysisRequestCreate, _: CurrentUser, 
 
     req = ReanalysisRequest(
         analysis_id=payload.analysis_id,
-        requested_by=payload.requested_by,
+        requested_by=current.user_id,
         reason=payload.reason,
         status="PENDING",
     )

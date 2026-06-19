@@ -20,7 +20,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
     ollama_base_url: str = "http://10.11.11.12:11434"
     ollama_model: str = "qwen3:8b"
-    use_mock_llm: bool = True
+    ollama_timeout_seconds: int = 300
+    analysis_max_chars: int = 18000
+    use_mock_llm: bool = False
 
 
 settings = Settings()

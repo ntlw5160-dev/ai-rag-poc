@@ -78,7 +78,7 @@ class UserUpdate(BaseModel):
 class ProjectCreate(BaseModel):
     project_name: str
     description: str | None = None
-    created_by: int
+    created_by: int | None = None
 
 
 class ProjectUpdate(BaseModel):
@@ -123,12 +123,12 @@ class DocumentUploadResponse(BaseModel):
 
 class KnowledgeBuildRequest(BaseModel):
     document_id: int
-    requested_by: int
+    requested_by: int | None = None
 
 
 class KnowledgeRebuildRequest(BaseModel):
     document_id: int
-    requested_by: int
+    requested_by: int | None = None
     reason: str | None = None
 
 
@@ -162,7 +162,7 @@ class ChunkSearchResult(BaseModel):
 
 class AnalysisRunRequest(BaseModel):
     document_id: int
-    requested_by: int
+    requested_by: int | None = None
     memo: str | None = None
 
 
@@ -206,7 +206,7 @@ class ManualEditRequest(BaseModel):
     version_memo: str
     change_reason: str | None = None
     result_htmls: dict[str, str]
-    created_by: int
+    created_by: int | None = None
 
 
 class ManualEditResponse(BaseModel):
@@ -216,7 +216,7 @@ class ManualEditResponse(BaseModel):
 
 class ReanalysisRequestCreate(BaseModel):
     analysis_id: int
-    requested_by: int
+    requested_by: int | None = None
     reason: str
 
 
