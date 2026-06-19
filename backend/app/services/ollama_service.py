@@ -14,9 +14,12 @@ def generate_with_ollama(prompt: str, system: str | None = None) -> str:
         "model": settings.ollama_model,
         "prompt": prompt,
         "stream": False,
+        "think": False,
         "options": {
             "temperature": 0.2,
             "top_p": 0.9,
+            "num_predict": settings.ollama_num_predict,
+            "num_ctx": settings.ollama_num_ctx,
         },
     }
     if system:

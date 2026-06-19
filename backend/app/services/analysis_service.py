@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import re
 from datetime import UTC, datetime
 
@@ -8,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import SessionLocal
 from app.models import (
     Analysis,
     AnalysisResult,
@@ -24,6 +26,7 @@ from app.services.pdf_service import extract_pdf_text
 
 
 RESULT_TYPES = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
+logger = logging.getLogger("uvicorn.error")
 
 RESULT_LABELS = {
     "BIZ": "사업개요 분석",
@@ -105,6 +108,55 @@ RFP 원문:
     return _clean_model_response(generate_with_ollama(user_prompt, system=system))
 
 
+def _run_llm_for_all_types(
+    document_text: str,
+    memo: str | None,
+    rag_context: str,
+    instructions: dict[str, str],
+) -> dict[str, str]:
+    section_guide = "\n".join(
+        f"[[{code}]]\n{RESULT_LABELS.get(code, code)}: {instructions.get(code, RESULT_INSTRUCTIONS['ETC'])}\n[[/{code}]]"
+        for code in RESULT_TYPES
+    )
+    system = (
+        "You are an RFP analysis assistant. Answer in Korean.\n"
+        "Return exactly six sections using these markers: [[BIZ]], [[REQ]], [[GUIDE]], [[DOC]], [[EVAL]], [[ETC]].\n"
+        "Do not use HTML. Use concise Markdown bullets. If evidence is missing, write '확인 필요'."
+    )
+    user_prompt = f"""
+/no_think
+
+Analyze the RFP once and fill every section below.
+
+Section instructions:
+{section_guide}
+
+User memo:
+{memo or "-"}
+
+Reference knowledge:
+{rag_context or "-"}
+
+RFP text:
+{document_text}
+""".strip()
+    response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
+    parsed = _parse_marked_sections(response)
+    if not any(parsed.values()):
+        parsed["BIZ"] = response or "확인 필요"
+    return {code: parsed.get(code) or "확인 필요" for code in RESULT_TYPES}
+
+
+def _parse_marked_sections(text: str) -> dict[str, str]:
+    sections: dict[str, str] = {}
+    for code in RESULT_TYPES:
+        pattern = rf"\[\[{code}\]\](.*?)(?:\[\[/{code}\]\]|\[\[(?:{'|'.join(RESULT_TYPES)})\]\]|$)"
+        match = re.search(pattern, text, flags=re.DOTALL | re.IGNORECASE)
+        if match:
+            sections[code] = match.group(1).strip()
+    return sections
+
+
 def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
     """Load prompt_content from active system_prompts; fall back to defaults when missing."""
     instructions: dict[str, str] = {}
@@ -132,9 +184,9 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
             "backend/.env 에서 USE_MOCK_LLM=false 로 변경하고 Notebook 2 API를 재시작한 뒤 분석을 다시 실행하세요."
         )
 
+    responses = _run_llm_for_all_types(document_text, memo, rag_context, prompt_instructions)
     for code in RESULT_TYPES:
-        instruction = prompt_instructions.get(code, RESULT_INSTRUCTIONS["ETC"])
-        response = _run_llm_for_type(code, document_text, memo, rag_context, instruction)
+        response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
 
     return result_htmls
@@ -221,6 +273,61 @@ def run_analysis(db: Session, document_id: int, requested_by: int, memo: str | N
     db.refresh(analysis)
     db.refresh(version)
     return analysis, version
+
+
+def queue_analysis(db: Session, document_id: int, requested_by: int, memo: str | None = None) -> Analysis:
+    document = db.get(Document, document_id)
+    if document is None:
+        raise ValueError("RFP 문서를 찾을 수 없습니다.")
+    if document.document_type_code != "RFP":
+        raise ValueError("RFP 문서만 분석할 수 있습니다.")
+
+    analysis = Analysis(document_id=document_id, requested_by=requested_by, status="PENDING", memo=memo)
+    db.add(analysis)
+    db.commit()
+    db.refresh(analysis)
+    return analysis
+
+
+def execute_queued_analysis(analysis_id: int) -> None:
+    db = SessionLocal()
+    try:
+        analysis = db.get(Analysis, analysis_id)
+        if analysis is None or analysis.status == "CANCELLED":
+            return
+        document = db.get(Document, analysis.document_id)
+        if document is None:
+            analysis.status = "FAILED"
+            db.commit()
+            return
+
+        analysis.status = "IN_PROGRESS"
+        db.commit()
+        started_at = datetime.now(UTC)
+        logger.info("Analysis %s started", analysis_id)
+
+        try:
+            _create_version_with_results(
+                db,
+                analysis,
+                "INITIAL",
+                analysis.requested_by,
+                document,
+                analysis.memo,
+                version_memo="최초 분석",
+            )
+            analysis.status = "COMPLETED"
+            db.commit()
+            elapsed = (datetime.now(UTC) - started_at).total_seconds()
+            logger.info("Analysis %s completed in %.1f seconds", analysis_id, elapsed)
+        except (OllamaError, Exception):
+            analysis.status = "FAILED"
+            db.commit()
+            elapsed = (datetime.now(UTC) - started_at).total_seconds()
+            logger.exception("Analysis %s failed after %.1f seconds", analysis_id, elapsed)
+            raise
+    finally:
+        db.close()
 
 
 def manual_edit_results(

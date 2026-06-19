@@ -93,5 +93,9 @@ def health():
         "use_mock_llm": settings.use_mock_llm,
         "ollama_model": settings.ollama_model,
         "ollama_base_url": settings.ollama_base_url,
+        "ollama_timeout_seconds": settings.ollama_timeout_seconds,
+        "ollama_num_predict": settings.ollama_num_predict,
+        "ollama_num_ctx": settings.ollama_num_ctx,
+        "analysis_max_chars": settings.analysis_max_chars,
         "env_file": ENV_FILE_PATH,
     }

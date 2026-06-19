@@ -195,10 +195,10 @@ with action_col:
             try:
                 result = api.run_analysis(int(doc_id), st.session_state.user_id, memo or None)
                 st.session_state.selected_analysis_id = result["analysis_id"]
-                st.session_state.selected_analysis_version_id = result["analysis_version_id"]
+                st.session_state.selected_analysis_version_id = result.get("analysis_version_id")
                 st.session_state.selected_document_id = doc_id
                 st.session_state.results_context_key = None
-                st.success("분석이 완료되었습니다.")
+                st.success("분석 작업이 접수되었습니다. 잠시 후 상태 조회를 눌러 완료 여부를 확인하세요.")
                 st.json(result)
             except Exception as exc:
                 show_api_error(exc)
@@ -209,7 +209,10 @@ with action_col:
                 st.warning("먼저 분석을 실행하세요.")
             else:
                 try:
-                    st.json(api.get_analysis_status(int(aid)))
+                    status_result = api.get_analysis_status(int(aid))
+                    if status_result.get("analysis_version_id"):
+                        st.session_state.selected_analysis_version_id = status_result["analysis_version_id"]
+                    st.json(status_result)
                 except Exception as exc:
                     show_api_error(exc)
     with a3:

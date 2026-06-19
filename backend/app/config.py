@@ -22,8 +22,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
     ollama_base_url: str = "http://10.11.11.12:11434"
     ollama_model: str = "qwen3:8b"
-    ollama_timeout_seconds: int = 300
-    analysis_max_chars: int = 18000
+    ollama_timeout_seconds: int = 900
+    ollama_num_predict: int = 1800
+    ollama_num_ctx: int = 8192
+    analysis_max_chars: int = 8000
     knowledge_chunk_size: int = 800
     knowledge_chunk_overlap: int = 100
     use_mock_llm: bool = False

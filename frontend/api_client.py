@@ -142,7 +142,7 @@ class APIClient:
             "POST",
             "/analyses/run",
             json={"document_id": document_id, "requested_by": requested_by, "memo": memo},
-            timeout=300,
+            timeout=30,
             headers=self._headers(),
         )
 

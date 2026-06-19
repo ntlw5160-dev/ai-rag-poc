@@ -168,13 +168,14 @@ class AnalysisRunRequest(BaseModel):
 
 class AnalysisRunResponse(BaseModel):
     analysis_id: int
-    analysis_version_id: int
+    analysis_version_id: int | None = None
     status: str
 
 
 class AnalysisStatusResponse(BaseModel):
     status: str
     message: str
+    analysis_version_id: int | None = None
 
 
 class AnalysisOut(BaseModel):
