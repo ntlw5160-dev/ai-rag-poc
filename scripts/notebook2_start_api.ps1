@@ -7,6 +7,9 @@ if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
     Write-Host "backend\.env 파일을 생성했습니다."
     Write-Host "DATABASE_URL, OLLAMA_BASE_URL, USE_MOCK_LLM=false 설정을 확인하세요."
+} elseif (Select-String -Path ".env" -Pattern "USE_MOCK_LLM\s*=\s*true" -Quiet) {
+    (Get-Content ".env") -replace "USE_MOCK_LLM\s*=\s*true", "USE_MOCK_LLM=false" | Set-Content ".env"
+    Write-Host "USE_MOCK_LLM=true 를 false 로 변경했습니다. API 재시작이 필요합니다." -ForegroundColor Yellow
 }
 
 if (-not (Test-Path ".venv")) {

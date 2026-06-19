@@ -1,3 +1,5 @@
+import re
+
 import streamlit as st
 
 from api_client import APIError, api
@@ -17,6 +19,8 @@ def init_session():
         "selected_document_id": None,
         "selected_analysis_id": None,
         "selected_analysis_version_id": None,
+        "selected_version_no": None,
+        "results_context_key": None,
         "selected_knowledge_job_id": None,
         "selected_reanalysis_request_id": None,
         "analysis_results": None,
@@ -67,7 +71,10 @@ def show_api_error(exc: Exception):
         st.error(str(exc))
 
 
-def document_display_name(doc: dict) -> str:
+def strip_legacy_analysis_html(result_html: str) -> str:
+    """Remove legacy '분석 모델' line from stored HTML (older mock results)."""
+    cleaned = re.sub(r"<p>\s*<strong>분석 모델:</strong>.*?</p>", "", result_html, flags=re.DOTALL | re.IGNORECASE)
+    return cleaned
     return doc.get("original_file_name") or doc.get("title") or f"document_{doc.get('document_id')}"
 
 
@@ -95,8 +102,8 @@ def load_rfp_documents(project_id: int | None) -> list[dict]:
     return api.list_documents(project_id=project_id, document_type_code="RFP")
 
 
-def resolve_latest_analysis(document_id: int) -> tuple[int, int] | None:
-    """Return (analysis_id, analysis_version_id) for the latest completed analysis."""
+def resolve_latest_analysis(document_id: int) -> tuple[int, int, int] | None:
+    """Return (analysis_id, analysis_version_id, version_no) for the latest completed analysis."""
     analyses = api.list_analyses(document_id=document_id)
     completed = [a for a in analyses if a.get("status") == "COMPLETED"]
     if not completed:
@@ -106,7 +113,30 @@ def resolve_latest_analysis(document_id: int) -> tuple[int, int] | None:
     if not versions:
         return None
     latest_version = max(versions, key=lambda v: v.get("version_no", 0))
-    return latest["analysis_id"], latest_version["analysis_version_id"]
+    return latest["analysis_id"], latest_version["analysis_version_id"], latest_version.get("version_no", 1)
+
+
+def sync_analysis_results(project_id: int, document_id: int) -> bool:
+    """Load analysis results for the selected project/document. Returns True if results loaded."""
+    context_key = f"{project_id}:{document_id}"
+    if st.session_state.get("results_context_key") == context_key and st.session_state.get("analysis_results"):
+        return True
+
+    resolved = resolve_latest_analysis(document_id)
+    st.session_state.results_context_key = context_key
+    if not resolved:
+        st.session_state.selected_analysis_id = None
+        st.session_state.selected_analysis_version_id = None
+        st.session_state.selected_version_no = None
+        st.session_state.analysis_results = None
+        return False
+
+    analysis_id, version_id, version_no = resolved
+    st.session_state.selected_analysis_id = analysis_id
+    st.session_state.selected_analysis_version_id = version_id
+    st.session_state.selected_version_no = version_no
+    st.session_state.analysis_results = api.get_analysis_results(version_id)
+    return True
 
 
 def load_dashboard_summary() -> dict:
