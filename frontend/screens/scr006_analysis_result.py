@@ -12,8 +12,9 @@ from utils import (
     load_projects,
     load_rfp_documents,
     require_login,
-    resolve_latest_analysis,
     show_api_error,
+    sync_analysis_results,
+    strip_legacy_analysis_html,
 )
 
 init_session()
@@ -71,29 +72,30 @@ with select_col:
     st.session_state.selected_document_id = document_id
 
 with load_col:
-    st.caption("프로젝트와 RFP 파일을 선택한 뒤, 해당 문서의 최신 분석 결과를 불러옵니다.")
-    if st.button("결과 불러오기", type="primary", use_container_width=True):
-        try:
-            resolved = resolve_latest_analysis(document_id)
-            if not resolved:
-                st.error("선택한 파일에 대한 완료된 분석 결과가 없습니다. 대시보드에서 분석을 먼저 실행하세요.")
-            else:
-                analysis_id, version_id = resolved
-                st.session_state.selected_analysis_id = analysis_id
-                st.session_state.selected_analysis_version_id = version_id
-                st.session_state.analysis_results = api.get_analysis_results(version_id)
-                st.rerun()
-        except Exception as exc:
-            show_api_error(exc)
+    st.caption("프로젝트 또는 RFP 파일을 바꾸면 해당 파일의 최신 분석 결과를 자동으로 불러옵니다.")
+    if st.button("결과 새로고침", type="primary", use_container_width=True):
+        st.session_state.results_context_key = None
+        st.rerun()
+
+try:
+    loaded = sync_analysis_results(project_id, document_id)
+except Exception as exc:
+    show_api_error(exc)
+    loaded = False
 
 analysis_id = st.session_state.get("selected_analysis_id")
 version_id = st.session_state.get("selected_analysis_version_id")
-if analysis_id and version_id:
-    st.caption(f"프로젝트: {selected_project_name} · 파일: {selected_doc_name} · 버전 ID: {version_id}")
+version_no = st.session_state.get("selected_version_no")
+if loaded and version_id:
+    st.caption(
+        f"프로젝트: {selected_project_name} · 파일: {selected_doc_name} · "
+        f"버전 {version_no} (ID: {version_id})"
+    )
+elif not loaded:
+    st.warning("선택한 파일에 대한 완료된 분석 결과가 없습니다. 대시보드에서 분석을 먼저 실행하세요.")
 
 data = st.session_state.get("analysis_results")
 if not data:
-    st.info("프로젝트와 RFP 파일을 선택하고 결과를 불러오세요.")
     st.stop()
 
 ordered_codes = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
@@ -103,13 +105,14 @@ edit_htmls: dict[str, str] = {}
 
 for tab, code in zip(tabs, [code for code in ordered_codes if code in results_by_code]):
     item = results_by_code[code]
+    display_html = strip_legacy_analysis_html(item["result_html"])
     with tab:
-        st.markdown(item["result_html"], unsafe_allow_html=True)
+        st.markdown(display_html, unsafe_allow_html=True)
         edit_htmls[code] = st.text_area(
             "수정 HTML",
-            value=item["result_html"],
+            value=display_html,
             height=220,
-            key=f"html_{code}",
+            key=f"html_{code}_{document_id}",
         )
 
 st.divider()
@@ -134,6 +137,7 @@ with c1:
                     "created_by": st.session_state.user_id,
                 }
             )
+            st.session_state.results_context_key = None
             st.session_state.selected_analysis_version_id = result["analysis_version_id"]
             st.session_state.analysis_results = api.get_analysis_results(result["analysis_version_id"])
             st.success(result["message"])
@@ -162,6 +166,7 @@ with c3:
     if st.button("재분석 실행", use_container_width=True, disabled=not request_id):
         try:
             result = api.run_reanalysis(int(request_id), {"version_memo": "재분석 결과"})
+            st.session_state.results_context_key = None
             st.session_state.selected_analysis_version_id = result["analysis_version_id"]
             st.session_state.analysis_results = api.get_analysis_results(result["analysis_version_id"])
             st.success("재분석이 완료되었습니다.")

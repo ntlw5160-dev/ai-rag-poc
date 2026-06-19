@@ -76,6 +76,29 @@ with project_col:
         selected = st.selectbox("프로젝트 선택", list(labels.keys()), index=list(labels.keys()).index(default_key))
         st.session_state.selected_project_id = labels[selected]
 
+        with st.expander("새 프로젝트 생성"):
+            with st.form("new_project"):
+                pname = st.text_input("프로젝트명", placeholder="예: 교육청 네트워크 사업")
+                pdesc = st.text_input("설명", placeholder="프로젝트 설명")
+                if st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True):
+                    if not pname.strip():
+                        st.error("프로젝트명을 입력하세요.")
+                    else:
+                        try:
+                            p = api.create_project(
+                                {
+                                    "project_name": pname.strip(),
+                                    "description": pdesc.strip() or None,
+                                    "created_by": st.session_state.user_id,
+                                }
+                            )
+                            st.session_state.selected_project_id = p["project_id"]
+                            load_projects()
+                            st.success(f"프로젝트가 생성되었습니다: {p['project_name']}")
+                            st.rerun()
+                        except Exception as exc:
+                            show_api_error(exc)
+
 with upload_col:
     st.subheader("RFP PDF 업로드")
     project_id = st.session_state.get("selected_project_id")
@@ -148,6 +171,7 @@ with action_col:
                 st.session_state.selected_analysis_id = result["analysis_id"]
                 st.session_state.selected_analysis_version_id = result["analysis_version_id"]
                 st.session_state.selected_document_id = doc_id
+                st.session_state.results_context_key = None
                 st.success("분석이 완료되었습니다.")
                 st.json(result)
             except Exception as exc:

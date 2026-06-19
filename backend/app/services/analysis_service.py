@@ -61,12 +61,10 @@ def _clean_model_response(text: str) -> str:
 
 def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: bool) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
-    badge = "Mock" if is_mock else model_name
     return f"""
     <section class="analysis-result">
       <header>
         <h2>{html.escape(label)}</h2>
-        <p><strong>분석 모델:</strong> {html.escape(badge)}</p>
       </header>
       <div class="analysis-body">{_markdown_to_html(body)}</div>
     </section>
