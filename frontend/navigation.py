@@ -36,32 +36,32 @@ def build_navigation() -> dict[str, list[st.Page]]:
     from utils import is_logged_in
 
     account_pages = [
-        st.Page(P.SCR001_LOGIN, title="SCR-001 로그인", icon="🔐"),
-        st.Page(P.SCR002_REGISTER, title="SCR-002 사용자 등록", icon="📝"),
-        st.Page(P.SCR003_ACCOUNT_RECOVERY, title="SCR-003 아이디/비밀번호 찾기", icon="❓"),
+        st.Page(P.SCR001_LOGIN, title="Sign in", icon=":material/login:"),
+        st.Page(P.SCR002_REGISTER, title="Register", icon=":material/person_add:"),
+        st.Page(P.SCR003_ACCOUNT_RECOVERY, title="Account recovery", icon=":material/search:"),
     ]
 
     menu: dict[str, list[st.Page]] = {
-        "홈": [st.Page(P.HOME, title="홈", icon="📄", default=True)],
-        "계정": account_pages,
+        "Overview": [st.Page(P.HOME, title="Home", icon=":material/space_dashboard:", default=True)],
+        "Account": account_pages,
     }
 
     if is_logged_in():
-        menu["업무"] = [
-            st.Page(P.SCR004_PROFILE, title="SCR-004 사용자 정보 수정", icon="👤"),
-            st.Page(P.SCR005_MAIN, title="SCR-005 메인", icon="🏠"),
-            st.Page(P.SCR006_ANALYSIS_RESULT, title="SCR-006 분석결과", icon="📊"),
-            st.Page(P.SCR007_ANALYSIS_HISTORY, title="SCR-007 분석결과 조회", icon="📋"),
+        menu["Workspace"] = [
+            st.Page(P.SCR005_MAIN, title="Dashboard", icon=":material/dashboard:"),
+            st.Page(P.SCR006_ANALYSIS_RESULT, title="Analysis results", icon=":material/analytics:"),
+            st.Page(P.SCR007_ANALYSIS_HISTORY, title="History", icon=":material/history:"),
+            st.Page(P.SCR004_PROFILE, title="Profile", icon=":material/account_circle:"),
         ]
 
         if st.session_state.get("role") == "ADMIN":
-            menu["관리자"] = [
-                st.Page(P.SCR008_ADMIN, title="SCR-008 관리자", icon="🛡️"),
-                st.Page(P.SCR009_USER_MGMT, title="SCR-009 사용자 관리", icon="👥"),
-                st.Page(P.SCR010_ADMIN_USER_EDIT, title="SCR-010 사용자 수정(관리자)", icon="✏️"),
-                st.Page(P.SCR011_KNOWLEDGE, title="SCR-011 지식관리", icon="📚"),
-                st.Page(P.SCR012_KNOWLEDGE_DETAIL, title="SCR-012 지식화 상세", icon="🔍"),
-                st.Page(P.SCR013_SYSTEM, title="SCR-013 시스템 관리", icon="⚙️"),
+            menu["Admin"] = [
+                st.Page(P.SCR008_ADMIN, title="Admin home", icon=":material/admin_panel_settings:"),
+                st.Page(P.SCR009_USER_MGMT, title="Users", icon=":material/group:"),
+                st.Page(P.SCR010_ADMIN_USER_EDIT, title="Edit user", icon=":material/edit:"),
+                st.Page(P.SCR011_KNOWLEDGE, title="Knowledge", icon=":material/library_books:"),
+                st.Page(P.SCR012_KNOWLEDGE_DETAIL, title="Knowledge detail", icon=":material/search_insights:"),
+                st.Page(P.SCR013_SYSTEM, title="System", icon=":material/settings:"),
             ]
 
     return menu

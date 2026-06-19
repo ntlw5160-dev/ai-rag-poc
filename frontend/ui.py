@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import html
+
+import streamlit as st
+
+
+def apply_global_style() -> None:
+    st.markdown(
+        """
+<style>
+:root {
+  --app-bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-soft: #f9fafb;
+  --border: #e5e7eb;
+  --text: #111827;
+  --muted: #6b7280;
+  --primary: #2563eb;
+  --primary-dark: #1d4ed8;
+  --accent: #0f766e;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+}
+
+.stApp {
+  background:
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.09), transparent 30rem),
+    linear-gradient(180deg, #f8fafc 0%, var(--app-bg) 38%, #eef2f7 100%);
+  color: var(--text);
+}
+
+section[data-testid="stSidebar"] {
+  background: #0f172a;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+section[data-testid="stSidebar"] * {
+  color: #e5e7eb;
+}
+
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+  color: #cbd5e1;
+}
+
+section[data-testid="stSidebar"] button {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+
+.main .block-container {
+  max-width: 1180px;
+  padding-top: 2rem;
+  padding-bottom: 4rem;
+}
+
+h1, h2, h3 {
+  color: var(--text);
+  letter-spacing: 0;
+}
+
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  margin-bottom: 0.25rem;
+}
+
+h2 {
+  font-size: 1.35rem;
+}
+
+h3 {
+  font-size: 1.08rem;
+}
+
+div[data-testid="stMetric"],
+div[data-testid="stForm"],
+div[data-testid="stExpander"],
+div[data-testid="stDataFrame"],
+div[data-testid="stAlert"] {
+  border-radius: 8px;
+}
+
+div[data-testid="stMetric"] {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  padding: 1rem 1.05rem;
+}
+
+div[data-testid="stMetricLabel"] {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+div[data-testid="stMetricValue"] {
+  color: var(--text);
+  font-weight: 800;
+}
+
+button[kind="primary"],
+div.stButton > button[kind="primary"] {
+  background: linear-gradient(180deg, var(--primary), var(--primary-dark));
+  border: 1px solid var(--primary-dark);
+  color: white;
+}
+
+div.stButton > button {
+  min-height: 2.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+div.stButton > button:hover {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+
+div[data-baseweb="input"] > div,
+div[data-baseweb="select"] > div,
+textarea,
+input {
+  border-radius: 8px !important;
+}
+
+.app-hero {
+  background: linear-gradient(135deg, #0f172a 0%, #1e40af 54%, #0f766e 100%);
+  border-radius: 8px;
+  padding: 1.35rem 1.5rem;
+  margin-bottom: 1.25rem;
+  color: white;
+  box-shadow: var(--shadow);
+}
+
+.app-hero h1 {
+  color: white;
+  margin: 0 0 0.35rem 0;
+}
+
+.app-hero p {
+  color: #dbeafe;
+  margin: 0;
+  max-width: 760px;
+}
+
+.app-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  box-shadow: var(--shadow);
+  margin: 0.75rem 0 1rem;
+}
+
+.app-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 0.35rem;
+}
+
+.app-muted {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.app-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.app-card strong {
+  display: block;
+  color: var(--text);
+  margin-bottom: 0.25rem;
+}
+
+.app-card span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def hero(title: str, description: str) -> None:
+    st.markdown(
+        f"""
+<div class="app-hero">
+  <h1>{html.escape(title)}</h1>
+  <p>{html.escape(description)}</p>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def panel_start(label: str | None = None, description: str | None = None) -> None:
+    label_html = f'<div class="app-section-label">{html.escape(label)}</div>' if label else ""
+    desc_html = f'<div class="app-muted">{html.escape(description)}</div>' if description else ""
+    st.markdown(f'<div class="app-panel">{label_html}{desc_html}</div>', unsafe_allow_html=True)
+
+
+def card_grid(items: list[tuple[str, str]]) -> None:
+    cards = "\n".join(
+        f'<div class="app-card"><strong>{html.escape(title)}</strong><span>{html.escape(body)}</span></div>'
+        for title, body in items
+    )
+    st.markdown(f'<div class="app-grid">{cards}</div>', unsafe_allow_html=True)
