@@ -75,6 +75,9 @@ def strip_legacy_analysis_html(result_html: str) -> str:
     """Remove legacy '분석 모델' line from stored HTML (older mock results)."""
     cleaned = re.sub(r"<p>\s*<strong>분석 모델:</strong>.*?</p>", "", result_html, flags=re.DOTALL | re.IGNORECASE)
     return cleaned
+
+
+def document_display_name(doc: dict) -> str:
     return doc.get("original_file_name") or doc.get("title") or f"document_{doc.get('document_id')}"
 
 
