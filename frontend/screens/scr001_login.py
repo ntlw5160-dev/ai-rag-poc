@@ -27,7 +27,8 @@ with left:
             if remember:
                 st.session_state.saved_username = username
             st.success(data["message"])
-            st.page_link(P.SCR005_MAIN, label="대시보드로 이동", icon=":material/dashboard:")
+            st.session_state.post_login_redirect = P.SCR005_MAIN
+            st.rerun()
         except Exception as exc:
             show_api_error(exc)
 

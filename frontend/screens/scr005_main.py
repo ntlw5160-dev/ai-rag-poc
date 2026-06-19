@@ -49,6 +49,7 @@ with project_col:
                     st.session_state.selected_project_id = p["project_id"]
                     st.session_state.projects = [p]
                     st.success(f"프로젝트가 생성되었습니다. ID: {p['project_id']}")
+                    st.rerun()
                 except Exception as exc:
                     show_api_error(exc)
     else:
@@ -58,10 +59,13 @@ with project_col:
 
 with upload_col:
     st.subheader("RFP PDF 업로드")
-    project_id = st.session_state.selected_project_id or 1
+    project_id = st.session_state.get("selected_project_id")
+    if not project_id:
+        st.warning("먼저 프로젝트를 생성하거나 선택하세요.")
     uploaded = st.file_uploader("PDF 파일", type=["pdf"])
     title = st.text_input("문서 제목", value=uploaded.name if uploaded else "")
-    if st.button("업로드", type="primary", use_container_width=True) and uploaded:
+    can_upload = bool(project_id and uploaded)
+    if st.button("업로드", type="primary", use_container_width=True, disabled=not can_upload):
         try:
             result = api.upload_document(
                 {
@@ -75,6 +79,7 @@ with upload_col:
             )
             st.session_state.selected_document_id = result["document_id"]
             st.success(result["message"])
+            st.rerun()
         except Exception as exc:
             show_api_error(exc)
 
@@ -84,11 +89,15 @@ st.subheader("qwen3 분석 실행")
 analysis_col, action_col = st.columns([0.8, 1.2], gap="large")
 
 with analysis_col:
+    selected_document_id = st.session_state.get("selected_document_id")
+    if not selected_document_id:
+        st.info("분석할 RFP PDF를 먼저 업로드하세요.")
     doc_id = st.number_input(
         "RFP document_id",
         min_value=1,
         step=1,
-        value=int(st.session_state.get("selected_document_id") or 1),
+        value=int(selected_document_id or 1),
+        disabled=not bool(selected_document_id),
     )
     memo = st.text_input("분석 메모", placeholder="분석 시 참고할 내용을 입력하세요")
 
@@ -96,7 +105,7 @@ with action_col:
     st.caption("노트북 2 FastAPI가 PDF 텍스트를 추출한 뒤 Ollama qwen3:8b로 항목별 분석을 수행합니다.")
     a1, a2, a3 = st.columns(3)
     with a1:
-        if st.button("분석 실행", type="primary", use_container_width=True):
+        if st.button("분석 실행", type="primary", use_container_width=True, disabled=not bool(selected_document_id)):
             try:
                 result = api.run_analysis(int(doc_id), st.session_state.user_id, memo or None)
                 st.session_state.selected_analysis_id = result["analysis_id"]

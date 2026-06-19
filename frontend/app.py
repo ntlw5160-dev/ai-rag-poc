@@ -19,4 +19,7 @@ if is_logged_in():
             st.rerun()
 
 pg = st.navigation(build_navigation())
+if is_logged_in() and st.session_state.get("post_login_redirect"):
+    target = st.session_state.pop("post_login_redirect")
+    st.switch_page(target)
 pg.run()
