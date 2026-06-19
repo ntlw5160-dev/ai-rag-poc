@@ -72,18 +72,37 @@ def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: boo
     """
 
 
-def _mock_response(result_type: str, document: Document, document_text: str, memo: str | None) -> str:
+def _run_llm_for_type(
+    result_type: str,
+    document_text: str,
+    memo: str | None,
+    rag_context: str,
+    instruction: str,
+) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
-    excerpt = document_text[:700] or document.title
-    return (
-        f"{label}\n\n"
-        f"- 문서명: {document.title}\n"
-        f"- 파일명: {document.original_file_name}\n"
-        f"- 메모: {memo or '-'}\n\n"
-        f"PDF에서 추출한 주요 내용 일부:\n{excerpt}\n\n"
-        "USE_MOCK_LLM=true 상태에서 생성된 임시 결과입니다. 실제 qwen3 분석을 사용하려면 "
-        "backend/.env에서 USE_MOCK_LLM=false로 설정하세요."
+    system = (
+        f"{instruction}\n\n"
+        "추가 규칙:\n"
+        "- 반드시 한국어로 답변합니다.\n"
+        "- 위 분석 지시의 항목, 순서, 형식을 그대로 따릅니다.\n"
+        "- RFP 원문에 근거가 없으면 추정하지 말고 '확인 필요'라고 표시합니다.\n"
+        "- HTML 태그 없이 일반 텍스트/Markdown만 사용합니다."
     )
+    user_prompt = f"""
+/no_think
+
+아래 RFP 원문을 분석해 "{label}" 결과를 작성하세요.
+
+사용자 메모:
+{memo or "-"}
+
+참고 지식/RAG:
+{rag_context or "-"}
+
+RFP 원문:
+{document_text}
+""".strip()
+    return _clean_model_response(generate_with_ollama(user_prompt, system=system))
 
 
 def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
@@ -98,42 +117,6 @@ def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
     return instructions
 
 
-def _build_prompt(
-    result_type: str,
-    document: Document,
-    document_text: str,
-    memo: str | None,
-    rag_context: str,
-    instruction: str,
-) -> str:
-    label = RESULT_LABELS.get(result_type, result_type)
-    return f"""
-/no_think
-
-당신은 공공/기업 RFP 분석 전문가입니다.
-아래 RFP 원문을 바탕으로 "{label}" 결과를 한국어로 작성하세요.
-
-작성 규칙:
-- 답변은 한국어로 작성합니다.
-- 아래 "분석 지시"에 적힌 항목, 순서, 형식을 반드시 따르세요.
-- 근거가 부족한 항목은 추정하지 말고 "확인 필요"로 표시합니다.
-- 내부 추론 과정, chain-of-thought는 출력하지 않습니다.
-- HTML 태그를 직접 만들지 말고 일반 텍스트/Markdown 형식으로 작성합니다.
-
-분석 지시:
-{instruction}
-
-사용자 메모:
-{memo or "-"}
-
-참고 지식/RAG 컨텍스트:
-{rag_context or "-"}
-
-RFP 원문:
-{document_text}
-""".strip()
-
-
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_text = _document_text(document)
     search_hits = search_knowledge(db, document.title, document_id=None, limit=5)
@@ -141,28 +124,17 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
         f"[참고 chunk {hit['chunk_id']}] {hit['chunk_text']}" for hit in search_hits if hit.get("chunk_text")
     )
     prompt_instructions = _load_active_prompt_instructions(db)
-
-    system = (
-        "당신은 RFP 분석 전문가입니다. 응답은 반드시 한국어로 작성하고, "
-        "관리자가 설정한 분석 지시의 항목과 형식을 정확히 따르세요."
-    )
     result_htmls: dict[str, str] = {}
 
-    for code in RESULT_TYPES:
-        if settings.use_mock_llm:
-            response = _mock_response(code, document, document_text, memo)
-            result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=True)
-            continue
-
-        prompt = _build_prompt(
-            code,
-            document,
-            document_text,
-            memo,
-            rag_context,
-            prompt_instructions.get(code, RESULT_INSTRUCTIONS["ETC"]),
+    if settings.use_mock_llm:
+        raise ValueError(
+            "현재 Mock 분석 모드(USE_MOCK_LLM=true)입니다. "
+            "backend/.env 에서 USE_MOCK_LLM=false 로 변경하고 Notebook 2 API를 재시작한 뒤 분석을 다시 실행하세요."
         )
-        response = _clean_model_response(generate_with_ollama(prompt, system=system))
+
+    for code in RESULT_TYPES:
+        instruction = prompt_instructions.get(code, RESULT_INSTRUCTIONS["ETC"])
+        response = _run_llm_for_type(code, document_text, memo, rag_context, instruction)
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
 
     return result_htmls

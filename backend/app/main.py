@@ -88,4 +88,9 @@ app.include_router(prompts.router)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "use_mock_llm": settings.use_mock_llm,
+        "ollama_model": settings.ollama_model,
+        "ollama_base_url": settings.ollama_base_url,
+    }

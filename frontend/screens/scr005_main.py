@@ -21,6 +21,19 @@ require_login()
 hero("대시보드", "프로젝트 선택, RFP 업로드, qwen3 분석 실행을 한 화면에서 처리합니다.")
 
 try:
+    health = api.health()
+    if health.get("use_mock_llm"):
+        st.error(
+            "현재 API가 **Mock 분석 모드**(USE_MOCK_LLM=true)입니다. "
+            "Notebook 2 `backend/.env` 에서 `USE_MOCK_LLM=false` 로 변경하고 API를 재시작해야 "
+            "시스템관리에 저장한 프롬프트대로 qwen3 분석이 실행됩니다."
+        )
+    else:
+        st.caption(f"qwen3 분석 모드 · 모델: {health.get('ollama_model', 'qwen3:8b')}")
+except Exception:
+    st.warning("API 헬스체크 실패. Notebook 2 FastAPI(8000) 실행 상태를 확인하세요.")
+
+try:
     summary = load_dashboard_summary()
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("RFP 문서", summary["rfp_count"])
@@ -163,9 +176,19 @@ with analysis_col:
 
 with action_col:
     st.caption("노트북 2 FastAPI가 PDF 텍스트를 추출한 뒤 Ollama qwen3:8b로 항목별 분석을 수행합니다.")
+    mock_mode = False
+    try:
+        mock_mode = bool(api.health().get("use_mock_llm"))
+    except Exception:
+        pass
     a1, a2, a3 = st.columns(3)
     with a1:
-        if st.button("분석 실행", type="primary", use_container_width=True, disabled=not doc_id):
+        if st.button(
+            "분석 실행",
+            type="primary",
+            use_container_width=True,
+            disabled=not doc_id or mock_mode,
+        ):
             try:
                 result = api.run_analysis(int(doc_id), st.session_state.user_id, memo or None)
                 st.session_state.selected_analysis_id = result["analysis_id"]
