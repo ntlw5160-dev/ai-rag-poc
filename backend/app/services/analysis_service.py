@@ -185,12 +185,14 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
             "backend/.env 에서 USE_MOCK_LLM=false 로 변경하고 Notebook 2 API를 재시작한 뒤 분석을 다시 실행하세요."
         )
 
+    responses: dict[str, str] = {}
     try:
         responses = _run_llm_for_all_types(document_text, memo, rag_context, prompt_instructions)
     except OllamaError as exc:
         if not settings.analysis_fallback_on_ollama_error:
             raise
         logger.warning("Ollama analysis failed; saving document-evidence fallback: %s", exc)
+        responses = build_fallback_responses(document_text, RESULT_TYPES)
     for code in RESULT_TYPES:
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
