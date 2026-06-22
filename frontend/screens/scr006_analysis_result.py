@@ -142,7 +142,7 @@ with c1:
 
 with c2:
     reanalysis_reason = st.text_area("재분석 의견", key="reanalysis_reason", height=90)
-    if st.button("재분석 요청", use_container_width=True):
+    if st.button("재분석 실행", type="primary", use_container_width=True):
         try:
             req = api.create_reanalysis_request(
                 {
@@ -152,22 +152,43 @@ with c2:
                 }
             )
             st.session_state.selected_reanalysis_request_id = req["request_id"]
-            st.success(f"재분석 요청이 등록되었습니다. ID: {req['request_id']}")
+            st.session_state.reanalysis_status = None
+            st.success("재분석을 시작했습니다. 진행 상황을 조회할 수 있습니다.")
+            st.rerun()
         except Exception as exc:
             show_api_error(exc)
 
 with c3:
     request_id = st.session_state.get("selected_reanalysis_request_id")
-    if st.button("재분석 실행", use_container_width=True, disabled=not request_id):
+    if request_id and st.button("진행 상황 조회", use_container_width=True):
         try:
-            result = api.run_reanalysis(int(request_id), {"version_memo": "재분석 결과"})
-            st.session_state.results_context_key = None
-            st.session_state.selected_analysis_version_id = result["analysis_version_id"]
-            st.session_state.analysis_results = api.get_analysis_results(result["analysis_version_id"])
-            st.success("재분석이 완료되었습니다.")
-            st.rerun()
+            progress = api.get_reanalysis_status(int(request_id))
+            st.session_state.reanalysis_status = progress
+            if progress["status"] == "COMPLETED" and progress.get("analysis_version_id"):
+                st.session_state.results_context_key = None
+                st.session_state.selected_analysis_version_id = progress["analysis_version_id"]
+                st.session_state.analysis_results = api.get_analysis_results(progress["analysis_version_id"])
         except Exception as exc:
             show_api_error(exc)
+
+    progress = st.session_state.get("reanalysis_status")
+    if not request_id:
+        st.caption("재분석 의견을 입력한 뒤 실행하세요.")
+    elif progress:
+        labels = {
+            "PENDING": "재분석 대기 중",
+            "IN_PROGRESS": "재분석 진행 중",
+            "COMPLETED": "재분석 완료",
+            "FAILED": "재분석 실패",
+            "CANCELLED": "재분석 중단",
+        }
+        message = f"{labels.get(progress['status'], progress['status'])} · 경과 {progress.get('elapsed_seconds') or 0}초"
+        if progress["status"] == "COMPLETED":
+            st.success(message)
+        elif progress["status"] == "FAILED":
+            st.error(progress.get("error_message") or message)
+        else:
+            st.info(message)
 
 st.divider()
 n1, n2 = st.columns(2)

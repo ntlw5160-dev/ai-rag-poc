@@ -169,6 +169,9 @@ class APIClient:
     def create_reanalysis_request(self, payload: dict) -> dict:
         return self._request("POST", "/reanalysis-requests", json=payload, headers=self._headers())
 
+    def get_reanalysis_status(self, request_id: int) -> dict:
+        return self._request("GET", f"/reanalysis-requests/{request_id}/status", headers=self._headers())
+
     def run_reanalysis(self, request_id: int, payload: dict) -> dict:
         return self._request(
             "POST",

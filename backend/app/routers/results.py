@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+from threading import Thread
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -16,7 +19,7 @@ from app.schemas import (
     ReanalysisRunRequest,
     ReanalysisRunResponse,
 )
-from app.services.analysis_service import get_results_for_version, manual_edit_results, run_reanalysis
+from app.services.analysis_service import execute_queued_reanalysis, get_results_for_version, manual_edit_results, run_reanalysis
 
 router_results = APIRouter(prefix="/analysis-results", tags=["analysis-results"])
 router_versions = APIRouter(prefix="/analysis-versions", tags=["analysis-versions"])
@@ -72,8 +75,35 @@ def create_reanalysis_request(payload: ReanalysisRequestCreate, current: Current
     db.add(req)
     db.commit()
     db.refresh(req)
+    Thread(target=execute_queued_reanalysis, args=(req.request_id,), daemon=True).start()
     return ReanalysisRequestOut(request_id=req.request_id, status=req.status)
+@router_reanalysis.get("/{request_id}/status")
+def get_reanalysis_status(request_id: int, _: CurrentUser, db: Session = Depends(get_db)):
+    request = db.get(ReanalysisRequest, request_id)
+    if request is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reanalysis request was not found.")
+    analysis = db.get(Analysis, request.analysis_id)
+    requested_at = request.requested_at
+    if requested_at and requested_at.tzinfo is None:
+        requested_at = requested_at.replace(tzinfo=UTC)
+    elapsed_seconds = int((datetime.now(UTC) - requested_at).total_seconds()) if requested_at else None
+    latest_version = (
+        db.query(AnalysisVersion)
+        .filter(AnalysisVersion.analysis_id == request.analysis_id)
+        .order_by(AnalysisVersion.version_no.desc())
+        .first()
+    )
+    is_finished = request.status in {"COMPLETED", "FAILED", "CANCELLED"}
+    return {
+        "request_id": request.request_id,
+        "analysis_id": request.analysis_id,
+        "status": request.status,
+        "elapsed_seconds": elapsed_seconds,
+        "is_finished": is_finished,
+        "analysis_version_id": latest_version.analysis_version_id if is_finished and latest_version else None,
+        "error_message": analysis.error_message if analysis else None,
 
+    }
 
 @router_reanalysis.post("/{request_id}/run", response_model=ReanalysisRunResponse)
 def run_reanalysis_request(

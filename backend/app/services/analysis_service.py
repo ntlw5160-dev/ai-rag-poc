@@ -363,15 +363,32 @@ def manual_edit_results(
     return version
 
 
+def execute_queued_reanalysis(request_id: int, version_memo: str | None = None) -> None:
+    """Run a reanalysis in a dedicated session so the API can return immediately."""
+    db = SessionLocal()
+    try:
+        request = db.get(ReanalysisRequest, request_id)
+        if request is None or request.status != "PENDING":
+            return
+        logger.info("Reanalysis %s started", request_id)
+        run_reanalysis(db, request, version_memo)
+        logger.info("Reanalysis %s completed", request_id)
+    except Exception:
+        logger.exception("Reanalysis %s failed", request_id)
+    finally:
+        db.close()
+
+    analysis = db.get(Analysis, request.analysis_id)
 def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | None = None) -> AnalysisVersion:
     analysis = db.get(Analysis, request.analysis_id)
     if analysis is None:
-        raise ValueError("분석 작업을 찾을 수 없습니다.")
+        raise ValueError("\ubd84\uc11d \uc791\uc5c5\uc744 \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.")
     document = db.get(Document, analysis.document_id)
     if document is None:
-        raise ValueError("문서를 찾을 수 없습니다.")
+        raise ValueError("\ubb38\uc11c\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.")
 
     analysis.status = "IN_PROGRESS"
+    analysis.error_message = None
     request.status = "IN_PROGRESS"
     db.flush()
 
@@ -384,20 +401,20 @@ def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | 
             document,
             analysis.memo,
             change_reason=request.reason,
-            version_memo=version_memo or "재분석 결과",
+            version_memo=version_memo or "\uc7ac\ubd84\uc11d \uacb0\uacfc",
         )
         analysis.status = "COMPLETED"
         request.status = "COMPLETED"
         db.commit()
-    except (OllamaError, Exception) as exc:
+    except Exception as exc:
         analysis.status = "FAILED"
+        analysis.error_message = str(exc)
         request.status = "FAILED"
         db.commit()
         raise ValueError(str(exc)) from exc
 
     db.refresh(version)
     return version
-
 
 def get_results_for_version(db: Session, analysis_version_id: int) -> list[dict]:
     stmt = (
