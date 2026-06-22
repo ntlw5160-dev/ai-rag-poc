@@ -108,12 +108,7 @@ for tab, code in zip(tabs, [code for code in ordered_codes if code in results_by
     display_html = strip_legacy_analysis_html(item["result_html"])
     with tab:
         st.markdown(display_html, unsafe_allow_html=True)
-        edit_htmls[code] = st.text_area(
-            "수정 HTML",
-            value=display_html,
-            height=220,
-            key=f"html_{code}_{document_id}",
-        )
+        edit_htmls[code] = display_html
 
 st.divider()
 st.subheader("저장 및 재분석")

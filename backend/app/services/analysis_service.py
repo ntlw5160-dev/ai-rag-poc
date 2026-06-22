@@ -22,7 +22,7 @@ from app.models import (
 )
 from app.services.knowledge_service import search_knowledge
 from app.services.ollama_service import OllamaError, generate_with_ollama
-from app.services.analysis_fallback_service import build_fallback_responses
+from app.services.analysis_context_service import select_analysis_context
 from app.services.pdf_service import extract_pdf_text
 
 
@@ -50,8 +50,7 @@ RESULT_INSTRUCTIONS = {
 
 def _document_text(document: Document) -> str:
     pages = extract_pdf_text(document.file_path)
-    joined = "\n\n".join(f"[page {page_no}]\n{text}" for page_no, text in pages)
-    return joined[: settings.analysis_max_chars]
+    return select_analysis_context(pages, settings.analysis_max_chars)
 
 
 def _markdown_to_html(text: str) -> str:
@@ -185,14 +184,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
             "backend/.env 에서 USE_MOCK_LLM=false 로 변경하고 Notebook 2 API를 재시작한 뒤 분석을 다시 실행하세요."
         )
 
-    responses: dict[str, str] = {}
-    try:
-        responses = _run_llm_for_all_types(document_text, memo, rag_context, prompt_instructions)
-    except OllamaError as exc:
-        if not settings.analysis_fallback_on_ollama_error:
-            raise
-        logger.warning("Ollama analysis failed; saving document-evidence fallback: %s", exc)
-        responses = build_fallback_responses(document_text, RESULT_TYPES)
+    responses = _run_llm_for_all_types(document_text, memo, rag_context, prompt_instructions)
     for code in RESULT_TYPES:
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)

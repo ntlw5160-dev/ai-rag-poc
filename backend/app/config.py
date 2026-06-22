@@ -23,11 +23,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://10.11.11.12:11434"
     ollama_model: str = "qwen3:8b"
     # CPU-only notebooks use a compact prompt and response budget.
-    ollama_timeout_seconds: int = 300
-    ollama_num_predict: int = 600
+    ollama_timeout_seconds: int = 600
+    ollama_num_predict: int = 800
     ollama_num_ctx: int = 4096
-    analysis_max_chars: int = 3500
-    analysis_fallback_on_ollama_error: bool = True
+    analysis_max_chars: int = 4500
     knowledge_chunk_size: int = 800
     knowledge_chunk_overlap: int = 100
     use_mock_llm: bool = False
