@@ -50,7 +50,7 @@ def get_status(analysis_id: int, _: CurrentUser, db: Session = Depends(get_db)):
     requested_at = analysis.requested_at
     if requested_at and requested_at.tzinfo is None:
         requested_at = requested_at.replace(tzinfo=UTC)
-    elapsed_seconds = int((datetime.now(UTC) - requested_at).total_seconds()) if requested_at else None
+    elapsed_seconds = max(0, int((datetime.now(UTC) - requested_at).total_seconds())) if requested_at else None
     is_finished = analysis.status in {"COMPLETED", "FAILED", "CANCELLED"}
     status_messages = {
         "PENDING": "분석 대기 중입니다.",

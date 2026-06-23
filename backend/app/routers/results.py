@@ -86,7 +86,7 @@ def get_reanalysis_status(request_id: int, _: CurrentUser, db: Session = Depends
     requested_at = request.requested_at
     if requested_at and requested_at.tzinfo is None:
         requested_at = requested_at.replace(tzinfo=UTC)
-    elapsed_seconds = int((datetime.now(UTC) - requested_at).total_seconds()) if requested_at else None
+    elapsed_seconds = max(0, int((datetime.now(UTC) - requested_at).total_seconds())) if requested_at else None
     latest_version = (
         db.query(AnalysisVersion)
         .filter(AnalysisVersion.analysis_id == request.analysis_id)

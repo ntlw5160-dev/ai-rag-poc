@@ -124,7 +124,7 @@ class APIClient:
             "POST",
             "/knowledge/build",
             json={"document_id": document_id, "requested_by": requested_by},
-            timeout=300,
+            timeout=30,
             headers=self._headers(),
         )
 
