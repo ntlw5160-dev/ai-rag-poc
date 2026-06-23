@@ -11,6 +11,3 @@ _raw = os.getenv("API_BASE_URL", "http://10.11.11.12:8000").strip()
 API_BASE_URL = _raw or "http://10.11.11.12:8000"
 
 # Notebook 3에서 API도 같은 PC에서 띄울 때: .env 에 http://127.0.0.1:8000 사용
-
-
-
