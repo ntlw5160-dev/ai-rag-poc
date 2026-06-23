@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     secret_key: str = "rfp-poc-secret-change-in-production"
     access_token_expire_minutes: int = 480
     upload_dir: str = "./storage/uploads"
+    max_upload_mb: int = 200
     cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
     ollama_base_url: str = "http://10.11.11.12:11434"
     ollama_model: str = "qwen3:8b"
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     analysis_max_chars: int = 8000
     knowledge_chunk_size: int = 800
     knowledge_chunk_overlap: int = 100
+    knowledge_context_max_chars: int = 4000
     use_mock_llm: bool = False
 
     @field_validator("use_mock_llm", mode="before")

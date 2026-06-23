@@ -17,7 +17,7 @@ def ensure_upload_dir() -> Path:
 
 
 def _max_upload_bytes() -> int:
-    return 50 * 1024 * 1024
+    return settings.max_upload_mb * 1024 * 1024
 
 
 def _safe_upload_path(file_path: str) -> Path:
@@ -52,7 +52,7 @@ async def save_upload_file(upload: UploadFile) -> tuple[str, str, int]:
 
             size += len(first_chunk)
             if size > max_bytes:
-                raise ValueError("파일 크기는 50MB를 초과할 수 없습니다.")
+                raise ValueError("파일 크기는 {settings.max_upload_mb}MB를 초과할 수 없습니다.")
             f.write(first_chunk)
 
             while True:
@@ -61,7 +61,7 @@ async def save_upload_file(upload: UploadFile) -> tuple[str, str, int]:
                     break
                 size += len(chunk)
                 if size > max_bytes:
-                    raise ValueError("파일 크기는 50MB를 초과할 수 없습니다.")
+                    raise ValueError("파일 크기는 {settings.max_upload_mb}MB를 초과할 수 없습니다.")
                 f.write(chunk)
     except Exception:
         if dest.exists():

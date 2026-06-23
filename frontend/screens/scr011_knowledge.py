@@ -7,12 +7,12 @@ import streamlit as st
 from api_client import api
 from navigation import P, page_link
 from ui import hero
-from utils import build_document_options, init_session, load_projects, require_admin, show_api_error
+from utils import build_document_options, document_display_name, init_session, load_projects, require_admin, show_api_error
 
 init_session()
 require_admin()
 
-hero("지식 관리", "참고문서를 등록하고 qwen3 분석에 활용할 지식 청크를 생성합니다.")
+hero("지식 관리", "참고문서를 등록하고 qwen3 분석 및 재분석에 활용할 프로젝트 지식 청크를 생성합니다.")
 
 try:
     projects = st.session_state.get("projects") or load_projects()
@@ -54,32 +54,81 @@ upload_col, job_col = st.columns(2, gap="large")
 
 with upload_col:
     st.subheader("참고문서 등록")
-    uploaded = st.file_uploader("PDF 파일", type=["pdf"])
+    uploaded_files = st.file_uploader(
+        "PDF 파일",
+        type=["pdf"],
+        accept_multiple_files=True,
+        help="파일당 최대 200MB이며 여러 PDF를 한 번에 등록할 수 있습니다.",
+    )
     document_type_labels = {
         "제안서": "PROPOSAL",
         "제안요청서": "RFP",
         "기타": "COMPANY",
     }
     selected_document_type = st.selectbox("문서 유형", list(document_type_labels))
-    title = st.text_input("문서명", value=uploaded.name if uploaded else "")
 
-    if st.button("참고문서 등록", type="primary", use_container_width=True) and uploaded:
-        try:
-            result = api.upload_document(
-                {
-                    "project_id": str(project_id),
-                    "document_type_code": document_type_labels[selected_document_type],
-                    "title": title or uploaded.name,
-                    "uploader_id": str(st.session_state.user_id),
-                },
-                uploaded.name,
-                uploaded.getvalue(),
-            )
-            st.session_state.selected_document_id = result["document_id"]
-            st.success(result["message"])
+    files = list(uploaded_files or [])
+    single_file = files[0] if len(files) == 1 else None
+    title = st.text_input(
+        "문서명",
+        value=single_file.name if single_file else "",
+        disabled=len(files) != 1,
+        help="파일을 여러 개 선택하면 각 파일명이 문서명으로 등록됩니다.",
+    )
+    existing_file_names = {
+        (document.get("original_file_name") or document_display_name(document)).casefold()
+        for document in project_documents
+    }
+    duplicate_names = sorted(
+        {uploaded.name for uploaded in files if uploaded.name.casefold() in existing_file_names}
+    )
+
+    if len(files) > 1:
+        st.caption(f"선택한 파일 {len(files)}개는 각 파일명으로 등록됩니다.")
+
+    upload_confirmed = False
+    if duplicate_names:
+        st.warning(
+            "이미 지식관리 문서로 등록된 동일한 파일명이 있습니다: "
+            + ", ".join(duplicate_names)
+            + ". 그래도 새 문서로 등록할까요?"
+        )
+        upload_confirmed = st.button("중복 파일도 등록", type="primary", use_container_width=True)
+    else:
+        upload_confirmed = st.button(
+            "참고문서 등록",
+            type="primary",
+            use_container_width=True,
+            disabled=not files,
+        )
+
+    if upload_confirmed:
+        uploaded_document_ids: list[int] = []
+        failed_files: list[str] = []
+        for uploaded in files:
+            file_title = (title.strip() or uploaded.name) if len(files) == 1 else uploaded.name
+            try:
+                result = api.upload_document(
+                    {
+                        "project_id": str(project_id),
+                        "document_type_code": document_type_labels[selected_document_type],
+                        "title": file_title,
+                        "uploader_id": str(st.session_state.user_id),
+                    },
+                    uploaded.name,
+                    uploaded.getvalue(),
+                )
+                uploaded_document_ids.append(result["document_id"])
+            except Exception as exc:
+                failed_files.append(uploaded.name)
+                show_api_error(exc)
+
+        if uploaded_document_ids:
+            st.session_state.selected_document_id = uploaded_document_ids[-1]
+            st.success(f"참고문서 {len(uploaded_document_ids)}개를 등록했습니다.")
+            if failed_files:
+                st.warning("등록하지 못한 파일: " + ", ".join(failed_files))
             st.rerun()
-        except Exception as exc:
-            show_api_error(exc)
 
 with job_col:
     st.subheader("지식화 작업")
@@ -105,7 +154,7 @@ with job_col:
         document_id = document_labels[selected_document_label]
         st.session_state.selected_document_id = document_id
 
-    st.caption("노트북 2에서 pdfplumber로 텍스트를 추출하고 청크를 DB에 저장합니다.")
+    st.caption("완료된 같은 프로젝트의 모든 지식화 문서는 qwen3 분석 및 재분석의 참고 근거로 활용됩니다.")
     c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("지식화 실행", type="primary", use_container_width=True, disabled=not document_id):
@@ -169,8 +218,7 @@ if jobs:
     st.divider()
     st.subheader("지식화 작업 목록")
     st.dataframe(jobs, use_container_width=True, hide_index=True)
-    job_id = int(jobs[0]["knowledge_job_id"])
-    page_link(P.SCR012_KNOWLEDGE_DETAIL, label=f"지식화 상세 보기 (작업 {job_id})", icon=":material/search_insights:")
+    page_link(P.SCR012_KNOWLEDGE_DETAIL, label="지식화 상세 보기", icon=":material/search_insights:")
 
 st.divider()
 page_link(P.SCR008_ADMIN, label="관리자 홈", icon=":material/admin_panel_settings:")

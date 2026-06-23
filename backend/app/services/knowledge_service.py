@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ from app.services.pdf_service import chunk_pages, extract_pdf_text
 def queue_knowledge(db: Session, document_id: int, requested_by: int) -> KnowledgeJob:
     document = db.get(Document, document_id)
     if document is None:
-        raise ValueError("\ubb38\uc11c\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.")
+        raise ValueError("Document was not found.")
     job = KnowledgeJob(document_id=document_id, requested_by=requested_by, status="PENDING")
     db.add(job)
     db.commit()
@@ -79,7 +80,7 @@ def execute_queued_knowledge(knowledge_job_id: int) -> None:
         job = db.get(KnowledgeJob, knowledge_job_id)
         if job is not None:
             job.status = "FAILED"
-            job.error_message = str(exc)
+            job.error_message = str(exc).replace("\x00", "")
             job.completed_at = datetime.now(UTC)
             db.commit()
     finally:
@@ -92,24 +93,47 @@ def build_knowledge(db: Session, document_id: int, requested_by: int) -> Knowled
     db.refresh(job)
     return job
 
-def search_knowledge(db: Session, query_text: str, document_id: int | None = None, limit: int = 5) -> list[dict]:
-    stmt = select(KnowledgeChunk).join(KnowledgeJob).where(KnowledgeJob.status == "COMPLETED")
+
+def _query_terms(query_text: str) -> list[str]:
+    terms = re.findall(r"[0-9A-Za-z\uac00-\ud7a3]{2,}", query_text.lower())
+    ignored = {"the", "and", "for", "with", "from", "this", "that", "document", "analysis"}
+    return list(dict.fromkeys(term for term in terms if term not in ignored))[:80]
+
+
+def search_knowledge(
+    db: Session,
+    query_text: str,
+    document_id: int | None = None,
+    project_id: int | None = None,
+    limit: int = 5,
+) -> list[dict]:
+    """Search completed knowledge chunks, optionally across every document in a project."""
+    stmt = (
+        select(KnowledgeChunk, Document)
+        .join(KnowledgeJob, KnowledgeChunk.knowledge_job_id == KnowledgeJob.knowledge_job_id)
+        .join(Document, KnowledgeChunk.document_id == Document.document_id)
+        .where(KnowledgeJob.status == "COMPLETED")
+    )
     if document_id:
         stmt = stmt.where(KnowledgeChunk.document_id == document_id)
-    chunks = db.scalars(stmt.limit(50)).all()
-    query_lower = query_text.lower()
-    scored = []
-    for chunk in chunks:
-        score = 1.0 if query_lower in chunk.chunk_text.lower() else 0.3
+    if project_id:
+        stmt = stmt.where(Document.project_id == project_id)
+
+    terms = _query_terms(query_text)
+    scored: list[dict] = []
+    for chunk, document in db.execute(stmt).all():
+        chunk_lower = chunk.chunk_text.lower()
+        score = sum(min(chunk_lower.count(term), 3) for term in terms)
         scored.append(
             {
                 "chunk_id": chunk.chunk_id,
                 "document_id": chunk.document_id,
+                "document_name": document.original_file_name or document.title,
                 "chunk_no": chunk.chunk_no,
                 "page_no": chunk.page_no,
-                "chunk_text": chunk.chunk_text[:500],
-                "similarity_score": score,
+                "chunk_text": chunk.chunk_text[:1200],
+                "similarity_score": float(score),
             }
         )
-    scored.sort(key=lambda x: x["similarity_score"], reverse=True)
+    scored.sort(key=lambda item: (-item["similarity_score"], item["document_id"], item["chunk_no"]))
     return scored[:limit]

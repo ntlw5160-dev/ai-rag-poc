@@ -53,6 +53,47 @@ def _document_text(document: Document) -> str:
     return select_analysis_context(pages, settings.analysis_max_chars)
 
 
+def _build_project_rag_context(search_hits: list[dict]) -> str:
+    """Include representative, relevant excerpts from every completed knowledge document."""
+    if not search_hits:
+        return ""
+
+    by_document: dict[int, list[dict]] = {}
+    for hit in search_hits:
+        by_document.setdefault(hit["document_id"], []).append(hit)
+
+    selected: list[dict] = []
+    selected_keys: set[int] = set()
+    used_chars = 0
+    max_chars = settings.knowledge_context_max_chars
+
+    for hits in by_document.values():
+        hit = hits[0]
+        excerpt = hit.get("chunk_text", "")
+        if excerpt and used_chars + len(excerpt) <= max_chars:
+            selected.append(hit)
+            selected_keys.add(hit["chunk_id"])
+            used_chars += len(excerpt)
+
+    for hit in search_hits:
+        if hit["chunk_id"] in selected_keys:
+            continue
+        excerpt = hit.get("chunk_text", "")
+        if not excerpt or used_chars + len(excerpt) > max_chars:
+            continue
+        selected.append(hit)
+        selected_keys.add(hit["chunk_id"])
+        used_chars += len(excerpt)
+
+    return "\n\n".join(
+        "[Reference: {name}, page {page}]\n{text}".format(
+            name=hit.get("document_name") or f"document {hit['document_id']}",
+            page=hit.get("page_no") or "-",
+            text=hit["chunk_text"],
+        )
+        for hit in selected
+    )
+
 def _markdown_to_html(text: str) -> str:
     lines = text.strip().splitlines()
     output: list[str] = []
@@ -231,17 +272,17 @@ def _requirement_batches(document: Document) -> list[str]:
     return batches
 
 
-def _run_requirement_analysis(document: Document, memo: str | None, instruction: str) -> str:
+def _run_requirement_analysis(document: Document, memo: str | None, rag_context: str, instruction: str) -> str:
     batches = _requirement_batches(document)
     if not batches:
-        return _run_llm_for_type("REQ", _document_text(document), memo, "", instruction)
+        return _run_llm_for_type("REQ", _document_text(document), memo, rag_context, instruction)
     item_instruction = (
         instruction
         + "\n\n\ud544\uc218 \ucd9c\ub825 \uaddc\uce59: \ubcf8\ubb38\uc5d0 \ubcf4\uc774\ub294 \uc694\uad6c\uc0ac\ud56d ID(\uc608: \uc7a5\ube44-001)\ub97c \ube60\uc9d0\uc5c6\uc774 \ud558\ub098\uc529 \ucd9c\ub825\ud558\uc138\uc694. "
         "\uac01 \ud56d\ubaa9\uc740 'ID | \uc694\uad6c\uc0ac\ud56d \uc694\uc57d | \ud544\uc218 \uc870\uac74/\uc0b0\ucd9c\ubb3c' \ud615\uc2dd\uc73c\ub85c \ud55c \uc904\uc5d0 \uc815\ub9ac\ud558\uace0, \uc77c\ubc18\uc801\uc778 \uc0ac\uc5c5\ubc30\uacbd\uc740 \ubc18\ubcf5\ud558지 \ub9c8\uc138\uc694."
     )
     return "\n\n".join(
-        _run_llm_for_type("REQ", batch, memo, "", item_instruction)
+        _run_llm_for_type("REQ", batch, memo, rag_context, item_instruction)
         for batch in batches
     )
 def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
@@ -258,10 +299,14 @@ def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_text = _document_text(document)
-    search_hits = search_knowledge(db, document.title, document_id=document.document_id, limit=5)
-    rag_context = "\n\n".join(
-        f"[참고 chunk {hit['chunk_id']}] {hit['chunk_text']}" for hit in search_hits if hit.get("chunk_text")
+    knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}"
+    search_hits = search_knowledge(
+        db,
+        knowledge_query,
+        project_id=document.project_id,
+        limit=200,
     )
+    rag_context = _build_project_rag_context(search_hits)
     prompt_instructions = _load_active_prompt_instructions(db)
     result_htmls: dict[str, str] = {}
 
@@ -276,7 +321,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     responses: dict[str, str] = {}
     for code in RESULT_TYPES:
         if code == "REQ":
-            responses[code] = _run_requirement_analysis(document, memo, prompt_instructions[code])
+            responses[code] = _run_requirement_analysis(document, memo, rag_context, prompt_instructions[code])
         else:
             responses[code] = _run_llm_for_type(
                 code,
@@ -332,7 +377,7 @@ def _create_version_with_results(
             )
         )
 
-    search_hits = search_knowledge(db, document.title, document_id=document.document_id, limit=3)
+    search_hits = search_knowledge(db, document.title, project_id=document.project_id, limit=20)
     for rank, hit in enumerate(search_hits, start=1):
         if hit.get("chunk_id"):
             db.add(
