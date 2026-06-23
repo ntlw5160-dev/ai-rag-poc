@@ -6,7 +6,7 @@ KEYWORDS = (
     "\uc0ac\uc5c5", "\ubaa9\uc801", "\uc694\uad6c", "\uae30\ub2a5", "\uc81c\uc548", "\uc81c\ucd9c",
     "\ud3c9\uac00", "\ubc30\uc810", "\uacc4\uc57d", "\uc77c\uc815", "\uc608\uc0b0", "\ubcf4\uc548",
 )
-BUSINESS_KEYWORDS = ("\uc0ac\uc5c5\uba85", "\uc0ac\uc5c5\uae30\uac04", "\uc0ac\uc5c5\ube44", "\ucd94\uc9c4\ubc30\uacbd", "\ud544\uc694\uc131")
+BUSINESS_KEYWORDS = ("\uc0ac\uc5c5\uba85", "\uc0ac\uc5c5\uae30\uac04", "\uc0ac\uc5c5\ube44", "\ucd94\uc9c4\ubc30\uacbd", "\ud544\uc694\uc131", "\ub3c4\uc785", "\ubb3c\ud488", "\uc0b0\ucd9c\ubb3c")
 
 
 def select_analysis_context(pages: list[tuple[int, str]], max_chars: int) -> str:

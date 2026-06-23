@@ -54,9 +54,48 @@ def _document_text(document: Document) -> str:
 
 
 def _markdown_to_html(text: str) -> str:
-    escaped = html.escape(text.strip())
-    return escaped.replace("\n", "<br>")
-
+    lines = text.strip().splitlines()
+    output: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        if not line:
+            index += 1
+            continue
+        if line.startswith("|") and index + 1 < len(lines) and re.fullmatch(r"[| :\-]+", lines[index + 1].strip()):
+            headers = [html.escape(cell.strip()) for cell in line.strip("|").split("|")]
+            rows: list[list[str]] = []
+            index += 2
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                rows.append([html.escape(cell.strip()) for cell in lines[index].strip().strip("|").split("|")])
+                index += 1
+            output.append("<table style=\"width:100%;border-collapse:collapse;margin:12px 0\"><thead><tr>" + "".join(f"<th style=\"border:1px solid #cbd5e1;padding:8px;text-align:left;background:#eef2ff\">{cell}</th>" for cell in headers) + "</tr></thead><tbody>")
+            for row in rows:
+                padded = row + [""] * max(0, len(headers) - len(row))
+                output.append("<tr>" + "".join(f"<td style=\"border:1px solid #cbd5e1;padding:8px;vertical-align:top\">{cell}</td>" for cell in padded[: len(headers)]) + "</tr>")
+            output.append("</tbody></table>")
+            continue
+        if line.startswith("### "):
+            output.append(f"<h3>{html.escape(line[4:])}</h3>")
+        elif line.startswith("## "):
+            output.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line.startswith(("- ", "* ", "• ")):
+            items: list[str] = []
+            while index < len(lines) and lines[index].strip().startswith(("- ", "* ", "• ")):
+                items.append(html.escape(lines[index].strip()[2:]))
+                index += 1
+            output.append("<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>")
+            continue
+        else:
+            paragraph = [line]
+            index += 1
+            while index < len(lines) and lines[index].strip() and not lines[index].strip().startswith(("|", "#", "- ", "* ", "• ")):
+                paragraph.append(lines[index].strip())
+                index += 1
+            output.append(f"<p>{html.escape(' '.join(paragraph))}</p>")
+            continue
+        index += 1
+    return "".join(output)
 
 def _clean_model_response(text: str) -> str:
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
@@ -83,8 +122,18 @@ def _run_llm_for_type(
     instruction: str,
 ) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
+    format_rule = ""
+    if result_type == "BIZ":
+        format_rule = (
+            "\n\n\ud615\uc2dd \uaddc\uce59: \ubb38\ub2e8\uc744 '### \uc0ac\uc5c5 \ubaa9\uc801', '### \uc0ac\uc5c5 \uc131\uaca9', '### \ucd94\uc9c4\ubc30\uacbd'\uc73c\ub85c \ub098\ub204\uc138\uc694. "
+            "\ub3c4\uc785\ubb3c\ud488\uacfc \uc0b0\ucd9c\ubb3c\uc740 \ubc18\ub4dc\uc2dc \ubcc4\ub3c4\uc758 Markdown \ud45c\ub85c \ucd9c\ub825\ud558\uc138\uc694. "
+            "\ub3c4\uc785\ubb3c\ud488 \ud45c \uceec\ub7fc: | \ub3c4\uc785 \ubb3c\ud488 | \uc218\ub7c9/\uaddc\uaca9 | \ub3c4\uc785 \ubaa9\uc801 |. "
+            "\uc0b0\ucd9c\ubb3c \ud45c \uceec\ub7fc: | \uc0b0\ucd9c\ubb3c | \ub0b4\uc6a9 | \uc81c\ucd9c \uc2dc\uc810 |."
+        )
+    elif result_type == "REQ":
+        format_rule = "\n\n\ud615\uc2dd \uaddc\uce59: \ub300\ubd84\ub958\ubcc4\ub85c '### \ub300\ubd84\ub958\uba85' \uc81c\ubaa9\uc744 \uc4f0\uace0, \uac01 \uc694\uad6c\uc0ac\ud56d\uc740 Markdown \ud45c(| ID | \uc694\uc57d | \ud544\uc218 \uc870\uac74/\uc0b0\ucd9c\ubb3c |)\uc5d0 \ud55c \ud589\uc529 \ucd9c\ub825\ud558\uc138\uc694."
     system = (
-        f"{instruction}\n\n"
+        f"{instruction}{format_rule}\n\n"
         "추가 규칙:\n"
         "- 반드시 한국어로 답변합니다.\n"
         "- 위 분석 지시의 항목, 순서, 형식을 그대로 따릅니다.\n"
