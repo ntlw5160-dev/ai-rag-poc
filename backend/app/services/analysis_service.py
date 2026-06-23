@@ -160,6 +160,33 @@ def _parse_marked_sections(text: str) -> dict[str, str]:
     return sections
 
 
+
+def _requirement_batches(document: Document) -> list[str]:
+    batches: list[str] = []
+    for page_no, text in extract_pdf_text(document.file_path):
+        cleaned = re.sub(r"\s+", " ", text).strip()
+        if not cleaned or not ("\uc694\uad6c\uc0ac\ud56d" in cleaned or re.search(r"[A-Za-z\uac00-\ud7a3]+-\d{3}", cleaned)):
+            continue
+        for start in range(0, len(cleaned), 3200):
+            chunk = cleaned[start : start + 3200]
+            if re.search(r"[A-Za-z\uac00-\ud7a3]+-\d{3}", chunk):
+                batches.append(f"[page {page_no}]\n{chunk}")
+    return batches
+
+
+def _run_requirement_analysis(document: Document, memo: str | None, instruction: str) -> str:
+    batches = _requirement_batches(document)
+    if not batches:
+        return _run_llm_for_type("REQ", _document_text(document), memo, "", instruction)
+    item_instruction = (
+        instruction
+        + "\n\n\ud544\uc218 \ucd9c\ub825 \uaddc\uce59: \ubcf8\ubb38\uc5d0 \ubcf4\uc774\ub294 \uc694\uad6c\uc0ac\ud56d ID(\uc608: \uc7a5\ube44-001)\ub97c \ube60\uc9d0\uc5c6\uc774 \ud558\ub098\uc529 \ucd9c\ub825\ud558\uc138\uc694. "
+        "\uac01 \ud56d\ubaa9\uc740 'ID | \uc694\uad6c\uc0ac\ud56d \uc694\uc57d | \ud544\uc218 \uc870\uac74/\uc0b0\ucd9c\ubb3c' \ud615\uc2dd\uc73c\ub85c \ud55c \uc904\uc5d0 \uc815\ub9ac\ud558\uace0, \uc77c\ubc18\uc801\uc778 \uc0ac\uc5c5\ubc30\uacbd\uc740 \ubc18\ubcf5\ud558지 \ub9c8\uc138\uc694."
+    )
+    return "\n\n".join(
+        _run_llm_for_type("REQ", batch, memo, "", item_instruction)
+        for batch in batches
+    )
 def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
     """Load prompt_content from active system_prompts; fall back to defaults when missing."""
     instructions: dict[str, str] = {}
@@ -189,16 +216,18 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
 
     # Analyze each result type independently. A combined response can omit its
     # section markers and place an unrelated section in the BIZ result.
-    responses = {
-        code: _run_llm_for_type(
-            code,
-            document_text,
-            memo,
-            rag_context,
-            prompt_instructions[code],
-        )
-        for code in RESULT_TYPES
-    }
+    responses: dict[str, str] = {}
+    for code in RESULT_TYPES:
+        if code == "REQ":
+            responses[code] = _run_requirement_analysis(document, memo, prompt_instructions[code])
+        else:
+            responses[code] = _run_llm_for_type(
+                code,
+                document_text,
+                memo,
+                rag_context,
+                prompt_instructions[code],
+            )
     for code in RESULT_TYPES:
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
