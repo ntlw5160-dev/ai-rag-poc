@@ -11,6 +11,7 @@ def extract_pdf_text(file_path: str) -> list[tuple[int, str]]:
     with pdfplumber.open(file_path) as pdf:
         for idx, page in enumerate(pdf.pages, start=1):
             text = (page.extract_text() or "").strip()
+            text = text.replace("\x00", "")
             if text:
                 pages.append((idx, text))
     if not pages:
@@ -30,6 +31,7 @@ def chunk_pages(pages: list[tuple[int, str]], chunk_size: int = 800, chunk_overl
     chunk_no = 1
     step = chunk_size - chunk_overlap
     for page_no, text in pages:
+        text = text.replace("\x00", "")
         start = 0
         while start < len(text):
             piece = text[start : start + chunk_size]
