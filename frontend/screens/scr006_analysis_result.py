@@ -1,3 +1,5 @@
+import time
+
 import site_setup  # noqa: F401
 
 import streamlit as st
@@ -152,7 +154,7 @@ with c2:
                 }
             )
             st.session_state.selected_reanalysis_request_id = req["request_id"]
-            st.session_state.reanalysis_status = None
+            st.session_state.reanalysis_status = {"status": req.get("status", "PENDING"), "elapsed_seconds": 0}
             st.success("재분석을 시작했습니다. 진행 상황을 조회할 수 있습니다.")
             st.rerun()
         except Exception as exc:
@@ -160,6 +162,19 @@ with c2:
 
 with c3:
     request_id = st.session_state.get("selected_reanalysis_request_id")
+    stored_progress = st.session_state.get("reanalysis_status")
+    if request_id and (not stored_progress or stored_progress.get("status") in {"PENDING", "IN_PROGRESS"}):
+        try:
+            progress = api.get_reanalysis_status(int(request_id))
+            st.session_state.reanalysis_status = progress
+            if progress.get("status") == "COMPLETED" and progress.get("analysis_version_id"):
+                version_id = progress["analysis_version_id"]
+                st.session_state.results_context_key = None
+                st.session_state.selected_analysis_version_id = version_id
+                st.session_state.analysis_results = api.get_analysis_results(version_id)
+                st.rerun()
+        except Exception:
+            pass
     if request_id and st.button("진행 상황 조회", use_container_width=True):
         try:
             progress = api.get_reanalysis_status(int(request_id))
@@ -189,6 +204,10 @@ with c3:
             st.error(progress.get("error_message") or message)
         else:
             st.info(message)
+
+        if progress["status"] in {"PENDING", "IN_PROGRESS"}:
+            time.sleep(3)
+            st.rerun()
 
 st.divider()
 n1, n2 = st.columns(2)
