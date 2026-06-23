@@ -102,6 +102,7 @@ if not data:
 
 ordered_codes = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
 results_by_code = {item["result_type_code"]: item for item in data["results"]}
+st.caption("사업 개요 → 요구사항 → 작성 전략 → 제출 준비 → 평가 전략 → 계약·리스크 순서로 검토하세요.")
 tabs = st.tabs([RESULT_TYPE_LABELS[code] for code in ordered_codes if code in results_by_code])
 edit_htmls: dict[str, str] = {}
 
