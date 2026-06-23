@@ -1,3 +1,5 @@
+import time
+
 import site_setup  # noqa: F401
 
 import streamlit as st
@@ -134,6 +136,7 @@ with job_col:
     progress = st.session_state.get("knowledge_status")
     if progress:
         labels = {
+            "QUEUED": "지식화 대기 중",
             "PENDING": "지식화 대기 중",
             "IN_PROGRESS": "지식화 진행 중",
             "COMPLETED": "지식화 완료",
@@ -150,6 +153,16 @@ with job_col:
             st.error(progress.get("error_message") or message)
         else:
             st.info(message)
+
+        if progress.get("status") in {"PENDING", "QUEUED", "IN_PROGRESS"}:
+            time.sleep(3)
+            try:
+                st.session_state.knowledge_status = api.get_knowledge_job(
+                    int(progress["knowledge_job_id"])
+                )
+            except Exception as exc:
+                show_api_error(exc)
+            st.rerun()
 
 jobs = st.session_state.get("knowledge_jobs", [])
 if jobs:
