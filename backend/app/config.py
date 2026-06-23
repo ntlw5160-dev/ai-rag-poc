@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic import field_validator
@@ -5,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 _ENV_FILE = _BACKEND_ROOT / ".env"
+_LOCAL_DATA_ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local")) / "RFP-Analysis-System"
 
 
 class Settings(BaseSettings):
@@ -18,7 +20,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg2://rfp_user:change_me@10.11.11.13:5432/rfp_analysis"
     secret_key: str = "rfp-poc-secret-change-in-production"
     access_token_expire_minutes: int = 480
-    upload_dir: str = "./storage/uploads"
+    # Keep user-uploaded RFP files outside the Git working tree.
+    upload_dir: str = str(_LOCAL_DATA_ROOT / "uploads")
     max_upload_mb: int = 200
     cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
     ollama_base_url: str = "http://10.11.11.12:11434"

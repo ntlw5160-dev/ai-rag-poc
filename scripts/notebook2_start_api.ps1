@@ -12,6 +12,10 @@ if (-not (Test-Path ".env")) {
     Write-Host "USE_MOCK_LLM=true 를 false 로 변경했습니다. API 재시작이 필요합니다." -ForegroundColor Yellow
 }
 
+if (Select-String -Path ".env" -Pattern "(?m)^UPLOAD_DIR=\./storage/uploads" -Quiet) {
+    Write-Host "Legacy upload path detected. Run scripts\notebook2_migrate_upload_storage.ps1 before starting the API." -ForegroundColor Yellow
+}
+
 if (-not (Test-Path ".venv")) {
     python -m venv .venv
 }
