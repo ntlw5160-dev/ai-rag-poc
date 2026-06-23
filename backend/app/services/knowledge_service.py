@@ -4,35 +4,53 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.database import SessionLocal
 from app.models import Document, KnowledgeChunk, KnowledgeJob, VectorEmbedding
 from app.services.pdf_service import chunk_pages, extract_pdf_text
 
 
-def build_knowledge(db: Session, document_id: int, requested_by: int) -> KnowledgeJob:
+def queue_knowledge(db: Session, document_id: int, requested_by: int) -> KnowledgeJob:
     document = db.get(Document, document_id)
     if document is None:
-        raise ValueError("문서를 찾을 수 없습니다.")
-
-    job = KnowledgeJob(
-        document_id=document_id,
-        requested_by=requested_by,
-        status="IN_PROGRESS",
-        started_at=datetime.now(UTC),
-    )
+        raise ValueError("\ubb38\uc11c\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.")
+    job = KnowledgeJob(document_id=document_id, requested_by=requested_by, status="PENDING")
     db.add(job)
-    db.flush()
+    db.commit()
+    db.refresh(job)
+    return job
 
+
+def execute_queued_knowledge(knowledge_job_id: int) -> None:
+    db = SessionLocal()
     try:
+        job = db.get(KnowledgeJob, knowledge_job_id)
+        if job is None or job.status != "PENDING":
+            return
+        document = db.get(Document, job.document_id)
+        if document is None:
+            job.status = "FAILED"
+            job.error_message = "Document was not found."
+            job.completed_at = datetime.now(UTC)
+            db.commit()
+            return
+
+        job.status = "IN_PROGRESS"
+        job.started_at = datetime.now(UTC)
+        job.error_message = None
+        job.chunk_count = 0
+        job.embedding_count = 0
+        db.commit()
+
         pages = extract_pdf_text(document.file_path)
         chunks_data = chunk_pages(
             pages,
             chunk_size=settings.knowledge_chunk_size,
             chunk_overlap=settings.knowledge_chunk_overlap,
         )
-        for item in chunks_data:
+        for index, item in enumerate(chunks_data, start=1):
             chunk = KnowledgeChunk(
                 knowledge_job_id=job.knowledge_job_id,
-                document_id=document_id,
+                document_id=document.document_id,
                 chunk_no=item["chunk_no"],
                 page_no=item["page_no"],
                 section_title=item["section_title"],
@@ -48,20 +66,31 @@ def build_knowledge(db: Session, document_id: int, requested_by: int) -> Knowled
                     vector_store_name="chroma",
                 )
             )
+            job.chunk_count = index
+            job.embedding_count = index
+            if index % 10 == 0:
+                db.commit()
 
-        job.chunk_count = len(chunks_data)
-        job.embedding_count = len(chunks_data)
         job.status = "COMPLETED"
         job.completed_at = datetime.now(UTC)
+        db.commit()
     except Exception as exc:
-        job.status = "FAILED"
-        job.error_message = str(exc)
-        job.completed_at = datetime.now(UTC)
+        db.rollback()
+        job = db.get(KnowledgeJob, knowledge_job_id)
+        if job is not None:
+            job.status = "FAILED"
+            job.error_message = str(exc)
+            job.completed_at = datetime.now(UTC)
+            db.commit()
+    finally:
+        db.close()
 
-    db.commit()
+
+def build_knowledge(db: Session, document_id: int, requested_by: int) -> KnowledgeJob:
+    job = queue_knowledge(db, document_id, requested_by)
+    execute_queued_knowledge(job.knowledge_job_id)
     db.refresh(job)
     return job
-
 
 def search_knowledge(db: Session, query_text: str, document_id: int | None = None, limit: int = 5) -> list[dict]:
     stmt = select(KnowledgeChunk).join(KnowledgeJob).where(KnowledgeJob.status == "COMPLETED")

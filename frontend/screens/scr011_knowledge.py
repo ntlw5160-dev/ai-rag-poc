@@ -47,22 +47,52 @@ with job_col:
         value=int(st.session_state.get("selected_document_id") or 1),
     )
     st.caption("노트북 2에서 pdfplumber로 텍스트를 추출하고 청크를 DB에 저장합니다.")
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("지식화 실행", type="primary", use_container_width=True):
             try:
                 job = api.build_knowledge(int(document_id), st.session_state.user_id)
                 st.session_state.selected_knowledge_job_id = job["knowledge_job_id"]
-                st.success(f"상태: {job['status']} - 청크: {job['chunk_count']}")
+                st.session_state.knowledge_status = job
+                st.rerun()
             except Exception as exc:
                 show_api_error(exc)
     with c2:
+        if st.button("진행 상황 조회", use_container_width=True):
+            job_id = st.session_state.get("selected_knowledge_job_id")
+            if not job_id:
+                st.warning("먼저 지식화 작업을 실행하세요.")
+            else:
+                try:
+                    st.session_state.knowledge_status = api.get_knowledge_job(int(job_id))
+                except Exception as exc:
+                    show_api_error(exc)
+    with c3:
         if st.button("작업 목록", use_container_width=True):
             try:
                 st.session_state.knowledge_jobs = api.list_knowledge_jobs(document_id=int(document_id))
             except Exception as exc:
                 show_api_error(exc)
 
+    progress = st.session_state.get("knowledge_status")
+    if progress:
+        labels = {
+            "PENDING": "지식화 대기 중",
+            "IN_PROGRESS": "지식화 진행 중",
+            "COMPLETED": "지식화 완료",
+            "FAILED": "지식화 실패",
+        }
+        message = (
+            f"{labels.get(progress.get('status'), progress.get('status'))} · "
+            f"청크 {progress.get('chunk_count') or 0}개 · "
+            f"임베딩 {progress.get('embedding_count') or 0}개"
+        )
+        if progress.get("status") == "COMPLETED":
+            st.success(message)
+        elif progress.get("status") == "FAILED":
+            st.error(progress.get("error_message") or message)
+        else:
+            st.info(message)
 jobs = st.session_state.get("knowledge_jobs", [])
 if jobs:
     st.divider()

@@ -1,3 +1,5 @@
+from threading import Thread
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -12,7 +14,7 @@ from app.schemas import (
     KnowledgeRebuildRequest,
     KnowledgeSearchTestRequest,
 )
-from app.services.knowledge_service import build_knowledge, search_knowledge
+from app.services.knowledge_service import execute_queued_knowledge, queue_knowledge, search_knowledge
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
@@ -20,7 +22,9 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 @router.post("/build", response_model=KnowledgeJobOut)
 def build(payload: KnowledgeBuildRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
-        return build_knowledge(db, payload.document_id, current.user_id)
+        job = queue_knowledge(db, payload.document_id, current.user_id)
+        Thread(target=execute_queued_knowledge, args=(job.knowledge_job_id,), daemon=True).start()
+        return job
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -28,7 +32,9 @@ def build(payload: KnowledgeBuildRequest, current: CurrentUser, db: Session = De
 @router.post("/rebuild", response_model=KnowledgeJobOut)
 def rebuild(payload: KnowledgeRebuildRequest, current: CurrentUser, db: Session = Depends(get_db)):
     try:
-        return build_knowledge(db, payload.document_id, current.user_id)
+        job = queue_knowledge(db, payload.document_id, current.user_id)
+        Thread(target=execute_queued_knowledge, args=(job.knowledge_job_id,), daemon=True).start()
+        return job
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
