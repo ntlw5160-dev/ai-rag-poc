@@ -123,7 +123,8 @@ def _run_llm_for_all_types(
         "Return exactly six sections using these markers: [[BIZ]], [[REQ]], [[GUIDE]], [[DOC]], [[EVAL]], [[ETC]].\n"
         "Start directly with [[BIZ]]; never output a preamble or reasoning.\n"
         "Do not use HTML. Use concise Markdown bullets. If evidence is missing, write '확인 필요'.\n"
-        "Keep all reasoning internal and output only the six completed sections."
+        "Keep all reasoning internal and output only the six completed sections.\n"
+        "Treat the target RFP text as the sole authoritative source. Reference knowledge may support it, but must never add facts from another document."
     )
     user_prompt = f"""
 /no_think
@@ -173,7 +174,7 @@ def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_text = _document_text(document)
-    search_hits = search_knowledge(db, document.title, document_id=None, limit=5)
+    search_hits = search_knowledge(db, document.title, document_id=document.document_id, limit=5)
     rag_context = "\n\n".join(
         f"[참고 chunk {hit['chunk_id']}] {hit['chunk_text']}" for hit in search_hits if hit.get("chunk_text")
     )
@@ -245,7 +246,7 @@ def _create_version_with_results(
             )
         )
 
-    search_hits = search_knowledge(db, document.title, document_id=None, limit=3)
+    search_hits = search_knowledge(db, document.title, document_id=document.document_id, limit=3)
     for rank, hit in enumerate(search_hits, start=1):
         if hit.get("chunk_id"):
             db.add(
