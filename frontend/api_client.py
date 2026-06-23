@@ -194,6 +194,17 @@ class APIClient:
     def get_analysis_version(self, analysis_version_id: int) -> dict:
         return self._request("GET", f"/analysis-versions/{analysis_version_id}", headers=self._headers())
 
+    def get_rfp_workbench(self, analysis_version_id: int) -> dict:
+        return self._request("GET", f"/rfp-workbench/versions/{analysis_version_id}", headers=self._headers())
+
+    def update_requirement_assessment(self, requirement_id: int, payload: dict) -> dict:
+        return self._request(
+            "PATCH",
+            f"/rfp-workbench/requirements/{requirement_id}",
+            json=payload,
+            headers=self._headers(),
+        )
+
     def get_result_types(self) -> list:
         return self._request("GET", "/codes/result-types", headers=self._headers())
 

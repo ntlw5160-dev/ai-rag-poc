@@ -118,6 +118,136 @@ for tab, code in zip(tabs, [code for code in ordered_codes if code in results_by
         edit_htmls[code] = display_html
 
 st.divider()
+st.subheader("요구사항 대응 워크벤치")
+st.caption("요구사항 ID, PDF 원문 근거, 제안 대응방안과 리스크를 한 항목씩 검토합니다.")
+
+if version_id:
+    try:
+        workbench = api.get_rfp_workbench(int(version_id))
+    except Exception as exc:
+        st.info("요구사항 워크벤치 데이터가 없습니다. DB 마이그레이션 적용 후 이 RFP를 재분석하세요.")
+        workbench = None
+
+    if workbench:
+        requirements = workbench.get("requirements", [])
+        checklist_items = workbench.get("checklist_items", [])
+        issues = workbench.get("issues", [])
+        metric_columns = st.columns(3)
+        metric_columns[0].metric("추출 요구사항", len(requirements))
+        metric_columns[1].metric("미검토", sum(item["review_status"] == "UNREVIEWED" for item in requirements))
+        metric_columns[2].metric("확인할 리스크", len(issues))
+
+        if requirements:
+            table_rows = [
+                {
+                    "ID": item["requirement_code"],
+                    "분류": item["requirement_category"],
+                    "요구사항": item["requirement_name"],
+                    "원문": item.get("source_anchor") or "-",
+                    "검토": item["review_status"],
+                    "리스크": item["risk_level"],
+                }
+                for item in requirements
+            ]
+            st.dataframe(table_rows, use_container_width=True, hide_index=True)
+
+            requirement_by_id = {item["rfp_requirement_id"]: item for item in requirements}
+            selected_id = st.selectbox(
+                "검토할 요구사항",
+                list(requirement_by_id.keys()),
+                format_func=lambda value: (
+                    f"{requirement_by_id[value]['requirement_code']} · "
+                    f"{requirement_by_id[value]['requirement_name']}"
+                ),
+                key=f"workbench_requirement_{version_id}",
+            )
+            selected_requirement = requirement_by_id[selected_id]
+            st.markdown(f"**원문 위치:** {selected_requirement.get('source_anchor') or '확인 필요'}")
+            st.write(selected_requirement["requirement_text"])
+            conditions = selected_requirement.get("mandatory_conditions") or []
+            if conditions:
+                with st.expander("추출된 필수 조건", expanded=False):
+                    for condition in conditions:
+                        st.write(f"- {condition}")
+            with st.expander("PDF 원문 근거", expanded=False):
+                for evidence in selected_requirement.get("evidences", []):
+                    st.caption(evidence.get("source_anchor") or "원문")
+                    st.text(evidence["excerpt"])
+
+            review_statuses = ["UNREVIEWED", "REVIEWING", "RESPONDED", "CONFIRMED", "EXCLUDED"]
+            risk_levels = ["NONE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+            with st.form(f"requirement_assessment_{selected_id}"):
+                left, right = st.columns(2)
+                with left:
+                    review_status = st.selectbox(
+                        "검토 상태",
+                        review_statuses,
+                        index=review_statuses.index(selected_requirement["review_status"]),
+                    )
+                with right:
+                    risk_level = st.selectbox(
+                        "리스크 수준",
+                        risk_levels,
+                        index=risk_levels.index(selected_requirement["risk_level"]),
+                    )
+                response_strategy = st.text_area(
+                    "제안 대응방안",
+                    value=selected_requirement.get("response_strategy") or "",
+                    placeholder="제안서의 구현방안, 제품 기능, 시연 항목을 작성하세요.",
+                )
+                risk_note = st.text_area("리스크·질의 사항", value=selected_requirement.get("risk_note") or "")
+                review_note = st.text_area("검토 메모", value=selected_requirement.get("review_note") or "")
+                if st.form_submit_button("요구사항 검토 저장", type="primary"):
+                    try:
+                        api.update_requirement_assessment(
+                            int(selected_id),
+                            {
+                                "review_status": review_status,
+                                "risk_level": risk_level,
+                                "response_strategy": response_strategy,
+                                "risk_note": risk_note,
+                                "review_note": review_note,
+                            },
+                        )
+                        st.success("요구사항 검토 내용을 저장했습니다.")
+                        st.rerun()
+                    except Exception as exc:
+                        show_api_error(exc)
+        else:
+            st.info("이 버전에는 요구사항 데이터가 없습니다. DB 마이그레이션 적용 후 재분석하세요.")
+
+        if issues:
+            st.markdown("#### 자동 점검 리스크")
+            st.dataframe(
+                [
+                    {
+                        "수준": item["severity"],
+                        "항목": item["title"],
+                        "내용": item["description"],
+                        "근거": item.get("source_anchor") or "-",
+                    }
+                    for item in issues
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        if checklist_items:
+            with st.expander("제출·평가·보안 체크리스트", expanded=False):
+                st.dataframe(
+                    [
+                        {
+                            "유형": item["item_type"],
+                            "확인 항목": item["item_name"],
+                            "원문": item.get("source_anchor") or "-",
+                            "상태": item["completion_status"],
+                        }
+                        for item in checklist_items
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+st.divider()
 st.subheader("저장 및 재분석")
 version_memo = st.text_input("버전 메모", value="사용자 수정")
 change_reason = st.text_input("변경 사유", value="내용 보완")

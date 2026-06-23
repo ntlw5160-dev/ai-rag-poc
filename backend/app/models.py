@@ -109,6 +109,93 @@ class AnalysisResult(Base):
     version: Mapped["AnalysisVersion"] = relationship(back_populates="results")
 
 
+class RfpRequirement(Base):
+    """A source-traceable requirement extracted from one RFP analysis version."""
+
+    __tablename__ = "rfp_requirements"
+    __table_args__ = (UniqueConstraint("analysis_version_id", "requirement_code"),)
+
+    rfp_requirement_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    analysis_version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("analysis_versions.analysis_version_id", ondelete="CASCADE"), nullable=False
+    )
+    requirement_code: Mapped[str] = mapped_column(String(30), nullable=False)
+    requirement_category: Mapped[str] = mapped_column(String(20), nullable=False)
+    requirement_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    requirement_definition: Mapped[str | None] = mapped_column(Text)
+    requirement_text: Mapped[str] = mapped_column(Text, nullable=False)
+    mandatory_conditions_json: Mapped[list | None] = mapped_column(JSONB)
+    source_page_start: Mapped[int | None] = mapped_column(Integer)
+    source_page_end: Mapped[int | None] = mapped_column(Integer)
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    review_status: Mapped[str] = mapped_column(String(30), nullable=False, default="UNREVIEWED")
+    response_strategy: Mapped[str | None] = mapped_column(Text)
+    risk_level: Mapped[str] = mapped_column(String(20), nullable=False, default="NONE")
+    risk_note: Mapped[str | None] = mapped_column(Text)
+    review_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.user_id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    evidences: Mapped[list["RequirementEvidence"]] = relationship(
+        back_populates="requirement", cascade="all, delete-orphan"
+    )
+
+
+class RequirementEvidence(Base):
+    __tablename__ = "requirement_evidences"
+
+    requirement_evidence_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    rfp_requirement_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("rfp_requirements.rfp_requirement_id", ondelete="CASCADE"), nullable=False
+    )
+    evidence_type: Mapped[str] = mapped_column(String(30), nullable=False, default="REQUIREMENT")
+    page_no: Mapped[int | None] = mapped_column(Integer)
+    excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    requirement: Mapped["RfpRequirement"] = relationship(back_populates="evidences")
+
+
+class BidChecklistItem(Base):
+    __tablename__ = "bid_checklist_items"
+
+    checklist_item_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    analysis_version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("analysis_versions.analysis_version_id", ondelete="CASCADE"), nullable=False
+    )
+    item_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    item_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    item_description: Mapped[str | None] = mapped_column(Text)
+    source_page_no: Mapped[int | None] = mapped_column(Integer)
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    completion_status: Mapped[str] = mapped_column(String(30), nullable=False, default="TODO")
+    owner_name: Mapped[str | None] = mapped_column(String(100))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class RfpIssue(Base):
+    __tablename__ = "rfp_issues"
+
+    rfp_issue_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    analysis_version_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("analysis_versions.analysis_version_id", ondelete="CASCADE"), nullable=False
+    )
+    issue_type: Mapped[str] = mapped_column(String(30), nullable=False, default="RISK")
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(String(20), nullable=False, default="MEDIUM")
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="OPEN")
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class ReanalysisRequest(Base):
     __tablename__ = "reanalysis_requests"
     request_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

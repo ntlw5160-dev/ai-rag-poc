@@ -260,6 +260,74 @@ class AnalysisVersionDetailOut(AnalysisVersionOut):
     results: list[AnalysisResultItem] = []
 
 
+class RequirementEvidenceOut(BaseModel):
+    requirement_evidence_id: int
+    evidence_type: str
+    page_no: int | None
+    excerpt: str
+    source_anchor: str | None
+
+
+class RfpRequirementOut(BaseModel):
+    rfp_requirement_id: int
+    requirement_code: str
+    requirement_category: str
+    requirement_name: str
+    requirement_definition: str | None
+    requirement_text: str
+    mandatory_conditions: list[str] = []
+    source_page_start: int | None
+    source_page_end: int | None
+    source_anchor: str | None
+    review_status: str
+    response_strategy: str | None
+    risk_level: str
+    risk_note: str | None
+    review_note: str | None
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+    evidences: list[RequirementEvidenceOut] = []
+
+
+class RequirementAssessmentUpdate(BaseModel):
+    review_status: str | None = None
+    response_strategy: str | None = None
+    risk_level: str | None = None
+    risk_note: str | None = None
+    review_note: str | None = None
+
+
+class BidChecklistItemOut(BaseModel):
+    checklist_item_id: int
+    item_type: str
+    item_name: str
+    item_description: str | None
+    source_page_no: int | None
+    source_anchor: str | None
+    is_required: bool
+    completion_status: str
+    owner_name: str | None
+    note: str | None
+
+
+class RfpIssueOut(BaseModel):
+    rfp_issue_id: int
+    issue_type: str
+    title: str
+    description: str
+    severity: str
+    source_anchor: str | None
+    status: str
+    resolution_note: str | None
+
+
+class RfpWorkbenchResponse(BaseModel):
+    analysis_version_id: int
+    requirements: list[RfpRequirementOut]
+    checklist_items: list[BidChecklistItemOut]
+    issues: list[RfpIssueOut]
+
+
 class CodeItem(BaseModel):
     code: str
     name: str

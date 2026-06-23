@@ -10,7 +10,7 @@ from app.auth import hash_password
 from app.config import ENV_FILE_PATH, settings
 from app.database import SessionLocal
 from app.models import User
-from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users
+from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users, workbench
 from app.services.file_storage import ensure_upload_dir
 
 logger = logging.getLogger("uvicorn.error")
@@ -40,6 +40,12 @@ def ensure_schema_updates() -> None:
     db: Session = SessionLocal()
     try:
         db.execute(text("ALTER TABLE analyses ADD COLUMN IF NOT EXISTS error_message TEXT"))
+        workbench_table = db.scalar(text("SELECT to_regclass('public.rfp_requirements')"))
+        if workbench_table is None:
+            logger.warning(
+                "RFP 분석 2.0 워크벤치 테이블이 없습니다. "
+                "database/migrations/001_rfp_analysis_v2.sql 을 적용한 뒤 RFP를 재분석하세요."
+            )
         db.commit()
     finally:
         db.close()
@@ -93,6 +99,7 @@ app.include_router(analyses.router)
 app.include_router(results.router_results)
 app.include_router(results.router_versions)
 app.include_router(results.router_reanalysis)
+app.include_router(workbench.router)
 app.include_router(codes.router)
 app.include_router(prompts.router)
 
@@ -101,7 +108,7 @@ app.include_router(prompts.router)
 def health():
     return {
         "status": "ok",
-        "api_revision": "analysis-thread-runner-20260619",
+        "api_revision": "rfp-workbench-v2-20260623",
         "use_mock_llm": settings.use_mock_llm,
         "ollama_model": settings.ollama_model,
         "ollama_base_url": settings.ollama_base_url,

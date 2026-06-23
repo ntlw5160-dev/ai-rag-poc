@@ -38,6 +38,12 @@ DB 초기화:
 .\scripts\notebook3_init_db.ps1
 ```
 
+기존 DB를 RFP 분석 2.0 구조로 확장할 때는, PostgreSQL 백업 후 아래 마이그레이션을 한 번 실행합니다. 기존 분석 이력은 보존되며, 기존 문서는 재분석해야 요구사항 대응 워크벤치 데이터가 생성됩니다.
+
+```powershell
+psql -h 10.11.11.13 -U rfp_user -d rfp_analysis -f database\migrations\001_rfp_analysis_v2.sql
+```
+
 Streamlit 실행:
 
 ```powershell
@@ -110,6 +116,16 @@ git checkout Cursor-AI
 4. FastAPI가 PDF 텍스트를 추출하고 Ollama qwen3:8b에 분석을 요청합니다.
 5. 분석 결과가 PostgreSQL에 버전별로 저장됩니다.
 6. 사용자는 Streamlit에서 결과를 확인하고 수정/재분석할 수 있습니다.
+
+## RFP 분석 2.0
+
+분석 결과는 기존의 6개 요약 탭과 함께 다음 데이터를 별도로 저장합니다.
+
+- 원문 요구사항 ID(SFR/PER/SIR/SER/QUR/PSR), 제목, 전체 근거 문구, PDF 페이지
+- 요구사항별 제안 대응방안, 검토 상태, 리스크 및 검토 메모
+- 제출·평가·보안·일정 점검 항목과 자동 발견 리스크
+
+이 데이터는 `분석 결과` 화면의 **요구사항 대응 워크벤치**에서 검토합니다. 새 분석 또는 재분석을 실행하면 해당 분석 버전의 요구사항 스냅샷이 생성됩니다.
 
 지식화 청크 기본값:
 

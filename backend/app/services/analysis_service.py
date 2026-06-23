@@ -24,6 +24,11 @@ from app.services.knowledge_service import search_knowledge
 from app.services.ollama_service import OllamaError, generate_with_ollama
 from app.services.analysis_context_service import select_analysis_context
 from app.services.pdf_service import extract_pdf_text
+from app.services.requirement_service import (
+    build_requirement_markdown,
+    extract_rfp_requirements,
+    persist_requirement_workbench,
+)
 
 
 RESULT_TYPES = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
@@ -299,6 +304,7 @@ def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_text = _document_text(document)
+    requirements = extract_rfp_requirements(document.file_path)
     knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}"
     search_hits = search_knowledge(
         db,
@@ -321,7 +327,9 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     responses: dict[str, str] = {}
     for code in RESULT_TYPES:
         if code == "REQ":
-            responses[code] = _run_requirement_analysis(document, memo, rag_context, prompt_instructions[code])
+            # Requirement coverage is deterministic.  A model can summarize this
+            # data later, but it must not decide which RFP IDs are present.
+            responses[code] = build_requirement_markdown(requirements)
         else:
             responses[code] = _run_llm_for_type(
                 code,
@@ -376,6 +384,11 @@ def _create_version_with_results(
                 result_html=html_result,
             )
         )
+
+    # Store a source-traceable snapshot alongside the readable six-tab result.
+    # This deliberately runs for every version, so a reanalysis never overwrites
+    # a previous version's requirement review evidence.
+    persist_requirement_workbench(db, version.analysis_version_id, document.file_path)
 
     search_hits = search_knowledge(db, document.title, project_id=document.project_id, limit=20)
     for rank, hit in enumerate(search_hits, start=1):
