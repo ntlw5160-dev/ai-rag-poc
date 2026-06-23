@@ -37,6 +37,8 @@ class APIClient:
             ) from exc
         except httpx.TimeoutException as exc:
             raise APIError(f"API 요청 시간이 초과되었습니다: {url}", url=url) from exc
+        except httpx.HTTPError as exc:
+            raise APIError(f"API 서버와의 연결이 중단되었습니다. 잠시 후 다시 시도해 주세요. ({url})", url=url) from exc
 
         if response.status_code >= 400:
             detail = response.text

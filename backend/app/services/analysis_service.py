@@ -518,12 +518,19 @@ def execute_queued_reanalysis(request_id: int, version_memo: str | None = None) 
         logger.info("Reanalysis %s started", request_id)
         run_reanalysis(db, request, version_memo)
         logger.info("Reanalysis %s completed", request_id)
-    except Exception:
+    except Exception as exc:
+        db.rollback()
+        request = db.get(ReanalysisRequest, request_id)
+        if request is not None:
+            request.status = "FAILED"
+            analysis = db.get(Analysis, request.analysis_id)
+            if analysis is not None and analysis.status != "COMPLETED":
+                analysis.status = "FAILED"
+                analysis.error_message = str(exc)
+            db.commit()
         logger.exception("Reanalysis %s failed", request_id)
     finally:
         db.close()
-
-    analysis = db.get(Analysis, request.analysis_id)
 def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | None = None) -> AnalysisVersion:
     analysis = db.get(Analysis, request.analysis_id)
     if analysis is None:
@@ -535,7 +542,9 @@ def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | 
     analysis.status = "IN_PROGRESS"
     analysis.error_message = None
     request.status = "IN_PROGRESS"
-    db.flush()
+    # Make progress visible to the separate status-request session before Ollama runs.
+    db.commit()
+    db.refresh(request)
 
     try:
         version = _create_version_with_results(

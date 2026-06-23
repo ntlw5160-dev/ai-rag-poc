@@ -53,7 +53,11 @@ with select_col:
     project_id = project_labels[selected_project_name]
     st.session_state.selected_project_id = project_id
 
-    rfp_docs = load_rfp_documents(project_id)
+    try:
+        rfp_docs = load_rfp_documents(project_id)
+    except Exception as exc:
+        show_api_error(exc)
+        st.stop()
     if not rfp_docs:
         st.info("선택한 프로젝트에 업로드된 RFP PDF가 없습니다.")
         st.stop()
