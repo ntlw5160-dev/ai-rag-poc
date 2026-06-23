@@ -39,7 +39,7 @@ RESULT_LABELS = {
 }
 
 RESULT_INSTRUCTIONS = {
-    "BIZ": "사업명, 발주기관, 사업 배경, 목적, 사업 범위, 추진 일정, 예산/기간 정보를 정리하세요.",
+    "BIZ": "\uc6d0\ubb38 \ucd08\ubc18\uc758 \uc0ac\uc5c5 \uc694\uc57d\ud45c\ub97c \uc6b0\uc120 \ud655\uc778\ud558\uc5ec \uc0ac\uc5c5\uba85, \ubc1c\uc8fc\uae30\uad00, \uc0ac\uc5c5 \ubc30\uacbd, \ubaa9\uc801, \uc0ac\uc5c5 \ubc94\uc704, \ucd94\uc9c4 \uc77c\uc815, \uc0ac\uc5c5\ube44/\uae30\uac04\uc744 \uc815\ud655\ud788 \uc815\ub9ac\ud558\uc138\uc694. \ud45c\uc5d0 \uc788\ub294 \uac12\uc740 \ubc18\ub4dc\uc2dc \uadf8\ub300\ub85c \uc0ac\uc6a9\ud558\uace0, \uc6d0\ubb38\uc5d0 \uc5c6\uc744 \ub54c\ub9cc \ud655\uc778 \ud544\uc694\ub85c \ud45c\uc2dc\ud558\uc138\uc694.",
     "REQ": "기능 요구사항, 비기능 요구사항, 기술 요구사항, 보안/운영 요구사항을 표로 정리하세요.",
     "GUIDE": "제안서 목차, 작성 형식, 분량, 제출 방식, 유의사항을 실행 가능한 체크리스트로 정리하세요.",
     "DOC": "제출해야 하는 서류, 증빙자료, 서식, 제출 기한과 누락 위험 항목을 정리하세요.",
