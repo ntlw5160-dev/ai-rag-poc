@@ -1,3 +1,5 @@
+import time
+
 import site_setup  # noqa: F401
 
 import streamlit as st
@@ -185,6 +187,17 @@ with action_col:
     except Exception:
         pass
 
+    active_analysis_id = st.session_state.get("selected_analysis_id")
+    stored_progress = st.session_state.get("analysis_status")
+    if active_analysis_id and stored_progress and stored_progress.get("status") in {"PENDING", "IN_PROGRESS"}:
+        try:
+            progress = api.get_analysis_status(int(active_analysis_id))
+            st.session_state.analysis_status = progress
+            if progress.get("analysis_version_id"):
+                st.session_state.selected_analysis_version_id = progress["analysis_version_id"]
+        except Exception:
+            pass
+
     a1, a2, a3 = st.columns(3)
     with a1:
         if st.button(
@@ -245,15 +258,22 @@ with action_col:
         status_text = progress.get("status", "PENDING")
         message = f"{labels.get(status_text, status_text)} · 경과 {progress.get('elapsed_seconds') or 0}초"
         if status_text == "COMPLETED":
+            version_id = progress.get("analysis_version_id")
+            if version_id:
+                st.session_state.selected_analysis_version_id = version_id
+                st.session_state.results_context_key = None
+                st.switch_page(P.SCR006_ANALYSIS_RESULT)
             st.success(message)
-            if progress.get("analysis_version_id"):
-                st.caption("결과 화면에서 최신 분석 결과를 확인할 수 있습니다.")
         elif status_text == "FAILED":
             st.error(progress.get("error_message") or progress.get("message") or message)
         elif status_text == "CANCELLED":
             st.warning(message)
         else:
             st.info(message)
+
+        if status_text in {"PENDING", "IN_PROGRESS"}:
+            time.sleep(3)
+            st.rerun()
 
 st.divider()
 st.subheader("빠른 이동")
