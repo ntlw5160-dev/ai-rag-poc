@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models import Document, KnowledgeChunk, KnowledgeJob, VectorEmbedding
+from app.models import Document, KnowledgeChunk, KnowledgeJob, Project, VectorEmbedding
 from app.services.pdf_service import chunk_pages, extract_pdf_text
 
 
@@ -105,13 +105,15 @@ def search_knowledge(
     query_text: str,
     document_id: int | None = None,
     project_id: int | None = None,
+    preferred_project_id: int | None = None,
     limit: int = 5,
 ) -> list[dict]:
-    """Search completed knowledge chunks, optionally across every document in a project."""
+    """Search completed knowledge, including relevant cross-project references."""
     stmt = (
-        select(KnowledgeChunk, Document)
+        select(KnowledgeChunk, Document, Project)
         .join(KnowledgeJob, KnowledgeChunk.knowledge_job_id == KnowledgeJob.knowledge_job_id)
         .join(Document, KnowledgeChunk.document_id == Document.document_id)
+        .join(Project, Document.project_id == Project.project_id)
         .where(KnowledgeJob.status == "COMPLETED")
     )
     if document_id:
@@ -121,13 +123,19 @@ def search_knowledge(
 
     terms = _query_terms(query_text)
     scored: list[dict] = []
-    for chunk, document in db.execute(stmt).all():
+    for chunk, document, project in db.execute(stmt).all():
         chunk_lower = chunk.chunk_text.lower()
         score = sum(min(chunk_lower.count(term), 3) for term in terms)
+        if preferred_project_id and project.project_id != preferred_project_id and score == 0:
+            continue
+        if preferred_project_id and project.project_id == preferred_project_id:
+            score += 1
         scored.append(
             {
                 "chunk_id": chunk.chunk_id,
                 "document_id": chunk.document_id,
+                "project_id": project.project_id,
+                "project_name": project.project_name,
                 "document_name": document.original_file_name or document.title,
                 "chunk_no": chunk.chunk_no,
                 "page_no": chunk.page_no,

@@ -91,7 +91,8 @@ def _build_project_rag_context(search_hits: list[dict]) -> str:
         used_chars += len(excerpt)
 
     return "\n\n".join(
-        "[Reference: {name}, page {page}]\n{text}".format(
+        "[Reference project: {project}; document: {name}, page {page}]\n{text}".format(
+            project=hit.get("project_name") or "unknown project",
             name=hit.get("document_name") or f"document {hit['document_id']}",
             page=hit.get("page_no") or "-",
             text=hit["chunk_text"],
@@ -228,7 +229,7 @@ def _run_llm_for_all_types(
         "Start directly with [[BIZ]]; never output a preamble or reasoning.\n"
         "Do not use HTML. Use concise Markdown bullets. If evidence is missing, write '확인 필요'.\n"
         "Keep all reasoning internal and output only the six completed sections.\n"
-        "Treat the target RFP text as the sole authoritative source. Reference knowledge may support it, but must never add facts from another document."
+        "Treat the target RFP text as the sole authoritative source. Reference knowledge may support strategy, structure, and risk analysis, but must never add another project budget, schedule, organization, or requirement as a fact of the target RFP."
     )
     user_prompt = f"""
 /no_think
@@ -310,7 +311,8 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     search_hits = search_knowledge(
         db,
         knowledge_query,
-        project_id=document.project_id,
+        project_id=None if settings.cross_project_knowledge_enabled else document.project_id,
+        preferred_project_id=document.project_id,
         limit=200,
     )
     rag_context = _build_project_rag_context(search_hits)
@@ -391,7 +393,7 @@ def _create_version_with_results(
     # a previous version's requirement review evidence.
     persist_requirement_workbench(db, version.analysis_version_id, document.file_path)
 
-    search_hits = search_knowledge(db, document.title, project_id=document.project_id, limit=20)
+    search_hits = search_knowledge(db, document.title, project_id=None if settings.cross_project_knowledge_enabled else document.project_id, preferred_project_id=document.project_id, limit=20)
     for rank, hit in enumerate(search_hits, start=1):
         if hit.get("chunk_id"):
             db.add(
