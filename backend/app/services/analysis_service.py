@@ -4,6 +4,7 @@ import html
 import logging
 import re
 from datetime import UTC, datetime
+from time import perf_counter
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -305,9 +306,26 @@ def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
 
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
+    document_started_at = perf_counter()
     document_text = _document_text(document)
+    logger.info(
+        "Analysis document=%s text selection completed in %.2fs (%d chars)",
+        document.document_id,
+        perf_counter() - document_started_at,
+        len(document_text),
+    )
+
+    requirements_started_at = perf_counter()
     requirements = extract_rfp_requirements(document.file_path)
+    logger.info(
+        "Analysis document=%s requirement extraction completed in %.2fs (%d requirements)",
+        document.document_id,
+        perf_counter() - requirements_started_at,
+        len(requirements),
+    )
+
     knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}"
+    rag_started_at = perf_counter()
     search_hits = search_knowledge(
         db,
         knowledge_query,
@@ -316,6 +334,15 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
         limit=200,
     )
     rag_context = _build_project_rag_context(search_hits)
+    logger.info(
+        "Analysis document=%s RAG search completed in %.2fs (scope=%s, hits=%d, context_chars=%d)",
+        document.document_id,
+        perf_counter() - rag_started_at,
+        "cross-project" if settings.cross_project_knowledge_enabled else "project-only",
+        len(search_hits),
+        len(rag_context),
+    )
+
     prompt_instructions = _load_active_prompt_instructions(db)
     result_htmls: dict[str, str] = {}
 
@@ -329,6 +356,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     # section markers and place an unrelated section in the BIZ result.
     responses: dict[str, str] = {}
     for code in RESULT_TYPES:
+        type_started_at = perf_counter()
         if code == "REQ":
             # Requirement coverage is deterministic.  A model can summarize this
             # data later, but it must not decide which RFP IDs are present.
@@ -341,6 +369,13 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
                 rag_context,
                 prompt_instructions[code],
             )
+        logger.info(
+            "Analysis document=%s type=%s completed in %.2fs (%s)",
+            document.document_id,
+            code,
+            perf_counter() - type_started_at,
+            "deterministic" if code == "REQ" else "LLM",
+        )
     for code in RESULT_TYPES:
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
