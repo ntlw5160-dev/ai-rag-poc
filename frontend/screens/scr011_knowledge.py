@@ -21,7 +21,29 @@ except Exception as exc:
     projects = []
 
 if not projects:
-    st.info("먼저 대시보드에서 프로젝트를 생성해 주세요.")
+    st.info("프로젝트가 없습니다. 아래에서 바로 생성할 수 있습니다.")
+    with st.form("knowledge_new_project_empty"):
+        project_name = st.text_input("프로젝트명", placeholder="예: 생성형 AI 플랫폼 구축")
+        project_description = st.text_input("설명", placeholder="프로젝트 설명")
+        create_project = st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True)
+    if create_project:
+        if not project_name.strip():
+            st.error("프로젝트명을 입력해 주세요.")
+        else:
+            try:
+                project = api.create_project(
+                    {
+                        "project_name": project_name.strip(),
+                        "description": project_description.strip() or None,
+                        "created_by": st.session_state.user_id,
+                    }
+                )
+                st.session_state.selected_project_id = project["project_id"]
+                load_projects()
+                st.success(f"프로젝트를 생성했습니다: {project['project_name']}")
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
     st.stop()
 
 project_labels = {
@@ -43,6 +65,30 @@ selected_project_label = st.selectbox(
 )
 project_id = project_labels[selected_project_label]
 st.session_state.selected_project_id = project_id
+
+with st.expander("새 프로젝트 생성"):
+    with st.form("knowledge_new_project"):
+        project_name = st.text_input("프로젝트명", placeholder="예: 생성형 AI 플랫폼 구축")
+        project_description = st.text_input("설명", placeholder="프로젝트 설명")
+        create_project = st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True)
+    if create_project:
+        if not project_name.strip():
+            st.error("프로젝트명을 입력해 주세요.")
+        else:
+            try:
+                project = api.create_project(
+                    {
+                        "project_name": project_name.strip(),
+                        "description": project_description.strip() or None,
+                        "created_by": st.session_state.user_id,
+                    }
+                )
+                st.session_state.selected_project_id = project["project_id"]
+                load_projects()
+                st.success(f"프로젝트를 생성했습니다: {project['project_name']}")
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
 
 try:
     project_documents = api.list_documents(project_id=project_id)
