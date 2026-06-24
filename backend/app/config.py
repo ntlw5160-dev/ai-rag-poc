@@ -34,8 +34,7 @@ class Settings(BaseSettings):
     knowledge_chunk_size: int = 800
     knowledge_chunk_overlap: int = 100
     knowledge_context_max_chars: int = 4000
-    # Keep projects isolated unless an administrator explicitly enables sharing.
-    cross_project_knowledge_enabled: bool = False
+    cross_project_knowledge_enabled: bool = True
     use_mock_llm: bool = False
 
     @field_validator("use_mock_llm", mode="before")
