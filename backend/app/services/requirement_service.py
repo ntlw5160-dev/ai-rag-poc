@@ -21,10 +21,12 @@ if TYPE_CHECKING:
 
 
 REQUIREMENT_HEADER = re.compile(
-    r"요구사항번호\s*([A-Z]{3})\s*-\s*(\d{3})\s*요구사항명\s*(.*?)\s*분\s*류",
-    re.DOTALL,
+    r"요구\s*사항\s*(?:번호|ID)\s*[:：]?\s*"
+    r"(?P<code>[A-Za-z가-힣]{2,}(?:\s*-\s*[A-Za-z0-9가-힣]+){1,3})",
+    re.IGNORECASE,
 )
 PAGE_MARKER = re.compile(r"\[\[PAGE:(\d+)\]\]")
+_FIELD_BOUNDARY = r"(?=(?:요구\s*사항\s*)?(?:번호|ID|분류|명칭|명|이름|정의|(?:상세\s*)?내용|산출\s*정보)\s*[:：]?|\[\[PAGE:|\Z)"
 
 CATEGORY_NAMES = {
     "SFR": "기능 요구사항",
@@ -72,8 +74,17 @@ def _conditions(body: str, detail: str) -> list[str]:
     return items or ([detail[:500]] if detail else [])
 
 
+def _field(body: str, labels: str) -> str:
+    match = re.search(
+        rf"(?:요구\s*사항\s*)?(?:{labels})\s*[:：]?\s*(.*?){_FIELD_BOUNDARY}",
+        body,
+        re.DOTALL | re.IGNORECASE,
+    )
+    return _clean(match.group(1)) if match else ""
+
+
 def extract_rfp_requirements(file_path: str) -> list[dict]:
-    """Extract all RFP requirement headers and their source ranges from every PDF page."""
+    """Extract requirement records from Korean and English-style RFP layouts."""
     pages = extract_pdf_text(file_path)
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
@@ -83,22 +94,25 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
         if index + 1 == len(matches):
             # The last requirement is followed by the proposal guide and forms,
-            # not another requirement header. Do not attach those pages to PSR.
+            # not another requirement header. Do not attach those pages to it.
             section_break = re.search(r"(?:Ⅲ|III)\s*제안\s*안내", source[match.end() :])
             if section_break:
                 end = match.end() + section_break.start()
+
         body = source[match.start() : end]
-        code = f"{match.group(1)}-{match.group(2)}"
-        detail = _section(body, "내용", ("요구사항번호",))
-        definition = _section(body, "정의", ("내용", "요구사항번호"))
+        code = re.sub(r"\s*-\s*", "-", match.group("code").strip())
+        category = _field(body, "분류") or code.split("-", 1)[0]
+        title = _field(body, "명칭|명|이름")
+        definition = _field(body, "정의")
+        detail = _field(body, "(?:상세\s*)?내용") or definition
         start_page = _page_at(source, match.start())
         end_page = _page_at(source, max(match.start(), end - 1))
-        title = _clean(match.group(3))
+
         requirements.append(
             {
                 "requirement_code": code,
-                "requirement_category": match.group(1),
-                "category_name": CATEGORY_NAMES.get(match.group(1), match.group(1)),
+                "requirement_category": category,
+                "category_name": CATEGORY_NAMES.get(category, category),
                 "requirement_name": title or code,
                 "requirement_definition": definition,
                 "requirement_text": detail or _clean(body),
