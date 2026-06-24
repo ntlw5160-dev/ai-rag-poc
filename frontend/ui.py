@@ -6,197 +6,259 @@ import streamlit as st
 
 
 def apply_global_style() -> None:
+    """Apply the BMW M-inspired visual system without overriding Korean fonts."""
     st.markdown(
         """
 <style>
 :root {
-  --app-bg: #f6f7fb;
-  --surface: #ffffff;
-  --surface-soft: #f9fafb;
-  --border: #e5e7eb;
-  --text: #111827;
-  --muted: #6b7280;
-  --primary: #2563eb;
-  --primary-dark: #1d4ed8;
-  --accent: #0f766e;
-  --warning: #b45309;
-  --danger: #dc2626;
-  --shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+  --canvas: #000000;
+  --surface-soft: #0d0d0d;
+  --surface-card: #1a1a1a;
+  --surface-elevated: #262626;
+  --carbon-gray: #2b2b2b;
+  --ink: #ffffff;
+  --body: #bbbbbb;
+  --body-strong: #e6e6e6;
+  --muted: #7e7e7e;
+  --hairline: #3c3c3c;
+  --hairline-strong: #262626;
+  --m-blue-light: #0066b1;
+  --m-blue-dark: #1c69d4;
+  --m-red: #e22718;
+  --success: #0fa336;
+  --warning: #f4b400;
+  --danger: #e22718;
 }
 
-.stApp {
-  background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.09), transparent 30rem),
-    linear-gradient(180deg, #f8fafc 0%, var(--app-bg) 38%, #eef2f7 100%);
-  color: var(--text);
-}
-
-section[data-testid="stSidebar"] {
-  background: #0f172a;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-section[data-testid="stSidebar"] * {
-  color: #e5e7eb;
-}
-
-section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-  color: #cbd5e1;
-}
-
-section[data-testid="stSidebar"] button {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stHeader"] {
+  background: var(--canvas);
+  color: var(--ink);
 }
 
 .main .block-container {
-  max-width: 1180px;
-  padding-top: 2rem;
-  padding-bottom: 4rem;
+  max-width: 1440px;
+  padding-top: 40px;
+  padding-bottom: 96px;
+}
+
+/* Font family intentionally remains untouched for Korean rendering. */
+h1, h2, h3, h4, h5, h6,
+p, label, span, div,
+[data-testid="stMarkdownContainer"],
+[data-testid="stCaptionContainer"] {
+  color: inherit;
 }
 
 h1, h2, h3 {
-  color: var(--text);
-  letter-spacing: 0;
+  color: var(--ink) !important;
+  letter-spacing: 0 !important;
 }
 
-h1 {
-  font-size: 2rem;
-  line-height: 1.2;
-  margin-bottom: 0.25rem;
+h1 { font-size: 2.25rem; line-height: 1.12; }
+h2 { font-size: 1.45rem; line-height: 1.2; margin-top: 2rem; }
+h3 { font-size: 1.12rem; line-height: 1.3; }
+p, [data-testid="stCaptionContainer"] { color: var(--body) !important; }
+
+section[data-testid="stSidebar"] {
+  background: var(--canvas);
+  border-right: 1px solid var(--hairline);
 }
 
-h2 {
-  font-size: 1.35rem;
+section[data-testid="stSidebar"] * { color: var(--body-strong); }
+section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: var(--muted) !important; }
+section[data-testid="stSidebar"] button {
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 0;
+  color: var(--ink);
+  box-shadow: none;
 }
 
-h3 {
-  font-size: 1.08rem;
+/* M tricolor is a signature divider, not a call-to-action fill. */
+.app-m-stripe {
+  display: flex;
+  width: 120px;
+  height: 4px;
+  margin: 0 0 24px;
+}
+.app-m-stripe span { flex: 1; }
+.app-m-stripe span:nth-child(1) { background: var(--m-blue-light); }
+.app-m-stripe span:nth-child(2) { background: var(--m-blue-dark); }
+.app-m-stripe span:nth-child(3) { background: var(--m-red); }
+
+.app-hero {
+  position: relative;
+  background: var(--canvas);
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 64px;
+  margin: 0 0 40px;
+  box-shadow: none;
+}
+.app-hero h1 {
+  color: var(--ink) !important;
+  margin: 0 0 12px;
+}
+.app-hero p {
+  color: var(--body-strong) !important;
+  margin: 0;
+  max-width: 780px;
 }
 
+hr, [data-testid="stDivider"] {
+  border-color: var(--hairline) !important;
+}
+
+/* Flat, engineered controls. */
+div.stButton > button,
+button[kind="secondary"],
+button[kind="primary"] {
+  min-height: 48px;
+  border-radius: 0 !important;
+  border: 1px solid var(--hairline) !important;
+  background: transparent !important;
+  color: var(--ink) !important;
+  box-shadow: none !important;
+}
+
+div.stButton > button[kind="primary"],
+button[kind="primary"] {
+  border-color: var(--ink) !important;
+}
+
+div.stButton > button:hover,
+div.stButton > button[kind="primary"]:hover {
+  background: var(--ink) !important;
+  border-color: var(--ink) !important;
+  color: var(--canvas) !important;
+}
+
+div.stButton > button:focus-visible {
+  outline: 2px solid var(--m-blue-dark) !important;
+  outline-offset: 2px;
+}
+
+[data-baseweb="input"] > div,
+[data-baseweb="select"] > div,
+div[data-baseweb="base-input"],
+textarea,
+input {
+  border-radius: 0 !important;
+  background: var(--surface-card) !important;
+  color: var(--ink) !important;
+  border-color: var(--hairline) !important;
+}
+[data-baseweb="select"] span,
+[data-baseweb="input"] input,
+textarea,
+input { color: var(--ink) !important; }
+[data-baseweb="select"] > div:focus-within,
+[data-baseweb="input"] > div:focus-within {
+  border-color: var(--ink) !important;
+  box-shadow: none !important;
+}
+
+[data-baseweb="popover"],
+[data-baseweb="menu"] { background: var(--surface-card) !important; }
+[role="option"] { color: var(--ink) !important; }
+[role="option"]:hover { background: var(--surface-elevated) !important; }
+
+/* Data and operational surfaces use hairlines rather than shadows. */
 div[data-testid="stMetric"],
 div[data-testid="stForm"],
 div[data-testid="stExpander"],
 div[data-testid="stDataFrame"],
 div[data-testid="stAlert"] {
-  border-radius: 8px;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 div[data-testid="stMetric"] {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
-  padding: 1rem 1.05rem;
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  padding: 24px;
+}
+div[data-testid="stMetricLabel"] { color: var(--body) !important; }
+div[data-testid="stMetricValue"] { color: var(--ink) !important; }
+
+div[data-testid="stExpander"] {
+  background: var(--surface-soft);
+  border: 1px solid var(--hairline);
+}
+div[data-testid="stExpander"] summary { color: var(--ink) !important; }
+
+div[data-testid="stDataFrame"] {
+  border: 1px solid var(--hairline);
+  background: var(--surface-soft);
+}
+[data-testid="stDataFrame"] [role="columnheader"] {
+  background: var(--surface-elevated) !important;
+  color: var(--ink) !important;
 }
 
-div[data-testid="stMetricLabel"] {
-  color: var(--muted);
-  font-size: 0.86rem;
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+  gap: 24px;
+  border-bottom: 1px solid var(--hairline);
+}
+[data-testid="stTabs"] button[role="tab"] {
+  background: transparent !important;
+  border-radius: 0 !important;
+  color: var(--body) !important;
+  padding: 12px 0 !important;
+}
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+  color: var(--ink) !important;
+  border-bottom: 2px solid var(--ink) !important;
 }
 
-div[data-testid="stMetricValue"] {
-  color: var(--text);
-  font-weight: 800;
+[data-testid="stAlert"] {
+  border: 1px solid var(--hairline) !important;
+  background: var(--surface-card) !important;
+  color: var(--body-strong) !important;
 }
 
-button[kind="primary"],
-div.stButton > button[kind="primary"] {
-  background: linear-gradient(180deg, var(--primary), var(--primary-dark));
-  border: 1px solid var(--primary-dark);
-  color: white;
+.app-panel,
+.app-card {
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: 0;
+  box-shadow: none;
 }
-
-div.stButton > button {
-  min-height: 2.55rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-
-div.stButton > button:hover {
-  border-color: var(--primary);
-  color: var(--primary-dark);
-}
-
-div[data-baseweb="input"] > div,
-div[data-baseweb="select"] > div,
-textarea,
-input {
-  border-radius: 8px !important;
-}
-
-.app-hero {
-  background: linear-gradient(135deg, #0f172a 0%, #1e40af 54%, #0f766e 100%);
-  border-radius: 8px;
-  padding: 1.35rem 1.5rem;
-  margin-bottom: 1.25rem;
-  color: white;
-  box-shadow: var(--shadow);
-}
-
-.app-hero h1 {
-  color: white;
-  margin: 0 0 0.35rem 0;
-}
-
-.app-hero p {
-  color: #dbeafe;
-  margin: 0;
-  max-width: 760px;
-}
-
 .app-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem 1.1rem;
-  box-shadow: var(--shadow);
-  margin: 0.75rem 0 1rem;
+  padding: 24px;
+  margin: 24px 0 40px;
 }
-
 .app-section-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: var(--accent);
-  font-size: 0.78rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin-bottom: 0.35rem;
+  color: var(--body-strong);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  margin-bottom: 8px;
 }
-
-.app-muted {
-  color: var(--muted);
-  font-size: 0.92rem;
-}
-
+.app-muted { color: var(--muted); }
 .app-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.75rem;
-  margin: 1rem 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 40px 0;
 }
+.app-card { padding: 24px; }
+.app-card strong { display: block; color: var(--ink); margin-bottom: 8px; }
+.app-card span { color: var(--body); }
 
-.app-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+@media (max-width: 1024px) {
+  .main .block-container { padding-left: 24px; padding-right: 24px; }
+  .app-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
-.app-card strong {
-  display: block;
-  color: var(--text);
-  margin-bottom: 0.25rem;
-}
-
-.app-card span {
-  color: var(--muted);
-  font-size: 0.9rem;
+@media (max-width: 767px) {
+  .main .block-container { padding: 24px 16px 64px; }
+  .app-hero { padding: 40px 24px; margin-bottom: 24px; }
+  .app-grid { grid-template-columns: 1fr; gap: 16px; margin: 24px 0; }
+  h1 { font-size: 1.8rem; }
+  h2 { font-size: 1.3rem; }
 }
 </style>
         """,
@@ -208,6 +270,7 @@ def hero(title: str, description: str) -> None:
     st.markdown(
         f"""
 <div class="app-hero">
+  <div class="app-m-stripe"><span></span><span></span><span></span></div>
   <h1>{html.escape(title)}</h1>
   <p>{html.escape(description)}</p>
 </div>
