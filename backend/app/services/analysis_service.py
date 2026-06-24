@@ -428,15 +428,25 @@ def _create_version_with_results(
     # a previous version's requirement review evidence.
     persist_requirement_workbench(db, version.analysis_version_id, document.file_path)
 
-    search_hits = search_knowledge(db, document.title, project_id=None if settings.cross_project_knowledge_enabled else document.project_id, preferred_project_id=document.project_id, limit=20)
+    search_hits = search_knowledge(
+        db,
+        document.title,
+        project_id=None if settings.cross_project_knowledge_enabled else document.project_id,
+        preferred_project_id=document.project_id,
+        limit=20,
+    )
+    highest_score = max((float(hit["similarity_score"]) for hit in search_hits), default=0.0)
     for rank, hit in enumerate(search_hits, start=1):
         if hit.get("chunk_id"):
+            # Keyword-match scores are unbounded counts, while the audit table
+            # stores a normalized similarity value constrained to [0, 1].
+            normalized_score = float(hit["similarity_score"]) / highest_score if highest_score else 0.0
             db.add(
                 RagSearchLog(
                     analysis_id=analysis.analysis_id,
                     chunk_id=hit["chunk_id"],
                     query_text=document.title,
-                    similarity_score=hit["similarity_score"],
+                    similarity_score=normalized_score,
                     rank_no=rank,
                 )
             )
@@ -518,6 +528,11 @@ def execute_queued_analysis(analysis_id: int) -> None:
             elapsed = (datetime.now(UTC) - started_at).total_seconds()
             logger.info("Analysis %s completed in %.1f seconds", analysis_id, elapsed)
         except (OllamaError, Exception) as exc:
+            # A failed flush leaves the session unusable until it is rolled back.
+            db.rollback()
+            analysis = db.get(Analysis, analysis_id)
+            if analysis is None:
+                raise
             analysis.status = "FAILED"
             analysis.error_message = str(exc)
             db.commit()
@@ -612,6 +627,11 @@ def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | 
         request.status = "COMPLETED"
         db.commit()
     except Exception as exc:
+        db.rollback()
+        analysis = db.get(Analysis, request.analysis_id)
+        request = db.get(ReanalysisRequest, request.request_id)
+        if analysis is None or request is None:
+            raise
         analysis.status = "FAILED"
         analysis.error_message = str(exc)
         request.status = "FAILED"
