@@ -10,49 +10,47 @@ def apply_global_style() -> None:
         """
 <style>
 :root {
-  --app-bg: #f6f7fb;
+  --app-bg: #ffffff;
   --surface: #ffffff;
-  --surface-soft: #f9fafb;
-  --border: #e5e7eb;
-  --text: #111827;
-  --muted: #6b7280;
-  --primary: #2563eb;
-  --primary-dark: #1d4ed8;
-  --accent: #0f766e;
-  --warning: #b45309;
-  --danger: #dc2626;
-  --shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+  --surface-soft: #f7f7f7;
+  --border: #dddddd;
+  --text: #222222;
+  --muted: #6a6a6a;
+  --primary: #ff385c;
+  --primary-dark: #e00b41;
+  --accent: #92174d;
+  --warning: #8a5a00;
+  --danger: #c13515;
+  --shadow: 0 0 0 1px rgba(0, 0, 0, 0.02), 0 2px 6px rgba(0, 0, 0, 0.04), 0 4px 8px rgba(0, 0, 0, 0.10);
 }
 
 .stApp {
-  background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.09), transparent 30rem),
-    linear-gradient(180deg, #f8fafc 0%, var(--app-bg) 38%, #eef2f7 100%);
+  background: var(--app-bg);
   color: var(--text);
 }
 
 section[data-testid="stSidebar"] {
-  background: #0f172a;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: #ffffff;
+  border-right: 1px solid var(--border);
 }
 
 section[data-testid="stSidebar"] * {
-  color: #e5e7eb;
+  color: var(--text);
 }
 
 section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-  color: #cbd5e1;
+  color: var(--muted);
 }
 
 section[data-testid="stSidebar"] button {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+  border-color: var(--border);
+  background: #ffffff;
+  color: var(--text);
 }
 
 .main .block-container {
-  max-width: 1180px;
-  padding-top: 2rem;
+  max-width: 1280px;
+  padding-top: 1.5rem;
   padding-bottom: 4rem;
 }
 
@@ -62,13 +60,13 @@ h1, h2, h3 {
 }
 
 h1 {
-  font-size: 2rem;
+  font-size: 1.75rem;
   line-height: 1.2;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.5rem;
 }
 
 h2 {
-  font-size: 1.35rem;
+  font-size: 1.3rem;
 }
 
 h3 {
@@ -80,14 +78,14 @@ div[data-testid="stForm"],
 div[data-testid="stExpander"],
 div[data-testid="stDataFrame"],
 div[data-testid="stAlert"] {
-  border-radius: 8px;
+  border-radius: 14px;
 }
 
 div[data-testid="stMetric"] {
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow);
-  padding: 1rem 1.05rem;
+  box-shadow: none;
+  padding: 1.25rem;
 }
 
 div[data-testid="stMetricLabel"] {
@@ -97,27 +95,36 @@ div[data-testid="stMetricLabel"] {
 
 div[data-testid="stMetricValue"] {
   color: var(--text);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 button[kind="primary"],
 div.stButton > button[kind="primary"] {
-  background: linear-gradient(180deg, var(--primary), var(--primary-dark));
-  border: 1px solid var(--primary-dark);
+  background: var(--primary);
+  border: 1px solid var(--primary);
   color: white;
 }
 
 div.stButton > button {
-  min-height: 2.55rem;
+  min-height: 3rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  box-shadow: none;
+  font-weight: 500;
 }
 
 div.stButton > button:hover {
-  border-color: var(--primary);
-  color: var(--primary-dark);
+  border-color: var(--text);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+button[kind="primary"]:hover,
+div.stButton > button[kind="primary"]:hover {
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: white;
 }
 
 div[data-baseweb="input"] > div,
@@ -127,13 +134,49 @@ input {
   border-radius: 8px !important;
 }
 
+div[data-baseweb="input"] > div,
+div[data-baseweb="select"] > div {
+  min-height: 3.45rem;
+  border-color: var(--border) !important;
+  background: #ffffff !important;
+}
+
+div[data-baseweb="input"] > div:focus-within,
+div[data-baseweb="select"] > div:focus-within {
+  border: 2px solid var(--text) !important;
+  box-shadow: none !important;
+}
+
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+  gap: 1.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-testid="stTabs"] [data-baseweb="tab"] {
+  color: var(--muted);
+  font-weight: 600;
+  padding: 0.65rem 0;
+}
+
+[data-testid="stTabs"] [aria-selected="true"] {
+  color: var(--text) !important;
+}
+
+[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+  background-color: var(--text);
+}
+
 .app-hero {
-  background: linear-gradient(135deg, #0f172a 0%, #1e40af 54%, #0f766e 100%);
-  border-radius: 8px;
-  padding: 1.35rem 1.5rem;
-  margin-bottom: 1.25rem;
+  position: relative;
+  min-height: 240px;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 2rem;
+  margin-bottom: 1.75rem;
   color: white;
-  box-shadow: var(--shadow);
+  background-image: linear-gradient(90deg, rgba(34, 34, 34, 0.74) 0%, rgba(34, 34, 34, 0.38) 46%, rgba(34, 34, 34, 0.04) 100%), url('https://images.unsplash.com/photo-1601918774946-25832a4be0d6?auto=format&fit=crop&w=1800&q=85');
+  background-position: center;
+  background-size: cover;
 }
 
 .app-hero h1 {
@@ -142,17 +185,17 @@ input {
 }
 
 .app-hero p {
-  color: #dbeafe;
+  color: #ffffff;
   margin: 0;
-  max-width: 760px;
+  max-width: 600px;
 }
 
 .app-panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem 1.1rem;
-  box-shadow: var(--shadow);
+  border-radius: 14px;
+  padding: 1.25rem;
+  box-shadow: none;
   margin: 0.75rem 0 1rem;
 }
 
@@ -160,7 +203,7 @@ input {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  color: var(--accent);
+  color: var(--primary-dark);
   font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -176,16 +219,16 @@ input {
 .app-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.75rem;
-  margin: 1rem 0;
+  gap: 1rem;
+  margin: 1.25rem 0;
 }
 
 .app-card {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  border: 0;
+  border-radius: 14px;
+  padding: 1.25rem;
+  box-shadow: none;
 }
 
 .app-card strong {
@@ -198,6 +241,62 @@ input {
   color: var(--muted);
   font-size: 0.9rem;
 }
+
+.airbnb-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  margin: -0.25rem 0 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.airbnb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--primary);
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+
+.airbnb-brand img {
+  width: 27px;
+  height: 27px;
+}
+
+.airbnb-nav-links {
+  display: flex;
+  gap: 1.25rem;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.airbnb-nav-links span:last-child {
+  color: var(--primary-dark);
+}
+
+@media (max-width: 744px) {
+  .main .block-container {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .app-hero {
+    min-height: 190px;
+    padding: 1.5rem;
+    border-radius: 14px;
+  }
+
+  .airbnb-nav-links {
+    display: none;
+  }
+
+  .app-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>
         """,
         unsafe_allow_html=True,
@@ -207,6 +306,10 @@ input {
 def hero(title: str, description: str) -> None:
     st.markdown(
         f"""
+<div class="airbnb-nav">
+  <div class="airbnb-brand"><img src="https://upload.wikimedia.org/wikipedia/commons/6/69/Airbnb_Logo_B%C3%A9lo.svg" alt="Airbnb logo">airbnb</div>
+  <div class="airbnb-nav-links"><span>숙소</span><span>체험</span><span>서비스</span><span>RFP 분석</span></div>
+</div>
 <div class="app-hero">
   <h1>{html.escape(title)}</h1>
   <p>{html.escape(description)}</p>
