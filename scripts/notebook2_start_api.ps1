@@ -27,4 +27,6 @@ Write-Host "Ollama 준비 명령:"
 Write-Host "  ollama pull qwen3:8b"
 Write-Host "  ollama serve"
 Write-Host "FastAPI 시작: http://10.11.11.12:8000"
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# Start through Python rather than uvicorn.exe. Some Windows application-control
+# policies block the generated console wrapper executable.
+& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
