@@ -10,32 +10,18 @@ def apply_global_style() -> None:
         """
 <style>
 :root {
-  --app-bg: #faf9f5;
-  --surface: #faf9f5;
-  --surface-soft: #f5f0e8;
-  --surface-card: #efe9de;
-  --surface-cream-strong: #e8e0d2;
-  --surface-dark: #181715;
-  --surface-dark-elevated: #252320;
-  --surface-dark-soft: #1f1e1b;
-  --border: #e6dfd8;
-  --border-soft: #ebe6df;
-  --text: #141413;
-  --body: #3d3d3a;
-  --body-strong: #252523;
-  --muted: #6c6a64;
-  --muted-soft: #8e8b82;
-  --primary: #cc785c;
-  --primary-dark: #a9583e;
-  --primary-disabled: #e6dfd8;
-  --accent: #e8a55a;
-  --accent-teal: #5db8a6;
-  --success: #5db872;
-  --warning: #d4a017;
-  --danger: #c64545;
-  --on-dark: #faf9f5;
-  --on-dark-soft: #a09d96;
-  --shadow: 0 1px 3px rgba(20, 20, 19, 0.08);
+  --app-bg: #ffffff;
+  --surface: #ffffff;
+  --surface-soft: #f7f7f7;
+  --border: #dddddd;
+  --text: #222222;
+  --muted: #6a6a6a;
+  --primary: #ff385c;
+  --primary-dark: #e00b41;
+  --accent: #92174d;
+  --warning: #8a5a00;
+  --danger: #c13515;
+  --shadow: 0 0 0 1px rgba(0, 0, 0, 0.02), 0 2px 6px rgba(0, 0, 0, 0.04), 0 4px 8px rgba(0, 0, 0, 0.10);
 }
 
 .stApp {
@@ -44,28 +30,28 @@ def apply_global_style() -> None:
 }
 
 section[data-testid="stSidebar"] {
-  background: var(--surface-dark);
-  border-right: 1px solid var(--surface-dark-elevated);
+  background: #ffffff;
+  border-right: 1px solid var(--border);
 }
 
 section[data-testid="stSidebar"] * {
-  color: var(--on-dark);
+  color: var(--text);
 }
 
 section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-  color: var(--on-dark-soft);
+  color: var(--muted);
 }
 
 section[data-testid="stSidebar"] button {
-  border-color: var(--surface-dark-elevated);
-  background: var(--surface-dark-elevated);
-  color: var(--on-dark);
+  border-color: var(--border);
+  background: #ffffff;
+  color: var(--text);
 }
 
 .main .block-container {
-  max-width: 1200px;
-  padding-top: 1.25rem;
-  padding-bottom: 5rem;
+  max-width: 1280px;
+  padding-top: 1.5rem;
+  padding-bottom: 4rem;
 }
 
 h1, h2, h3 {
@@ -74,26 +60,17 @@ h1, h2, h3 {
 }
 
 h1 {
-  font-size: 2.4rem;
-  line-height: 1.12;
-  font-weight: 500;
-  margin-bottom: 0.65rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin-bottom: 0.5rem;
 }
 
 h2 {
-  font-size: 1.55rem;
-  line-height: 1.25;
-  font-weight: 600;
+  font-size: 1.3rem;
 }
 
 h3 {
-  font-size: 1.12rem;
-  line-height: 1.35;
-  font-weight: 600;
-}
-
-p, li, label, .stMarkdown {
-  color: var(--body);
+  font-size: 1.08rem;
 }
 
 div[data-testid="stMetric"],
@@ -101,14 +78,14 @@ div[data-testid="stForm"],
 div[data-testid="stExpander"],
 div[data-testid="stDataFrame"],
 div[data-testid="stAlert"] {
-  border-radius: 12px;
+  border-radius: 14px;
 }
 
 div[data-testid="stMetric"] {
-  background: var(--surface-card);
+  background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: none;
-  padding: 1.5rem;
+  padding: 1.25rem;
 }
 
 div[data-testid="stMetricLabel"] {
@@ -129,17 +106,16 @@ div.stButton > button[kind="primary"] {
 }
 
 div.stButton > button {
-  min-height: 2.75rem;
+  min-height: 3rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: none;
-  color: var(--text);
   font-weight: 500;
 }
 
 div.stButton > button:hover {
-  border-color: var(--primary);
+  border-color: var(--text);
   color: var(--text);
   box-shadow: var(--shadow);
 }
@@ -151,13 +127,6 @@ div.stButton > button[kind="primary"]:hover {
   color: white;
 }
 
-button:disabled,
-div.stButton > button:disabled {
-  background: var(--primary-disabled) !important;
-  border-color: var(--primary-disabled) !important;
-  color: var(--muted) !important;
-}
-
 div[data-baseweb="input"] > div,
 div[data-baseweb="select"] > div,
 textarea,
@@ -166,156 +135,68 @@ input {
 }
 
 div[data-baseweb="input"] > div,
-div[data-baseweb="select"] > div,
-textarea {
-  min-height: 2.75rem;
+div[data-baseweb="select"] > div {
+  min-height: 3.45rem;
   border-color: var(--border) !important;
-  background: var(--surface) !important;
-  color: var(--text) !important;
+  background: #ffffff !important;
 }
 
 div[data-baseweb="input"] > div:focus-within,
-div[data-baseweb="select"] > div:focus-within,
-textarea:focus {
-  border: 1px solid var(--primary) !important;
-  box-shadow: 0 0 0 3px rgba(204, 120, 92, 0.16) !important;
+div[data-baseweb="select"] > div:focus-within {
+  border: 2px solid var(--text) !important;
+  box-shadow: none !important;
 }
 
 [data-testid="stTabs"] [data-baseweb="tab-list"] {
-  gap: 0.35rem;
+  gap: 1.5rem;
   border-bottom: 1px solid var(--border);
 }
 
 [data-testid="stTabs"] [data-baseweb="tab"] {
   color: var(--muted);
   font-weight: 600;
-  padding: 0.55rem 0.9rem;
-  border-radius: 8px 8px 0 0;
+  padding: 0.65rem 0;
 }
 
 [data-testid="stTabs"] [aria-selected="true"] {
   color: var(--text) !important;
-  background: var(--surface-card);
 }
 
 [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-  background-color: var(--primary);
-}
-
-.app-top-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 64px;
-  margin: -0.2rem 0 1.5rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.app-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.62rem;
-  color: var(--text);
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.claude-mark {
-  width: 28px;
-  height: 28px;
-  position: relative;
-  display: inline-block;
-}
-
-.claude-mark::before,
-.claude-mark::after,
-.claude-mark span::before,
-.claude-mark span::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 4px;
-  height: 24px;
-  border-radius: 999px;
-  background: var(--text);
-  transform-origin: 50% 50%;
-}
-
-.claude-mark::before { transform: translate(-50%, -50%) rotate(0deg); }
-.claude-mark::after { transform: translate(-50%, -50%) rotate(45deg); }
-.claude-mark span::before { transform: translate(-50%, -50%) rotate(90deg); }
-.claude-mark span::after { transform: translate(-50%, -50%) rotate(135deg); }
-
-.app-nav-links {
-  display: flex;
-  gap: 1.35rem;
-  color: var(--text);
-  font-size: 0.92rem;
-  font-weight: 600;
-}
-
-.app-nav-links span:last-child {
-  color: var(--primary-dark);
+  background-color: var(--text);
 }
 
 .app-hero {
   position: relative;
+  min-height: 240px;
   overflow: hidden;
-  border-radius: 16px;
-  padding: 3rem;
-  margin-bottom: 2rem;
-  color: var(--text);
-  background: var(--surface-card);
-  border: 1px solid var(--border);
-}
-
-.app-hero::before {
-  content: "";
-  position: absolute;
-  right: 2rem;
-  top: 2rem;
-  width: 240px;
-  height: 160px;
-  border-radius: 16px;
-  background: var(--surface-dark);
-  box-shadow: inset 0 0 0 1px var(--surface-dark-elevated);
-}
-
-.app-hero::after {
-  content: "Project Knowledge → RFP Analysis";
-  position: absolute;
-  right: 3.2rem;
-  top: 3.4rem;
-  width: 185px;
-  color: var(--on-dark-soft);
-  font-size: 0.82rem;
-  line-height: 1.5;
-  padding-top: 2.1rem;
-  border-top: 6px solid var(--primary);
+  border-radius: 20px;
+  padding: 2rem;
+  margin-bottom: 1.75rem;
+  color: white;
+  background-image: linear-gradient(90deg, rgba(34, 34, 34, 0.74) 0%, rgba(34, 34, 34, 0.38) 46%, rgba(34, 34, 34, 0.04) 100%), url('https://images.unsplash.com/photo-1601918774946-25832a4be0d6?auto=format&fit=crop&w=1800&q=85');
+  background-position: center;
+  background-size: cover;
 }
 
 .app-hero h1 {
-  color: var(--text);
-  margin: 0 0 0.65rem 0;
-  max-width: 700px;
+  color: white;
+  margin: 0 0 0.35rem 0;
 }
 
 .app-hero p {
-  color: var(--body);
+  color: #ffffff;
   margin: 0;
-  max-width: 660px;
-  font-size: 1rem;
-  line-height: 1.6;
+  max-width: 600px;
 }
 
 .app-panel {
-  background: var(--surface-card);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1.5rem;
+  border-radius: 14px;
+  padding: 1.25rem;
   box-shadow: none;
-  margin: 0.85rem 0 1.15rem;
+  margin: 0.75rem 0 1rem;
 }
 
 .app-section-label {
@@ -323,14 +204,11 @@ textarea:focus {
   align-items: center;
   gap: 0.45rem;
   color: var(--primary-dark);
-  background: rgba(204, 120, 92, 0.12);
-  border-radius: 999px;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0.35rem;
 }
 
 .app-muted {
@@ -342,26 +220,21 @@ textarea:focus {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 1rem;
-  margin: 1.35rem 0;
+  margin: 1.25rem 0;
 }
 
 .app-card {
-  background: var(--surface-card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1.5rem;
+  background: var(--surface);
+  border: 0;
+  border-radius: 14px;
+  padding: 1.25rem;
   box-shadow: none;
-}
-
-.app-card:nth-child(3n) {
-  background: var(--surface-dark);
-  border-color: var(--surface-dark);
 }
 
 .app-card strong {
   display: block;
   color: var(--text);
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.25rem;
 }
 
 .app-card span {
@@ -369,22 +242,39 @@ textarea:focus {
   font-size: 0.9rem;
 }
 
-.app-card:nth-child(3n) strong {
-  color: var(--on-dark);
+.airbnb-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  margin: -0.25rem 0 1.25rem;
+  border-bottom: 1px solid var(--border);
 }
 
-.app-card:nth-child(3n) span {
-  color: var(--on-dark-soft);
+.airbnb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--primary);
+  font-size: 1.45rem;
+  font-weight: 700;
 }
 
-a {
-  color: var(--primary-dark) !important;
+.airbnb-brand img {
+  width: 27px;
+  height: 27px;
 }
 
-code, pre {
-  background: var(--surface-dark-soft) !important;
-  color: var(--on-dark) !important;
-  border-radius: 8px !important;
+.airbnb-nav-links {
+  display: flex;
+  gap: 1.25rem;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.airbnb-nav-links span:last-child {
+  color: var(--primary-dark);
 }
 
 @media (max-width: 744px) {
@@ -394,16 +284,12 @@ code, pre {
   }
 
   .app-hero {
+    min-height: 190px;
     padding: 1.5rem;
-    border-radius: 12px;
+    border-radius: 14px;
   }
 
-  .app-hero::before,
-  .app-hero::after {
-    display: none;
-  }
-
-  .app-nav-links {
+  .airbnb-nav-links {
     display: none;
   }
 
@@ -420,9 +306,9 @@ code, pre {
 def hero(title: str, description: str) -> None:
     st.markdown(
         f"""
-<div class="app-top-nav">
-  <div class="app-brand"><span class="claude-mark"><span></span></span><span>Claude</span></div>
-  <div class="app-nav-links"><span>Product</span><span>Solutions</span><span>Research</span><span>RFP Analysis</span></div>
+<div class="airbnb-nav">
+  <div class="airbnb-brand"><img src="https://upload.wikimedia.org/wikipedia/commons/6/69/Airbnb_Logo_B%C3%A9lo.svg" alt="Airbnb logo">airbnb</div>
+  <div class="airbnb-nav-links"><span>숙소</span><span>체험</span><span>서비스</span><span>RFP 분석</span></div>
 </div>
 <div class="app-hero">
   <h1>{html.escape(title)}</h1>
