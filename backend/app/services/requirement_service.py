@@ -83,6 +83,23 @@ def _field(body: str, labels: str) -> str:
     return _clean(match.group(1)) if match else ""
 
 
+def _category_from_code(code: str) -> str:
+    return code.split("-", 1)[0].strip()[:20]
+
+
+def _normalize_category(raw_category: str, code: str) -> str:
+    """Store only the requirement category, never copied requirement body text."""
+    fallback = _category_from_code(code)
+    category = _clean(raw_category)
+    if not category:
+        return fallback
+
+    category = re.sub(r"\s*요구\s*사항\s*$", " 요구사항", category).strip()
+    if len(category) <= 20 and not re.search(r"[。.;]|제\d+조|본\s*사업|대상\s*정보|개인정보|문서|시스템|프로그램", category):
+        return category
+    return fallback
+
+
 def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
     pages = extract_pdf_text(file_path)
@@ -101,7 +118,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
 
         body = source[match.start() : end]
         code = re.sub(r"\s*-\s*", "-", match.group("code").strip())
-        category = _field(body, "분류") or code.split("-", 1)[0]
+        category = _normalize_category(_field(body, "분류"), code)
         title = _field(body, "명칭|명|이름")
         definition = _field(body, "정의")
         detail = _field(body, "(?:상세\s*)?내용") or definition
@@ -267,7 +284,7 @@ def persist_requirement_workbench(db: Session, analysis_version_id: int, file_pa
         requirement = RfpRequirement(
             analysis_version_id=analysis_version_id,
             requirement_code=item["requirement_code"],
-            requirement_category=item["requirement_category"],
+            requirement_category=_normalize_category(item["requirement_category"], item["requirement_code"]),
             requirement_name=item["requirement_name"],
             requirement_definition=item["requirement_definition"] or None,
             requirement_text=item["requirement_text"],
