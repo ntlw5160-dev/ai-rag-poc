@@ -51,6 +51,13 @@ with select_col:
         index=list(project_labels.keys()).index(default_project_name),
     )
     project_id = project_labels[selected_project_name]
+    if st.session_state.get("selected_project_id") != project_id:
+        st.session_state.selected_analysis_id = None
+        st.session_state.selected_analysis_version_id = None
+        st.session_state.selected_analysis_document_id = None
+        st.session_state.selected_analysis_project_id = None
+        st.session_state.analysis_results = None
+        st.session_state.results_context_key = None
     st.session_state.selected_project_id = project_id
 
     try:
@@ -75,6 +82,13 @@ with select_col:
     )
     document_id = doc_labels[selected_doc_label]
     selected_doc_name = selected_doc_label
+    if st.session_state.get("selected_document_id") != document_id:
+        st.session_state.selected_analysis_id = None
+        st.session_state.selected_analysis_version_id = None
+        st.session_state.selected_analysis_document_id = None
+        st.session_state.selected_analysis_project_id = None
+        st.session_state.analysis_results = None
+        st.session_state.results_context_key = None
     st.session_state.selected_document_id = document_id
 
 with load_col:
@@ -83,11 +97,29 @@ with load_col:
         st.session_state.results_context_key = None
         st.rerun()
 
-try:
-    loaded = sync_analysis_results(project_id, document_id)
-except Exception as exc:
-    show_api_error(exc)
-    loaded = False
+loaded = False
+direct_version_id = st.session_state.get("selected_analysis_version_id")
+direct_analysis_id = st.session_state.get("selected_analysis_id")
+direct_document_id = st.session_state.get("selected_analysis_document_id")
+direct_project_id = st.session_state.get("selected_analysis_project_id")
+if direct_version_id and direct_analysis_id and direct_document_id == document_id and direct_project_id == project_id:
+    version_context_key = f"{project_id}:{document_id}:version:{direct_version_id}"
+    try:
+        if st.session_state.get("results_context_key") != version_context_key or not st.session_state.get("analysis_results"):
+            version_detail = api.get_analysis_version(int(direct_version_id))
+            st.session_state.analysis_results = api.get_analysis_results(int(direct_version_id))
+            st.session_state.selected_version_no = version_detail.get("version_no")
+            st.session_state.results_context_key = version_context_key
+        loaded = True
+    except Exception as exc:
+        show_api_error(exc)
+        loaded = False
+else:
+    try:
+        loaded = sync_analysis_results(project_id, document_id)
+    except Exception as exc:
+        show_api_error(exc)
+        loaded = False
 
 analysis_id = st.session_state.get("selected_analysis_id")
 version_id = st.session_state.get("selected_analysis_version_id")

@@ -211,6 +211,8 @@ with action_col:
                 st.session_state.selected_analysis_id = result["analysis_id"]
                 st.session_state.selected_analysis_version_id = result.get("analysis_version_id")
                 st.session_state.selected_document_id = doc_id
+                st.session_state.selected_analysis_document_id = doc_id
+                st.session_state.selected_analysis_project_id = project_id
                 st.session_state.results_context_key = None
                 st.session_state.analysis_status = {
                     "status": result.get("status", "PENDING"),
@@ -261,6 +263,8 @@ with action_col:
             version_id = progress.get("analysis_version_id")
             if version_id:
                 st.session_state.selected_analysis_version_id = version_id
+                st.session_state.selected_analysis_document_id = doc_id
+                st.session_state.selected_analysis_project_id = project_id
                 st.session_state.results_context_key = None
                 st.switch_page(P.SCR006_ANALYSIS_RESULT)
             st.success(message)
