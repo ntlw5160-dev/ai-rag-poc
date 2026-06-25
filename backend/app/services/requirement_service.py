@@ -35,7 +35,17 @@ CATEGORY_NAMES = {
     "SER": "보안 요구사항",
     "QUR": "품질 요구사항",
     "PSR": "프로젝트지원 요구사항",
+    "GEN": "일반 요구사항",
 }
+
+FALLBACK_REQUIREMENT_KEYWORDS = (
+    "요구", "필수", "하여야", "해야", "구축", "운영", "유지보수", "제공", "지원", "준수",
+    "제출", "연계", "개선", "설치", "관리", "보안", "성능", "기능", "장비", "시스템",
+)
+FALLBACK_EXCLUDE_KEYWORDS = (
+    "제안서 작성", "작성 팁", "평가", "배점", "결론", "신뢰성 강조", "실적 증명", "가격 구조",
+    "협상 가능성", "우수한 평가", "목차", "서식", "붙임", "별지",
+)
 
 
 def _clean(text: str) -> str:
@@ -100,6 +110,75 @@ def _normalize_category(raw_category: str, code: str) -> str:
     return fallback
 
 
+def _guess_fallback_category(text: str) -> str:
+    if any(keyword in text for keyword in ("보안", "개인정보", "접근", "인증", "권한")):
+        return "SER"
+    if any(keyword in text for keyword in ("성능", "속도", "처리", "응답", "용량")):
+        return "PER"
+    if any(keyword in text for keyword in ("연계", "인터페이스", "API", "연동")):
+        return "SIR"
+    if any(keyword in text for keyword in ("지원", "교육", "유지보수", "운영", "관리")):
+        return "PSR"
+    return "GEN"
+
+
+def _fallback_requirement_title(text: str) -> str:
+    cleaned = _clean(text)
+    cleaned = re.sub(r"^[\-•▪○\d.)\s]+", "", cleaned)
+    title = re.split(r"(?:하여야|해야|한다|함|제공|구축|운영|지원|준수)", cleaned, maxsplit=1)[0]
+    title = title.strip(" :-·ㆍ") or cleaned
+    return title[:80]
+
+
+def _iter_candidate_sentences(page_text: str) -> list[str]:
+    normalized = re.sub(r"[ \t]+", " ", page_text.replace("\x00", " "))
+    parts = re.split(r"(?:\n|[•▪○]\s*|(?<=[.!?。])\s+|(?<=다\.)\s+|(?<=함\.)\s+)", normalized)
+    candidates: list[str] = []
+    for part in parts:
+        cleaned = _clean(part)
+        if len(cleaned) < 18 or len(cleaned) > 900:
+            continue
+        if not any(keyword in cleaned for keyword in FALLBACK_REQUIREMENT_KEYWORDS):
+            continue
+        if any(keyword in cleaned for keyword in FALLBACK_EXCLUDE_KEYWORDS):
+            continue
+        if re.fullmatch(r"[\d\W]+", cleaned):
+            continue
+        if cleaned not in candidates:
+            candidates.append(cleaned)
+    return candidates
+
+
+def _extract_fallback_requirements(pages: list[tuple[int, str]]) -> list[dict]:
+    requirements: list[dict] = []
+    seen: set[str] = set()
+    for page_no, text in pages:
+        for sentence in _iter_candidate_sentences(text):
+            key = sentence[:120]
+            if key in seen:
+                continue
+            seen.add(key)
+            category = _guess_fallback_category(sentence)
+            code = f"{category}-{len(requirements) + 1:03d}"
+            requirements.append(
+                {
+                    "requirement_code": code,
+                    "requirement_category": category,
+                    "category_name": CATEGORY_NAMES.get(category, category),
+                    "requirement_name": _fallback_requirement_title(sentence),
+                    "requirement_definition": "",
+                    "requirement_text": sentence,
+                    "mandatory_conditions": _conditions(sentence, sentence),
+                    "source_page_start": page_no,
+                    "source_page_end": page_no,
+                    "source_anchor": f"PDF p.{page_no}",
+                    "source_excerpt": sentence[:6000],
+                }
+            )
+            if len(requirements) >= 80:
+                return requirements
+    return requirements
+
 def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
     pages = extract_pdf_text(file_path)
@@ -140,6 +219,8 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
                 "source_excerpt": _clean(body)[:6000],
             }
         )
+    if not requirements:
+        requirements = _extract_fallback_requirements(pages)
     return _deduplicate_requirements(requirements)
 
 
@@ -170,7 +251,7 @@ def _deduplicate_requirements(requirements: list[dict]) -> list[dict]:
 
 def build_requirement_markdown(requirements: list[dict]) -> str:
     if not requirements:
-        return "원문에서 요구사항 ID를 추출하지 못했습니다. PDF 텍스트 추출 결과를 확인하세요."
+        return "원문에서 요구사항 후보를 추출하지 못했습니다. PDF 텍스트 추출 결과를 확인하세요."
 
     lines = ["원문에서 추출한 요구사항입니다. 세부 근거와 검토 상태는 요구사항 대응 워크벤치에서 관리하세요."]
     categories: dict[str, list[dict]] = {}
