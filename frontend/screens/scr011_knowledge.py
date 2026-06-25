@@ -301,4 +301,95 @@ else:
     st.caption("아직 생성된 프로젝트 지식 카드가 없습니다. 지식화 완료 후 자동 생성됩니다.")
 
 st.divider()
+st.subheader("프로젝트 경험 자산")
+st.caption("지식화된 문서에서 추출한 제안 대응, 전략, 차별화 포인트, 리스크를 검토합니다. 신규 RFP 분석과 재분석의 추천 근거로 사용됩니다.")
+
+try:
+    experience = api.get_project_experience(int(project_id))
+except Exception as exc:
+    show_api_error(exc)
+    experience = {}
+
+if st.button("경험 자산 재생성", type="primary", use_container_width=True):
+    try:
+        result = api.rebuild_project_experience(int(project_id))
+        st.success(f"경험 자산을 재생성했습니다. 작업 {result.get('rebuilt_jobs', 0)}건, 문서 {result.get('rebuilt_documents', 0)}건")
+        st.rerun()
+    except Exception as exc:
+        show_api_error(exc)
+
+asset_tabs = st.tabs(["제안 대응", "전략 패턴", "차별화 포인트", "리스크 패턴"])
+with asset_tabs[0]:
+    rows = experience.get("proposal_responses") or []
+    if rows:
+        st.dataframe([
+            {"문서ID": item.get("document_id"), "코드": item.get("response_code"), "분류": item.get("response_category"), "제안 대응": item.get("response_title"), "근거": item.get("source_anchor") or "-"}
+            for item in rows
+        ], use_container_width=True, hide_index=True)
+        for item in rows[:5]:
+            with st.expander(item.get("response_title") or "제안 대응"):
+                st.write(item.get("response_text") or "내용 없음")
+    else:
+        st.info("아직 제안서에서 추출된 대응 자산이 없습니다. 문서 유형이 제안서인 파일을 지식화하세요.")
+
+with asset_tabs[1]:
+    rows = experience.get("strategy_patterns") or []
+    if rows:
+        st.dataframe([
+            {"전략": item.get("pattern_name"), "분류": item.get("pattern_category"), "근거": item.get("source_anchor") or "-", "검수상태": item.get("quality_status")}
+            for item in rows
+        ], use_container_width=True, hide_index=True)
+        strategy_map = {item["strategy_pattern_id"]: item for item in rows}
+        selected_id = st.selectbox("검수할 전략 패턴", list(strategy_map), format_func=lambda value: strategy_map[value].get("pattern_name") or str(value), key="strategy_quality_target")
+        selected_status = st.selectbox("전략 검수 상태", ["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"], index=["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"].index(strategy_map[selected_id].get("quality_status") or "DRAFT"), key="strategy_quality_status")
+        if st.button("전략 검수 상태 저장", use_container_width=True):
+            try:
+                api.update_experience_asset("strategy", int(selected_id), selected_status)
+                st.success("전략 패턴 검수 상태를 저장했습니다.")
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
+    else:
+        st.info("아직 전략 패턴이 없습니다.")
+
+with asset_tabs[2]:
+    rows = experience.get("differentiation_patterns") or []
+    if rows:
+        st.dataframe([
+            {"차별화 포인트": item.get("differentiation_name"), "분류": item.get("differentiation_category"), "근거": item.get("source_anchor") or "-", "검수상태": item.get("quality_status")}
+            for item in rows
+        ], use_container_width=True, hide_index=True)
+        diff_map = {item["differentiation_pattern_id"]: item for item in rows}
+        selected_id = st.selectbox("검수할 차별화 포인트", list(diff_map), format_func=lambda value: diff_map[value].get("differentiation_name") or str(value), key="diff_quality_target")
+        selected_status = st.selectbox("차별화 검수 상태", ["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"], index=["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"].index(diff_map[selected_id].get("quality_status") or "DRAFT"), key="diff_quality_status")
+        if st.button("차별화 검수 상태 저장", use_container_width=True):
+            try:
+                api.update_experience_asset("differentiation", int(selected_id), selected_status)
+                st.success("차별화 포인트 검수 상태를 저장했습니다.")
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
+    else:
+        st.info("아직 차별화 포인트가 없습니다.")
+
+with asset_tabs[3]:
+    rows = experience.get("risk_patterns") or []
+    if rows:
+        st.dataframe([
+            {"리스크": item.get("risk_name"), "분류": item.get("risk_category"), "대응": item.get("mitigation_text") or "-", "근거": item.get("source_anchor") or "-", "검수상태": item.get("quality_status")}
+            for item in rows
+        ], use_container_width=True, hide_index=True)
+        risk_map = {item["risk_pattern_id"]: item for item in rows}
+        selected_id = st.selectbox("검수할 리스크 패턴", list(risk_map), format_func=lambda value: risk_map[value].get("risk_name") or str(value), key="risk_quality_target")
+        selected_status = st.selectbox("리스크 검수 상태", ["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"], index=["DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"].index(risk_map[selected_id].get("quality_status") or "DRAFT"), key="risk_quality_status")
+        if st.button("리스크 검수 상태 저장", use_container_width=True):
+            try:
+                api.update_experience_asset("risk", int(selected_id), selected_status)
+                st.success("리스크 패턴 검수 상태를 저장했습니다.")
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
+    else:
+        st.info("아직 리스크 패턴이 없습니다.")
+st.divider()
 page_link(P.SCR008_ADMIN, label="관리자 홈", icon=":material/admin_panel_settings:")

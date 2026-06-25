@@ -6,8 +6,22 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models import Document, KnowledgeChunk, KnowledgeJob, Project, ProjectKnowledgeCard, VectorEmbedding
+from app.models import (
+    DifferentiationPattern,
+    Document,
+    KnowledgeChunk,
+    KnowledgeJob,
+    Project,
+    ProjectKnowledgeCard,
+    ProposalResponse,
+    RiskPattern,
+    StrategyPattern,
+    VectorEmbedding,
+)
 from app.services.pdf_service import chunk_pages, extract_pdf_text
+
+
+KOREAN_CHECK_NEEDED = "\ud655\uc778 \ud544\uc694"
 
 
 def queue_knowledge(db: Session, document_id: int, requested_by: int) -> KnowledgeJob:
@@ -55,7 +69,7 @@ def execute_queued_knowledge(knowledge_job_id: int) -> None:
                 chunk_no=item["chunk_no"],
                 page_no=item["page_no"],
                 section_title=item["section_title"],
-                chunk_text=item["chunk_text"],
+                chunk_text=item["chunk_text"].replace("\x00", " "),
             )
             db.add(chunk)
             db.flush()
@@ -63,8 +77,8 @@ def execute_queued_knowledge(knowledge_job_id: int) -> None:
                 VectorEmbedding(
                     chunk_id=chunk.chunk_id,
                     vector_id=f"mock-{chunk.chunk_id}",
-                    embedding_model="mock-embedding",
-                    vector_store_name="chroma",
+                    embedding_model="keyword-index",
+                    vector_store_name="local-db",
                 )
             )
             job.chunk_count = index
@@ -109,7 +123,6 @@ def search_knowledge(
     preferred_project_id: int | None = None,
     limit: int = 5,
 ) -> list[dict]:
-    """Search completed knowledge, including relevant cross-project references."""
     stmt = (
         select(KnowledgeChunk, Document, Project)
         .join(KnowledgeJob, KnowledgeChunk.knowledge_job_id == KnowledgeJob.knowledge_job_id)
@@ -147,18 +160,20 @@ def search_knowledge(
     scored.sort(key=lambda item: (-item["similarity_score"], item["document_id"], item["chunk_no"]))
     return scored[:limit]
 
+
 def _clean_text(value: str) -> str:
     return re.sub(r"\s+", " ", value.replace("\x00", " ")).strip()
 
 
 def _collect_relevant_lines(text: str, keywords: tuple[str, ...], limit: int = 8) -> list[str]:
-    parts = re.split(r"(?:\n|[•▪○]\s*|(?<=다\.)\s+|(?<=요\.)\s+|(?<=함\.)\s+)", text)
+    parts = re.split(r"(?:\n|(?<=[.!?])\s+|(?<=[\ub2e4\uc694\ud568\uc784])\s+)", text)
     items: list[str] = []
     for part in parts:
         cleaned = _clean_text(part)
         if len(cleaned) < 12:
             continue
-        if not any(keyword.lower() in cleaned.lower() for keyword in keywords):
+        lowered = cleaned.lower()
+        if not any(keyword.lower() in lowered for keyword in keywords):
             continue
         if cleaned not in items:
             items.append(cleaned[:500])
@@ -169,13 +184,13 @@ def _collect_relevant_lines(text: str, keywords: tuple[str, ...], limit: int = 8
 
 def _infer_card_category(document: Document, text: str) -> str:
     source = f"{document.title} {document.original_file_name} {text[:4000]}".lower()
-    if any(term in source for term in ("ai", "llm", "rag", "생성형", "인공지능")):
+    if any(term in source for term in ("ai", "llm", "rag", "\uc0dd\uc131\ud615", "\uc778\uacf5\uc9c0\ub2a5")):
         return "AI Platform"
-    if any(term in source for term in ("dw", "data warehouse", "데이터", "분석환경")):
+    if any(term in source for term in ("dw", "data warehouse", "\ub370\uc774\ud130", "\ubd84\uc11d\ud658\uacbd")):
         return "Data Platform"
-    if any(term in source for term in ("보안", "개인정보", "망분리", "인증")):
+    if any(term in source for term in ("\ubcf4\uc548", "\uac1c\uc778\uc815\ubcf4", "\ub9dd\ubd84\ub9ac", "\uc778\uc99d")):
         return "Security"
-    if any(term in source for term in ("인프라", "서버", "스토리지", "네트워크", "클라우드")):
+    if any(term in source for term in ("\uc778\ud504\ub77c", "\uc11c\ubc84", "\uc2a4\ud1a0\ub9ac\uc9c0", "\ub124\ud2b8\uc6cc\ud06c", "cloud")):
         return "Infrastructure"
     return "General"
 
@@ -183,23 +198,23 @@ def _infer_card_category(document: Document, text: str) -> str:
 def _infer_environment(text: str) -> str:
     source = text.lower()
     pairs = [
-        ("Private Cloud", ("private cloud", "프라이빗", "폐쇄망", "온프레미스", "on-prem", "onprem")),
-        ("Public Cloud", ("public cloud", "aws", "azure", "gcp", "클라우드 서비스")),
-        ("Hybrid Cloud", ("hybrid", "하이브리드")),
-        ("Kubernetes", ("kubernetes", "쿠버네티스", "k8s", "컨테이너")),
-        ("GPU", ("gpu", "가속기")),
+        ("Private Cloud", ("private cloud", "on-prem", "onprem", "\ud504\ub77c\uc774\ube57", "\uc0ac\uc124\ud074\ub77c\uc6b0\ub4dc")),
+        ("Public Cloud", ("public cloud", "aws", "azure", "gcp", "\uacf5\uc6a9\ud074\ub77c\uc6b0\ub4dc")),
+        ("Hybrid Cloud", ("hybrid", "\ud558\uc774\ube0c\ub9ac\ub4dc")),
+        ("Kubernetes", ("kubernetes", "k8s", "\ucfe0\ubc84\ub124\ud2f0\uc2a4", "\ucee8\ud14c\uc774\ub108")),
+        ("GPU", ("gpu", "\uac00\uc18d\uae30")),
     ]
     found = [label for label, terms in pairs if any(term in source for term in terms)]
-    return ", ".join(found[:3]) if found else "확인 필요"
+    return ", ".join(found[:3]) if found else KOREAN_CHECK_NEEDED
 
 
 def _business_type(document: Document, category: str) -> str:
-    title = f"{document.title} {document.original_file_name}"
-    if "제안" in title and document.document_type_code.upper() == "PROPOSAL":
-        return f"{category} 제안 사례"
-    if document.document_type_code.upper() == "RFP":
-        return f"{category} RFP 사례"
-    return f"{category} 참고 사례"
+    doc_type = document.document_type_code.upper()
+    if doc_type == "PROPOSAL":
+        return f"{category} proposal experience"
+    if doc_type == "RFP":
+        return f"{category} RFP requirement source"
+    return f"{category} reference source"
 
 
 def _upsert_list(existing: ProjectKnowledgeCard, values: dict) -> None:
@@ -213,34 +228,33 @@ def upsert_project_knowledge_card(
     job: KnowledgeJob,
     chunks_data: list[dict],
 ) -> ProjectKnowledgeCard:
-    """Create the project-level card used before raw chunk RAG."""
     full_text = "\n".join(item.get("chunk_text", "") for item in chunks_data)
     category = _infer_card_category(document, full_text)
     environment = _infer_environment(full_text)
     requirements = _collect_relevant_lines(
         full_text,
-        ("요구사항", "필수", "기능", "성능", "보안", "운영", "구축", "도입", "지원"),
-        limit=10,
+        ("\uc694\uad6c\uc0ac\ud56d", "\ud544\uc218", "\uae30\ub2a5", "\uc131\ub2a5", "\ubcf4\uc548", "\uc6b4\uc601", "\uad6c\ucd95", "\ub3c4\uc785"),
+        limit=12,
     )
     strategies = _collect_relevant_lines(
         full_text,
-        ("전략", "방안", "아키텍처", "구성", "솔루션", "적용", "운영관리", "체계"),
-        limit=8,
+        ("\uc804\ub7b5", "\ubc29\uc548", "\uc544\ud0a4\ud14d\ucc98", "\uad6c\uc131", "\uc801\uc6a9", "\uc6b4\uc601\uad00\ub9ac", "\uccb4\uacc4", "strategy", "proposal"),
+        limit=10,
     )
     differentiation = _collect_relevant_lines(
         full_text,
-        ("차별", "특장점", "강점", "고도화", "자동화", "최적화", "관리체계"),
-        limit=6,
+        ("\ucc28\ubcc4", "\ud2b9\uc7a5\uc810", "\uac15\uc810", "\uace0\ub3c4\ud654", "\uc790\ub3d9\ud654", "\ucd5c\uc801\ud654", "differentiation"),
+        limit=8,
     )
     risks = _collect_relevant_lines(
         full_text,
-        ("리스크", "위험", "주의", "장애", "취약", "보안", "개인정보", "gpu", "ocr", "확장"),
-        limit=8,
+        ("\ub9ac\uc2a4\ud06c", "\uc704\ud5d8", "\uc8fc\uc758", "\uc57d\ud560", "\ucde8\uc57d", "\ubcf4\uc548", "gpu", "ocr", "risk"),
+        limit=10,
     )
     checkpoints = _collect_relevant_lines(
         full_text,
-        ("확인", "검토", "필요", "제출", "증빙", "협의", "준수", "계획"),
-        limit=8,
+        ("\ud655\uc778", "\uac80\ud1a0", "\ud544\uc694", "\uc81c\ucd9c", "\uc99d\ube59", "\ud569\uc758", "\uc900\ube44", "\uacc4\ud68d"),
+        limit=10,
     )
     evidence = [
         {
@@ -252,11 +266,11 @@ def upsert_project_knowledge_card(
         for item in chunks_data[:10]
     ]
     summary_parts = [
-        f"사업유형: {_business_type(document, category)}",
-        f"구축환경: {environment}",
-        "핵심 요구사항: " + (" / ".join(requirements[:3]) if requirements else "확인 필요"),
-        "제안전략: " + (" / ".join(strategies[:3]) if strategies else "확인 필요"),
-        "리스크: " + (" / ".join(risks[:3]) if risks else "확인 필요"),
+        f"business_type: {_business_type(document, category)}",
+        f"environment: {environment}",
+        "requirements: " + (" / ".join(requirements[:3]) if requirements else KOREAN_CHECK_NEEDED),
+        "proposal_strategies: " + (" / ".join(strategies[:3]) if strategies else KOREAN_CHECK_NEEDED),
+        "risks: " + (" / ".join(risks[:3]) if risks else KOREAN_CHECK_NEEDED),
     ]
     summary = "\n".join(summary_parts)
     search_text = _clean_text(
@@ -302,7 +316,173 @@ def upsert_project_knowledge_card(
     else:
         _upsert_list(card, values)
     db.flush()
+    upsert_project_experience_assets(
+        db,
+        document,
+        job,
+        card,
+        chunks_data,
+        requirements=requirements,
+        strategies=strategies,
+        differentiation=differentiation,
+        risks=risks,
+        checkpoints=checkpoints,
+    )
     return card
+
+
+def _as_pattern_name(text: str, fallback: str) -> str:
+    cleaned = _clean_text(text)
+    return (cleaned[:120] or fallback).rstrip(" .,:;-")
+
+
+def _source_anchor(item: dict) -> str | None:
+    page_no = item.get("page_no")
+    chunk_no = item.get("chunk_no")
+    if page_no:
+        return f"PDF p.{page_no} / chunk {chunk_no}"
+    if chunk_no:
+        return f"chunk {chunk_no}"
+    return None
+
+
+def _find_source_item(chunks_data: list[dict], text: str) -> dict:
+    needle = _clean_text(text)[:80]
+    if needle:
+        for item in chunks_data:
+            if needle in _clean_text(item.get("chunk_text", "")):
+                return item
+    return chunks_data[0] if chunks_data else {}
+
+
+def _candidate_response_lines(chunks_data: list[dict], limit: int = 30) -> list[tuple[str, dict]]:
+    keywords = (
+        "\uc81c\uc548", "\uad6c\ud604", "\uad6c\ucd95", "\ubc29\uc548", "\uc804\ub7b5", "\uc544\ud0a4\ud14d\ucc98",
+        "\uc6b4\uc601", "\uc9c0\uc6d0", "\ud488\uc9c8", "\ubcf4\uc548", "\uc218\ud589", "\uc804\ubb38\uc778\ub825",
+        "proposal", "strategy", "architecture", "implementation", "operation", "support", "security",
+    )
+    selected: list[tuple[str, dict]] = []
+    seen: set[str] = set()
+    for item in chunks_data:
+        text = item.get("chunk_text", "")
+        for part in re.split(r"(?:\n|(?<=[.!?])\s+|(?<=[\ub2e4\uc694\ud568\uc784])\s+)", text):
+            line = _clean_text(part)
+            if len(line) < 30 or len(line) > 900:
+                continue
+            lowered = line.lower()
+            if not any(keyword.lower() in lowered for keyword in keywords):
+                continue
+            key = line[:160]
+            if key in seen:
+                continue
+            selected.append((line, item))
+            seen.add(key)
+            if len(selected) >= limit:
+                return selected
+    return selected
+
+
+def upsert_project_experience_assets(
+    db: Session,
+    document: Document,
+    job: KnowledgeJob,
+    card: ProjectKnowledgeCard,
+    chunks_data: list[dict],
+    *,
+    requirements: list[str],
+    strategies: list[str],
+    differentiation: list[str],
+    risks: list[str],
+    checkpoints: list[str],
+) -> None:
+    db.query(StrategyPattern).filter(
+        StrategyPattern.project_id == document.project_id,
+        StrategyPattern.source_document_id == document.document_id,
+    ).delete(synchronize_session=False)
+    db.query(RiskPattern).filter(
+        RiskPattern.project_id == document.project_id,
+        RiskPattern.source_document_id == document.document_id,
+    ).delete(synchronize_session=False)
+    db.query(DifferentiationPattern).filter(
+        DifferentiationPattern.project_id == document.project_id,
+        DifferentiationPattern.source_document_id == document.document_id,
+    ).delete(synchronize_session=False)
+
+    for index, text in enumerate(strategies[:20], start=1):
+        item = _find_source_item(chunks_data, text)
+        db.add(
+            StrategyPattern(
+                project_id=document.project_id,
+                knowledge_card_id=card.knowledge_card_id,
+                pattern_name=_as_pattern_name(text, f"Strategy {index}"),
+                pattern_category=card.card_category,
+                pattern_text=text,
+                source_document_id=document.document_id,
+                source_anchor=_source_anchor(item),
+                quality_status="DRAFT",
+            )
+        )
+
+    for index, text in enumerate(risks[:20], start=1):
+        item = _find_source_item(chunks_data, text)
+        db.add(
+            RiskPattern(
+                project_id=document.project_id,
+                knowledge_card_id=card.knowledge_card_id,
+                risk_name=_as_pattern_name(text, f"Risk {index}"),
+                risk_category=card.card_category,
+                risk_text=text,
+                mitigation_text="Check proposal response and customer constraints before reuse.",
+                source_document_id=document.document_id,
+                source_anchor=_source_anchor(item),
+                quality_status="DRAFT",
+            )
+        )
+
+    for index, text in enumerate(differentiation[:20], start=1):
+        item = _find_source_item(chunks_data, text)
+        db.add(
+            DifferentiationPattern(
+                project_id=document.project_id,
+                knowledge_card_id=card.knowledge_card_id,
+                differentiation_name=_as_pattern_name(text, f"Differentiation {index}"),
+                differentiation_category=card.card_category,
+                differentiation_text=text,
+                source_document_id=document.document_id,
+                source_anchor=_source_anchor(item),
+                quality_status="DRAFT",
+            )
+        )
+
+    if document.document_type_code.upper() == "PROPOSAL":
+        db.query(ProposalResponse).filter(
+            ProposalResponse.project_id == document.project_id,
+            ProposalResponse.document_id == document.document_id,
+        ).delete(synchronize_session=False)
+        for index, (line, item) in enumerate(_candidate_response_lines(chunks_data), start=1):
+            db.add(
+                ProposalResponse(
+                    project_id=document.project_id,
+                    document_id=document.document_id,
+                    knowledge_job_id=job.knowledge_job_id,
+                    response_code=f"AUTO-{index:03d}",
+                    response_category=card.card_category,
+                    response_title=_as_pattern_name(line, f"Proposal response {index}"),
+                    response_text=line,
+                    source_page_start=item.get("page_no"),
+                    source_page_end=item.get("page_no"),
+                    source_anchor=_source_anchor(item),
+                    evidence_json=[
+                        {
+                            "document_id": document.document_id,
+                            "document_name": document.original_file_name or document.title,
+                            "chunk_no": item.get("chunk_no"),
+                            "page_no": item.get("page_no"),
+                        }
+                    ],
+                )
+            )
+    db.flush()
 
 
 def search_project_knowledge_cards(
@@ -359,13 +539,13 @@ def build_project_card_context(cards: list[dict], max_chars: int) -> str:
         block = "\n".join(
             [
                 f"[Project Knowledge Card: {card['project_name']} / {card['document_name']} / score {card['similarity_score']} ]",
-                f"사업유형: {card.get('business_type') or '-'}",
-                f"구축환경: {card.get('environment') or '-'}",
-                "핵심 요구사항: " + ("; ".join(card.get("requirements") or []) or "-"),
-                "과거 제안 전략: " + ("; ".join(card.get("strategies") or []) or "-"),
-                "차별화 포인트: " + ("; ".join(card.get("differentiation") or []) or "-"),
-                "리스크/주의사항: " + ("; ".join(card.get("risks") or []) or "-"),
-                "추가 확인사항: " + ("; ".join(card.get("checkpoints") or []) or "-"),
+                f"Business type: {card.get('business_type') or '-'}",
+                f"Environment: {card.get('environment') or '-'}",
+                "Requirements: " + ("; ".join(card.get("requirements") or []) or "-"),
+                "Proposal strategies: " + ("; ".join(card.get("strategies") or []) or "-"),
+                "Differentiation points: " + ("; ".join(card.get("differentiation") or []) or "-"),
+                "Risks and cautions: " + ("; ".join(card.get("risks") or []) or "-"),
+                "Checkpoints: " + ("; ".join(card.get("checkpoints") or []) or "-"),
             ]
         )
         if used_chars + len(block) > max_chars:
@@ -373,3 +553,270 @@ def build_project_card_context(cards: list[dict], max_chars: int) -> str:
         blocks.append(block)
         used_chars += len(block)
     return "\n\n".join(blocks)
+
+
+def _score_text(text: str, terms: list[str]) -> float:
+    lowered = text.lower()
+    return float(sum(min(lowered.count(term), 4) for term in terms))
+
+
+def build_project_experience_context(
+    db: Session,
+    query_text: str,
+    project_id: int | None = None,
+    preferred_project_id: int | None = None,
+    max_chars: int = 3000,
+) -> str:
+    """Build reusable proposal-experience context for a new RFP analysis."""
+    terms = _query_terms(query_text)
+    sections: list[tuple[float, str]] = []
+
+    response_stmt = (
+        select(ProposalResponse, Document, Project)
+        .join(Document, ProposalResponse.document_id == Document.document_id)
+        .join(Project, ProposalResponse.project_id == Project.project_id)
+    )
+    strategy_stmt = select(StrategyPattern, Project).join(Project, StrategyPattern.project_id == Project.project_id)
+    risk_stmt = select(RiskPattern, Project).join(Project, RiskPattern.project_id == Project.project_id)
+    diff_stmt = select(DifferentiationPattern, Project).join(Project, DifferentiationPattern.project_id == Project.project_id)
+
+    if project_id:
+        response_stmt = response_stmt.where(ProposalResponse.project_id == project_id)
+        strategy_stmt = strategy_stmt.where(StrategyPattern.project_id == project_id)
+        risk_stmt = risk_stmt.where(RiskPattern.project_id == project_id)
+        diff_stmt = diff_stmt.where(DifferentiationPattern.project_id == project_id)
+
+    for response, document, project in db.execute(response_stmt).all():
+        text = f"{response.response_title}\n{response.response_text}"
+        score = _score_text(text, terms)
+        if preferred_project_id and project.project_id == preferred_project_id:
+            score += 2
+        if score <= 0 and preferred_project_id and project.project_id != preferred_project_id:
+            continue
+        block = (
+            f"[Past proposal response: {project.project_name} / {document.original_file_name or document.title}]\n"
+            f"Category: {response.response_category or '-'}\n"
+            f"Evidence: {response.source_anchor or '-'}\n"
+            f"Response: {response.response_text}"
+        )
+        sections.append((score, block))
+
+    for pattern, project in db.execute(strategy_stmt).all():
+        text = f"{pattern.pattern_name}\n{pattern.pattern_text}"
+        score = _score_text(text, terms)
+        if preferred_project_id and project.project_id == preferred_project_id:
+            score += 2
+        if score <= 0 and preferred_project_id and project.project_id != preferred_project_id:
+            continue
+        sections.append(
+            (
+                score,
+                f"[Strategy pattern: {project.project_name}]\nCategory: {pattern.pattern_category or '-'}\nStrategy: {pattern.pattern_text}",
+            )
+        )
+
+    for pattern, project in db.execute(risk_stmt).all():
+        text = f"{pattern.risk_name}\n{pattern.risk_text}\n{pattern.mitigation_text or ''}"
+        score = _score_text(text, terms)
+        if preferred_project_id and project.project_id == preferred_project_id:
+            score += 2
+        if score <= 0 and preferred_project_id and project.project_id != preferred_project_id:
+            continue
+        sections.append(
+            (
+                score,
+                f"[Risk pattern: {project.project_name}]\nCategory: {pattern.risk_category or '-'}\nRisk: {pattern.risk_text}\nMitigation: {pattern.mitigation_text or '-'}",
+            )
+        )
+
+    for pattern, project in db.execute(diff_stmt).all():
+        text = f"{pattern.differentiation_name}\n{pattern.differentiation_text}"
+        score = _score_text(text, terms)
+        if preferred_project_id and project.project_id == preferred_project_id:
+            score += 2
+        if score <= 0 and preferred_project_id and project.project_id != preferred_project_id:
+            continue
+        sections.append(
+            (
+                score,
+                f"[Differentiation pattern: {project.project_name}]\nCategory: {pattern.differentiation_category or '-'}\nPoint: {pattern.differentiation_text}",
+            )
+        )
+
+    sections.sort(key=lambda item: -item[0])
+    blocks: list[str] = []
+    used_chars = 0
+    for _, block in sections:
+        if used_chars + len(block) > max_chars:
+            continue
+        blocks.append(block)
+        used_chars += len(block)
+        if len(blocks) >= 12:
+            break
+    return "\n\n".join(blocks)
+
+
+def list_project_experience_assets(db: Session, project_id: int) -> dict:
+    responses = (
+        db.query(ProposalResponse)
+        .filter(ProposalResponse.project_id == project_id)
+        .order_by(ProposalResponse.proposal_response_id.desc())
+        .all()
+    )
+    strategies = (
+        db.query(StrategyPattern)
+        .filter(StrategyPattern.project_id == project_id)
+        .order_by(StrategyPattern.strategy_pattern_id.desc())
+        .all()
+    )
+    risks = (
+        db.query(RiskPattern)
+        .filter(RiskPattern.project_id == project_id)
+        .order_by(RiskPattern.risk_pattern_id.desc())
+        .all()
+    )
+    differentiations = (
+        db.query(DifferentiationPattern)
+        .filter(DifferentiationPattern.project_id == project_id)
+        .order_by(DifferentiationPattern.differentiation_pattern_id.desc())
+        .all()
+    )
+    cards = (
+        db.query(ProjectKnowledgeCard)
+        .filter(ProjectKnowledgeCard.project_id == project_id)
+        .order_by(ProjectKnowledgeCard.knowledge_card_id.desc())
+        .all()
+    )
+    return {
+        "project_id": project_id,
+        "knowledge_cards": [
+            {
+                "knowledge_card_id": item.knowledge_card_id,
+                "document_id": item.document_id,
+                "business_type": item.business_type,
+                "environment": item.environment,
+                "summary": item.summary,
+                "requirements": item.requirements_json or [],
+                "strategies": item.strategies_json or [],
+                "differentiation": item.differentiation_json or [],
+                "risks": item.risks_json or [],
+                "checkpoints": item.checkpoints_json or [],
+            }
+            for item in cards
+        ],
+        "proposal_responses": [
+            {
+                "proposal_response_id": item.proposal_response_id,
+                "document_id": item.document_id,
+                "response_code": item.response_code,
+                "response_category": item.response_category,
+                "response_title": item.response_title,
+                "response_text": item.response_text,
+                "source_anchor": item.source_anchor,
+            }
+            for item in responses
+        ],
+        "strategy_patterns": [
+            {
+                "strategy_pattern_id": item.strategy_pattern_id,
+                "pattern_name": item.pattern_name,
+                "pattern_category": item.pattern_category,
+                "pattern_text": item.pattern_text,
+                "source_document_id": item.source_document_id,
+                "source_anchor": item.source_anchor,
+                "quality_status": item.quality_status,
+            }
+            for item in strategies
+        ],
+        "risk_patterns": [
+            {
+                "risk_pattern_id": item.risk_pattern_id,
+                "risk_name": item.risk_name,
+                "risk_category": item.risk_category,
+                "risk_text": item.risk_text,
+                "mitigation_text": item.mitigation_text,
+                "source_document_id": item.source_document_id,
+                "source_anchor": item.source_anchor,
+                "quality_status": item.quality_status,
+            }
+            for item in risks
+        ],
+        "differentiation_patterns": [
+            {
+                "differentiation_pattern_id": item.differentiation_pattern_id,
+                "differentiation_name": item.differentiation_name,
+                "differentiation_category": item.differentiation_category,
+                "differentiation_text": item.differentiation_text,
+                "source_document_id": item.source_document_id,
+                "source_anchor": item.source_anchor,
+                "quality_status": item.quality_status,
+            }
+            for item in differentiations
+        ],
+    }
+
+
+def rebuild_project_experience_assets(db: Session, project_id: int) -> dict:
+    jobs = (
+        db.query(KnowledgeJob)
+        .join(Document, KnowledgeJob.document_id == Document.document_id)
+        .filter(Document.project_id == project_id, KnowledgeJob.status == "COMPLETED")
+        .order_by(KnowledgeJob.knowledge_job_id)
+        .all()
+    )
+    rebuilt_cards = 0
+    rebuilt_documents: set[int] = set()
+    for job in jobs:
+        document = db.get(Document, job.document_id)
+        if document is None:
+            continue
+        chunks = (
+            db.query(KnowledgeChunk)
+            .filter(KnowledgeChunk.knowledge_job_id == job.knowledge_job_id)
+            .order_by(KnowledgeChunk.chunk_no)
+            .all()
+        )
+        if not chunks:
+            continue
+        chunks_data = [
+            {
+                "chunk_no": chunk.chunk_no,
+                "page_no": chunk.page_no,
+                "section_title": chunk.section_title,
+                "chunk_text": chunk.chunk_text,
+            }
+            for chunk in chunks
+        ]
+        upsert_project_knowledge_card(db, document, job, chunks_data)
+        rebuilt_cards += 1
+        rebuilt_documents.add(document.document_id)
+    db.flush()
+    return {
+        "project_id": project_id,
+        "rebuilt_jobs": rebuilt_cards,
+        "rebuilt_documents": len(rebuilt_documents),
+    }
+
+
+def update_experience_asset_status(db: Session, asset_type: str, asset_id: int, quality_status: str) -> dict:
+    allowed = {"DRAFT", "REVIEWING", "APPROVED", "REJECTED", "ARCHIVED"}
+    if quality_status not in allowed:
+        raise ValueError("Invalid quality status.")
+    model_map = {
+        "strategy": (StrategyPattern, "strategy_pattern_id"),
+        "risk": (RiskPattern, "risk_pattern_id"),
+        "differentiation": (DifferentiationPattern, "differentiation_pattern_id"),
+    }
+    if asset_type not in model_map:
+        raise ValueError("Unsupported asset type.")
+    model, id_column = model_map[asset_type]
+    item = db.query(model).filter(getattr(model, id_column) == asset_id).first()
+    if item is None:
+        raise ValueError("Experience asset was not found.")
+    item.quality_status = quality_status
+    db.flush()
+    return {
+        "asset_type": asset_type,
+        "asset_id": asset_id,
+        "quality_status": quality_status,
+    }

@@ -271,6 +271,108 @@ class ProjectKnowledgeCard(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
+
+class ProposalResponse(Base):
+    """A reusable response extracted from a submitted proposal document."""
+
+    __tablename__ = "proposal_responses"
+    __table_args__ = (UniqueConstraint("project_id", "document_id", "response_code"),)
+
+    proposal_response_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    document_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE"), nullable=False)
+    knowledge_job_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("knowledge_jobs.knowledge_job_id", ondelete="SET NULL"))
+    response_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    response_category: Mapped[str | None] = mapped_column(String(100))
+    response_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    response_text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_page_start: Mapped[int | None] = mapped_column(Integer)
+    source_page_end: Mapped[int | None] = mapped_column(Integer)
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    evidence_json: Mapped[list | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class RequirementResponseMapping(Base):
+    """Candidate mapping between an RFP requirement and a proposal response."""
+
+    __tablename__ = "requirement_response_mappings"
+    __table_args__ = (UniqueConstraint("project_id", "rfp_requirement_id", "proposal_response_id"),)
+
+    mapping_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    rfp_requirement_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("rfp_requirements.rfp_requirement_id", ondelete="CASCADE"))
+    proposal_response_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("proposal_responses.proposal_response_id", ondelete="CASCADE"))
+    mapping_status: Mapped[str] = mapped_column(String(30), nullable=False, default="CANDIDATE")
+    confidence_score: Mapped[float | None] = mapped_column(Numeric(10, 8))
+    mapping_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class StrategyPattern(Base):
+    __tablename__ = "strategy_patterns"
+
+    strategy_pattern_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    knowledge_card_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_knowledge_cards.knowledge_card_id", ondelete="SET NULL"))
+    pattern_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    pattern_category: Mapped[str | None] = mapped_column(String(100))
+    pattern_text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_document_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("documents.document_id", ondelete="SET NULL"))
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    quality_status: Mapped[str] = mapped_column(String(30), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class RiskPattern(Base):
+    __tablename__ = "risk_patterns"
+
+    risk_pattern_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    knowledge_card_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_knowledge_cards.knowledge_card_id", ondelete="SET NULL"))
+    risk_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    risk_category: Mapped[str | None] = mapped_column(String(100))
+    risk_text: Mapped[str] = mapped_column(Text, nullable=False)
+    mitigation_text: Mapped[str | None] = mapped_column(Text)
+    source_document_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("documents.document_id", ondelete="SET NULL"))
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    quality_status: Mapped[str] = mapped_column(String(30), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class DifferentiationPattern(Base):
+    __tablename__ = "differentiation_patterns"
+
+    differentiation_pattern_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    knowledge_card_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_knowledge_cards.knowledge_card_id", ondelete="SET NULL"))
+    differentiation_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    differentiation_category: Mapped[str | None] = mapped_column(String(100))
+    differentiation_text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_document_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("documents.document_id", ondelete="SET NULL"))
+    source_anchor: Mapped[str | None] = mapped_column(String(200))
+    quality_status: Mapped[str] = mapped_column(String(30), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ReferenceProject(Base):
+    __tablename__ = "reference_projects"
+    __table_args__ = (UniqueConstraint("source_project_id", "target_project_id", "relation_type"),)
+
+    reference_project_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    source_project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    target_project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    relation_type: Mapped[str] = mapped_column(String(50), nullable=False, default="SIMILAR")
+    similarity_reason: Mapped[str | None] = mapped_column(Text)
+    similarity_score: Mapped[float | None] = mapped_column(Numeric(10, 8))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
 class RagSearchLog(Base):
     __tablename__ = "rag_search_logs"
     rag_search_log_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

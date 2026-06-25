@@ -138,6 +138,57 @@ if not data:
 
 ordered_codes = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
 results_by_code = {item["result_type_code"]: item for item in data["results"]}
+
+try:
+    experience = api.get_project_experience(int(project_id))
+except Exception as exc:
+    show_api_error(exc)
+    experience = {}
+
+with st.expander("유사 경험 및 추천 근거", expanded=False):
+    st.caption("같은 프로젝트 또는 유사 프로젝트에서 지식화된 제안 경험입니다. 신규 RFP 분석과 재분석의 참고 근거로 사용됩니다.")
+    cards = experience.get("knowledge_cards") or []
+    responses = experience.get("proposal_responses") or []
+    strategies = experience.get("strategy_patterns") or []
+    differentiations = experience.get("differentiation_patterns") or []
+    risks = experience.get("risk_patterns") or []
+    metric_cols = st.columns(5)
+    metric_cols[0].metric("지식 카드", len(cards))
+    metric_cols[1].metric("제안 대응", len(responses))
+    metric_cols[2].metric("전략", len(strategies))
+    metric_cols[3].metric("차별화", len(differentiations))
+    metric_cols[4].metric("리스크", len(risks))
+
+    if cards:
+        st.markdown("#### 경험 카드")
+        st.dataframe(
+            [
+                {
+                    "사업유형": item.get("business_type"),
+                    "구축환경": item.get("environment"),
+                    "요구사항": len(item.get("requirements") or []),
+                    "전략": len(item.get("strategies") or []),
+                    "리스크": len(item.get("risks") or []),
+                }
+                for item in cards[:10]
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    if strategies:
+        st.markdown("#### 추천 전략 후보")
+        for item in strategies[:5]:
+            st.write(f"- **{item.get('pattern_name')}**: {item.get('pattern_text')}")
+    if differentiations:
+        st.markdown("#### 차별화 포인트 후보")
+        for item in differentiations[:5]:
+            st.write(f"- **{item.get('differentiation_name')}**: {item.get('differentiation_text')}")
+    if risks:
+        st.markdown("#### 리스크 확인 후보")
+        for item in risks[:5]:
+            st.write(f"- **{item.get('risk_name')}**: {item.get('risk_text')}")
+    if not any([cards, responses, strategies, differentiations, risks]):
+        st.info("아직 이 프로젝트에 지식화된 경험 자산이 없습니다. 지식관리에서 RFP와 제안서를 지식화하세요.")
 st.caption("사업 개요 → 요구사항 → 작성 전략 → 제출 준비 → 평가 전략 → 계약·리스크 순서로 검토하세요.")
 tabs = st.tabs([RESULT_TYPE_LABELS[code] for code in ordered_codes if code in results_by_code])
 edit_htmls: dict[str, str] = {}

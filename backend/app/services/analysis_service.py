@@ -21,7 +21,7 @@ from app.models import (
     ResultType,
     SystemPrompt,
 )
-from app.services.knowledge_service import build_project_card_context, search_knowledge, search_project_knowledge_cards
+from app.services.knowledge_service import build_project_card_context, build_project_experience_context, search_knowledge, search_project_knowledge_cards
 from app.services.ollama_service import OllamaError, generate_with_ollama
 from app.services.analysis_context_service import select_analysis_context
 from app.services.pdf_service import extract_pdf_text
@@ -335,6 +335,13 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
         limit=5,
     )
     card_context = build_project_card_context(card_hits, max(settings.knowledge_context_max_chars // 2, 1500))
+    experience_context = build_project_experience_context(
+        db,
+        knowledge_query,
+        project_id=project_scope,
+        preferred_project_id=document.project_id,
+        max_chars=max(settings.knowledge_context_max_chars // 2, 1500),
+    )
     search_hits = search_knowledge(
         db,
         knowledge_query,
@@ -346,7 +353,8 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     rag_context = "\n\n".join(
         part
         for part in (
-            f"Project experience knowledge:\n{card_context}" if card_context else "",
+            f"Structured proposal experience:\n{experience_context}" if experience_context else "",
+            f"Project knowledge cards:\n{card_context}" if card_context else "",
             f"Source excerpts for evidence:\n{chunk_context}" if chunk_context else "",
         )
         if part

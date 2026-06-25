@@ -139,6 +139,18 @@ class APIClient:
     def list_knowledge_chunks(self, job_id: int) -> list:
         return self._request("GET", f"/knowledge/jobs/{job_id}/chunks", headers=self._headers())
 
+    def get_project_experience(self, project_id: int) -> dict:
+        return self._request("GET", f"/knowledge/projects/{project_id}/experience", headers=self._headers())
+    def rebuild_project_experience(self, project_id: int) -> dict:
+        return self._request("POST", f"/knowledge/projects/{project_id}/experience/rebuild", json={}, headers=self._headers(), timeout=120)
+
+    def update_experience_asset(self, asset_type: str, asset_id: int, quality_status: str) -> dict:
+        return self._request(
+            "PATCH",
+            f"/knowledge/experience-assets/{asset_type}/{asset_id}",
+            json={"quality_status": quality_status},
+            headers=self._headers(),
+        )
     def list_project_knowledge_cards(self, **params) -> list:
         return self._request("GET", "/knowledge/cards", params=params, headers=self._headers())
 

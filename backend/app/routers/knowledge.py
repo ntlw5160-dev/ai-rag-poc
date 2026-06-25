@@ -15,7 +15,7 @@ from app.schemas import (
     KnowledgeSearchTestRequest,
     ProjectKnowledgeCardOut,
 )
-from app.services.knowledge_service import execute_queued_knowledge, queue_knowledge, search_knowledge, search_project_knowledge_cards
+from app.services.knowledge_service import execute_queued_knowledge, list_project_experience_assets, queue_knowledge, rebuild_project_experience_assets, search_knowledge, search_project_knowledge_cards, update_experience_asset_status
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
@@ -99,3 +99,34 @@ def list_project_cards(
         limit=limit,
     )
     return [ProjectKnowledgeCardOut(**card) for card in cards]
+
+@router.get("/projects/{project_id}/experience")
+def get_project_experience(project_id: int, _: CurrentUser, db: Session = Depends(get_db)):
+    return list_project_experience_assets(db, project_id)
+
+@router.post("/projects/{project_id}/experience/rebuild")
+def rebuild_project_experience(project_id: int, _: CurrentUser, db: Session = Depends(get_db)):
+    try:
+        result = rebuild_project_experience_assets(db, project_id)
+        db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.patch("/experience-assets/{asset_type}/{asset_id}")
+def update_experience_asset(
+    asset_type: str,
+    asset_id: int,
+    payload: dict,
+    _: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    try:
+        result = update_experience_asset_status(db, asset_type, asset_id, payload.get("quality_status"))
+        db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

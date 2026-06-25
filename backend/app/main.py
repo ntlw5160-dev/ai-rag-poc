@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import hash_password
 from app.config import ENV_FILE_PATH, settings
-from app.database import SessionLocal
+from app.database import Base, SessionLocal
 from app.models import User
 from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users, workbench
 from app.services.file_storage import ensure_upload_dir
@@ -40,6 +40,7 @@ def ensure_schema_updates() -> None:
     db: Session = SessionLocal()
     try:
         db.execute(text("ALTER TABLE analyses ADD COLUMN IF NOT EXISTS error_message TEXT"))
+        Base.metadata.create_all(bind=db.get_bind())
         db.execute(text("""
             CREATE TABLE IF NOT EXISTS project_knowledge_cards (
                 knowledge_card_id BIGSERIAL PRIMARY KEY,
