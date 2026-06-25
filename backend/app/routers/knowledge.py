@@ -13,8 +13,9 @@ from app.schemas import (
     KnowledgeJobOut,
     KnowledgeRebuildRequest,
     KnowledgeSearchTestRequest,
+    ProjectKnowledgeCardOut,
 )
-from app.services.knowledge_service import execute_queued_knowledge, queue_knowledge, search_knowledge
+from app.services.knowledge_service import execute_queued_knowledge, queue_knowledge, search_knowledge, search_project_knowledge_cards
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
@@ -80,3 +81,21 @@ def search_test(payload: KnowledgeSearchTestRequest, _: CurrentUser, db: Session
     document_id = (payload.filters or {}).get("document_id")
     hits = search_knowledge(db, payload.query_text, document_id=document_id)
     return [ChunkSearchResult(**hit) for hit in hits]
+
+
+@router.get("/cards", response_model=list[ProjectKnowledgeCardOut])
+def list_project_cards(
+    _: CurrentUser,
+    db: Session = Depends(get_db),
+    project_id: int | None = Query(None),
+    query_text: str | None = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+):
+    cards = search_project_knowledge_cards(
+        db,
+        query_text or "",
+        project_id=project_id,
+        preferred_project_id=project_id,
+        limit=limit,
+    )
+    return [ProjectKnowledgeCardOut(**card) for card in cards]

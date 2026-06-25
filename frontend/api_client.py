@@ -139,6 +139,9 @@ class APIClient:
     def list_knowledge_chunks(self, job_id: int) -> list:
         return self._request("GET", f"/knowledge/jobs/{job_id}/chunks", headers=self._headers())
 
+    def list_project_knowledge_cards(self, **params) -> list:
+        return self._request("GET", "/knowledge/cards", params=params, headers=self._headers())
+
     def run_analysis(self, document_id: int, requested_by: int, memo: str | None = None) -> dict:
         return self._request(
             "POST",

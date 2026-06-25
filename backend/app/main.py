@@ -40,6 +40,30 @@ def ensure_schema_updates() -> None:
     db: Session = SessionLocal()
     try:
         db.execute(text("ALTER TABLE analyses ADD COLUMN IF NOT EXISTS error_message TEXT"))
+        db.execute(text("""
+            CREATE TABLE IF NOT EXISTS project_knowledge_cards (
+                knowledge_card_id BIGSERIAL PRIMARY KEY,
+                project_id BIGINT NOT NULL REFERENCES projects (project_id) ON DELETE CASCADE,
+                document_id BIGINT NOT NULL REFERENCES documents (document_id) ON DELETE CASCADE,
+                knowledge_job_id BIGINT REFERENCES knowledge_jobs (knowledge_job_id) ON DELETE SET NULL,
+                card_category VARCHAR(100),
+                business_type VARCHAR(200),
+                environment VARCHAR(200),
+                requirements_json JSONB,
+                strategies_json JSONB,
+                differentiation_json JSONB,
+                risks_json JSONB,
+                checkpoints_json JSONB,
+                evidence_json JSONB,
+                summary TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (project_id, document_id)
+            )
+        """))
+        db.execute(text("CREATE INDEX IF NOT EXISTS idx_project_knowledge_cards_project ON project_knowledge_cards (project_id)"))
+        db.execute(text("CREATE INDEX IF NOT EXISTS idx_project_knowledge_cards_document ON project_knowledge_cards (document_id)"))
         workbench_table = db.scalar(text("SELECT to_regclass('public.rfp_requirements')"))
         if workbench_table is None:
             logger.warning(

@@ -267,4 +267,38 @@ if jobs:
     page_link(P.SCR012_KNOWLEDGE_DETAIL, label="지식화 상세 보기", icon=":material/search_insights:")
 
 st.divider()
+st.subheader("프로젝트 지식 카드")
+try:
+    cards = api.list_project_knowledge_cards(project_id=int(project_id), limit=20)
+except Exception as exc:
+    show_api_error(exc)
+    cards = []
+
+if cards:
+    card_rows = [
+        {
+            "카드번호": card.get("knowledge_card_id"),
+            "문서명": card.get("document_name"),
+            "사업유형": card.get("business_type"),
+            "구축환경": card.get("environment"),
+            "요구사항 수": len(card.get("requirements") or []),
+            "전략 수": len(card.get("strategies") or []),
+            "리스크 수": len(card.get("risks") or []),
+        }
+        for card in cards
+    ]
+    st.dataframe(card_rows, use_container_width=True, hide_index=True)
+    for card in cards[:5]:
+        with st.expander(f"{card.get('document_name') or '문서'} · {card.get('business_type') or '지식 카드'}"):
+            st.markdown(card.get("summary") or "요약 없음")
+            if card.get("strategies"):
+                st.markdown("**과거 제안 전략**")
+                st.write(card.get("strategies"))
+            if card.get("risks"):
+                st.markdown("**리스크/주의사항**")
+                st.write(card.get("risks"))
+else:
+    st.caption("아직 생성된 프로젝트 지식 카드가 없습니다. 지식화 완료 후 자동 생성됩니다.")
+
+st.divider()
 page_link(P.SCR008_ADMIN, label="관리자 홈", icon=":material/admin_panel_settings:")

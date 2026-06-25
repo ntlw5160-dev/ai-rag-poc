@@ -21,7 +21,7 @@ from app.models import (
     ResultType,
     SystemPrompt,
 )
-from app.services.knowledge_service import search_knowledge
+from app.services.knowledge_service import build_project_card_context, search_knowledge, search_project_knowledge_cards
 from app.services.ollama_service import OllamaError, generate_with_ollama
 from app.services.analysis_context_service import select_analysis_context
 from app.services.pdf_service import extract_pdf_text
@@ -326,23 +326,40 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
 
     knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}"
     rag_started_at = perf_counter()
+    project_scope = None if settings.cross_project_knowledge_enabled else document.project_id
+    card_hits = search_project_knowledge_cards(
+        db,
+        knowledge_query,
+        project_id=project_scope,
+        preferred_project_id=document.project_id,
+        limit=5,
+    )
+    card_context = build_project_card_context(card_hits, max(settings.knowledge_context_max_chars // 2, 1500))
     search_hits = search_knowledge(
         db,
         knowledge_query,
-        project_id=None if settings.cross_project_knowledge_enabled else document.project_id,
+        project_id=project_scope,
         preferred_project_id=document.project_id,
         limit=200,
     )
-    rag_context = _build_project_rag_context(search_hits)
+    chunk_context = _build_project_rag_context(search_hits)
+    rag_context = "\n\n".join(
+        part
+        for part in (
+            f"Project experience knowledge:\n{card_context}" if card_context else "",
+            f"Source excerpts for evidence:\n{chunk_context}" if chunk_context else "",
+        )
+        if part
+    )
     logger.info(
-        "Analysis document=%s RAG search completed in %.2fs (scope=%s, hits=%d, context_chars=%d)",
+        "Analysis document=%s RAG search completed in %.2fs (scope=%s, cards=%d, chunks=%d, context_chars=%d)",
         document.document_id,
         perf_counter() - rag_started_at,
         "cross-project" if settings.cross_project_knowledge_enabled else "project-only",
+        len(card_hits),
         len(search_hits),
         len(rag_context),
     )
-
     prompt_instructions = _load_active_prompt_instructions(db)
     result_htmls: dict[str, str] = {}
 

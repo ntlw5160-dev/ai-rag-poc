@@ -247,6 +247,30 @@ class VectorEmbedding(Base):
     chunk: Mapped["KnowledgeChunk"] = relationship(back_populates="embedding")
 
 
+class ProjectKnowledgeCard(Base):
+    """Project-level proposal experience distilled from completed knowledge jobs."""
+
+    __tablename__ = "project_knowledge_cards"
+    __table_args__ = (UniqueConstraint("project_id", "document_id"),)
+
+    knowledge_card_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("projects.project_id", ondelete="CASCADE"), nullable=False)
+    document_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("documents.document_id", ondelete="CASCADE"), nullable=False)
+    knowledge_job_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("knowledge_jobs.knowledge_job_id", ondelete="SET NULL"))
+    card_category: Mapped[str | None] = mapped_column(String(100))
+    business_type: Mapped[str | None] = mapped_column(String(200))
+    environment: Mapped[str | None] = mapped_column(String(200))
+    requirements_json: Mapped[list | None] = mapped_column(JSONB)
+    strategies_json: Mapped[list | None] = mapped_column(JSONB)
+    differentiation_json: Mapped[list | None] = mapped_column(JSONB)
+    risks_json: Mapped[list | None] = mapped_column(JSONB)
+    checkpoints_json: Mapped[list | None] = mapped_column(JSONB)
+    evidence_json: Mapped[list | None] = mapped_column(JSONB)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    search_text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
 class RagSearchLog(Base):
     __tablename__ = "rag_search_logs"
     rag_search_log_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

@@ -160,6 +160,24 @@ class ChunkSearchResult(BaseModel):
     similarity_score: float
 
 
+class ProjectKnowledgeCardOut(BaseModel):
+    knowledge_card_id: int
+    project_id: int
+    project_name: str | None = None
+    document_id: int
+    document_name: str | None = None
+    card_category: str | None = None
+    business_type: str | None = None
+    environment: str | None = None
+    requirements: list[str] = []
+    strategies: list[str] = []
+    differentiation: list[str] = []
+    risks: list[str] = []
+    checkpoints: list[str] = []
+    summary: str
+    similarity_score: float | None = None
+
+
 class AnalysisRunRequest(BaseModel):
     document_id: int
     requested_by: int | None = None
