@@ -123,7 +123,32 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
                 "source_excerpt": _clean(body)[:6000],
             }
         )
-    return requirements
+    return _deduplicate_requirements(requirements)
+
+
+def _deduplicate_requirements(requirements: list[dict]) -> list[dict]:
+    """Keep one row per requirement code while preserving useful repeated text."""
+    merged: dict[str, dict] = {}
+    for item in requirements:
+        code = item["requirement_code"]
+        if code not in merged:
+            merged[code] = item
+            continue
+
+        existing = merged[code]
+        for field in ("requirement_definition", "requirement_text", "source_excerpt"):
+            current = (existing.get(field) or "").strip()
+            incoming = (item.get(field) or "").strip()
+            if incoming and incoming not in current:
+                existing[field] = (current + "\n" + incoming).strip() if current else incoming
+
+        existing["source_page_start"] = min(existing["source_page_start"], item["source_page_start"])
+        existing["source_page_end"] = max(existing["source_page_end"], item["source_page_end"])
+        existing["source_anchor"] = f"PDF p.{existing['source_page_start']}-{existing['source_page_end']}"
+        existing["mandatory_conditions"] = list(
+            dict.fromkeys(existing.get("mandatory_conditions", []) + item.get("mandatory_conditions", []))
+        )
+    return list(merged.values())
 
 
 def build_requirement_markdown(requirements: list[dict]) -> str:
@@ -214,18 +239,31 @@ def _add_detected_issues(db: Session, analysis_version_id: int, pages: list[tupl
 
 def persist_requirement_workbench(db: Session, analysis_version_id: int, file_path: str) -> int:
     """Create a fresh, auditable workbench snapshot for an analysis version."""
-    from sqlalchemy import delete
+    from sqlalchemy import delete, select
 
     from app.models import BidChecklistItem, RequirementEvidence, RfpIssue, RfpRequirement
 
     requirements = extract_rfp_requirements(file_path)
     pages = extract_pdf_text(file_path)
 
+    existing_requirement_ids = select(RfpRequirement.rfp_requirement_id).where(
+        RfpRequirement.analysis_version_id == analysis_version_id
+    )
+    db.execute(
+        delete(RequirementEvidence).where(
+            RequirementEvidence.rfp_requirement_id.in_(existing_requirement_ids)
+        )
+    )
     db.execute(delete(RfpRequirement).where(RfpRequirement.analysis_version_id == analysis_version_id))
     db.execute(delete(BidChecklistItem).where(BidChecklistItem.analysis_version_id == analysis_version_id))
     db.execute(delete(RfpIssue).where(RfpIssue.analysis_version_id == analysis_version_id))
+    db.flush()
 
+    seen_codes: set[str] = set()
     for item in requirements:
+        if item["requirement_code"] in seen_codes:
+            continue
+        seen_codes.add(item["requirement_code"])
         requirement = RfpRequirement(
             analysis_version_id=analysis_version_id,
             requirement_code=item["requirement_code"],
