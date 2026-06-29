@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://10.11.11.13:8501,http://localhost:8501"
     ollama_base_url: str = "http://10.11.11.12:11434"
     ollama_model: str = "qwen3:8b"
+    ollama_embedding_model: str = "bge-m3"
+    ollama_embedding_timeout_seconds: int = 120
     # CPU-only notebooks use a compact prompt and response budget.
     ollama_timeout_seconds: int = 900
     ollama_num_predict: int = 1800

@@ -243,6 +243,7 @@ class VectorEmbedding(Base):
     vector_id: Mapped[str] = mapped_column(String(255), nullable=False)
     embedding_model: Mapped[str] = mapped_column(String(100), nullable=False)
     vector_store_name: Mapped[str] = mapped_column(String(100), nullable=False, default="chroma")
+    embedding_json: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     chunk: Mapped["KnowledgeChunk"] = relationship(back_populates="embedding")
 

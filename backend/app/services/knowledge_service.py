@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import math
 import re
 
 from sqlalchemy import select
@@ -18,6 +19,7 @@ from app.models import (
     StrategyPattern,
     VectorEmbedding,
 )
+from app.services.ollama_service import OllamaError, embed_with_ollama
 from app.services.pdf_service import chunk_pages, extract_pdf_text
 
 
@@ -73,16 +75,9 @@ def execute_queued_knowledge(knowledge_job_id: int) -> None:
             )
             db.add(chunk)
             db.flush()
-            db.add(
-                VectorEmbedding(
-                    chunk_id=chunk.chunk_id,
-                    vector_id=f"mock-{chunk.chunk_id}",
-                    embedding_model="keyword-index",
-                    vector_store_name="local-db",
-                )
-            )
+            if _upsert_chunk_embedding(db, chunk):
+                job.embedding_count += 1
             job.chunk_count = index
-            job.embedding_count = index
             if index % 10 == 0:
                 db.commit()
 
@@ -115,6 +110,64 @@ def _query_terms(query_text: str) -> list[str]:
     return list(dict.fromkeys(term for term in terms if term not in ignored))[:80]
 
 
+
+def _embed_text_for_storage(text: str) -> list[float] | None:
+    cleaned = _clean_text(text)
+    if not cleaned:
+        return None
+    try:
+        return embed_with_ollama([cleaned[: settings.knowledge_chunk_size * 2]])[0]
+    except OllamaError:
+        # Keep knowledge builds usable even if the embedding model is temporarily unavailable.
+        return None
+
+
+def _upsert_chunk_embedding(db: Session, chunk: KnowledgeChunk) -> bool:
+    embedding_vector = _embed_text_for_storage(chunk.chunk_text)
+    if embedding_vector is None:
+        return False
+    existing = db.query(VectorEmbedding).filter(VectorEmbedding.chunk_id == chunk.chunk_id).first()
+    model_key = settings.ollama_embedding_model.replace(":", "-")
+    vector_id = f"ollama-{model_key}-{chunk.chunk_id}"
+    if existing is None:
+        db.add(
+            VectorEmbedding(
+                chunk_id=chunk.chunk_id,
+                vector_id=vector_id,
+                embedding_model=settings.ollama_embedding_model,
+                vector_store_name="postgres-jsonb",
+                embedding_json=embedding_vector,
+            )
+        )
+    else:
+        existing.vector_id = vector_id
+        existing.embedding_model = settings.ollama_embedding_model
+        existing.vector_store_name = "postgres-jsonb"
+        existing.embedding_json = embedding_vector
+    return True
+
+
+def _cosine_similarity(left: list[float] | None, right: list[float] | None) -> float | None:
+    if not left or not right or len(left) != len(right):
+        return None
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(a * a for a in left))
+    right_norm = math.sqrt(sum(b * b for b in right))
+    if left_norm == 0 or right_norm == 0:
+        return None
+    return dot / (left_norm * right_norm)
+
+
+def _embed_query(text: str) -> list[float] | None:
+    cleaned = _clean_text(text)
+    if not cleaned:
+        return None
+    try:
+        return embed_with_ollama([cleaned[:4000]])[0]
+    except OllamaError:
+        return None
+
+
 def search_knowledge(
     db: Session,
     query_text: str,
@@ -124,10 +177,11 @@ def search_knowledge(
     limit: int = 5,
 ) -> list[dict]:
     stmt = (
-        select(KnowledgeChunk, Document, Project)
+        select(KnowledgeChunk, Document, Project, VectorEmbedding)
         .join(KnowledgeJob, KnowledgeChunk.knowledge_job_id == KnowledgeJob.knowledge_job_id)
         .join(Document, KnowledgeChunk.document_id == Document.document_id)
         .join(Project, Document.project_id == Project.project_id)
+        .outerjoin(VectorEmbedding, VectorEmbedding.chunk_id == KnowledgeChunk.chunk_id)
         .where(KnowledgeJob.status == "COMPLETED")
     )
     if document_id:
@@ -136,14 +190,31 @@ def search_knowledge(
         stmt = stmt.where(Document.project_id == project_id)
 
     terms = _query_terms(query_text)
+    query_embedding = _embed_query(query_text)
     scored: list[dict] = []
-    for chunk, document, project in db.execute(stmt).all():
+    for chunk, document, project, embedding in db.execute(stmt).all():
         chunk_lower = chunk.chunk_text.lower()
-        score = sum(min(chunk_lower.count(term), 3) for term in terms)
-        if preferred_project_id and project.project_id != preferred_project_id and score == 0:
+        keyword_score = sum(min(chunk_lower.count(term), 3) for term in terms)
+        vector_score = _cosine_similarity(
+            query_embedding,
+            embedding.embedding_json if embedding is not None else None,
+        )
+        if vector_score is not None:
+            score = vector_score + (keyword_score * 0.01)
+            score_source = "embedding"
+            if preferred_project_id and project.project_id == preferred_project_id:
+                score += 0.05
+        else:
+            score = float(keyword_score)
+            score_source = "keyword"
+            if preferred_project_id and project.project_id == preferred_project_id:
+                score += 1.0
+
+        if preferred_project_id and project.project_id != preferred_project_id and score <= 0:
             continue
-        if preferred_project_id and project.project_id == preferred_project_id:
-            score += 1
+        if score <= 0 and not document_id and not project_id:
+            continue
+
         scored.append(
             {
                 "chunk_id": chunk.chunk_id,
@@ -155,6 +226,7 @@ def search_knowledge(
                 "page_no": chunk.page_no,
                 "chunk_text": chunk.chunk_text[:1200],
                 "similarity_score": float(score),
+                "score_source": score_source,
             }
         )
     scored.sort(key=lambda item: (-item["similarity_score"], item["document_id"], item["chunk_no"]))
@@ -778,15 +850,20 @@ def rebuild_project_experience_assets(db: Session, project_id: int) -> dict:
         )
         if not chunks:
             continue
-        chunks_data = [
-            {
-                "chunk_no": chunk.chunk_no,
-                "page_no": chunk.page_no,
-                "section_title": chunk.section_title,
-                "chunk_text": chunk.chunk_text,
-            }
-            for chunk in chunks
-        ]
+        embedded_count = 0
+        chunks_data = []
+        for chunk in chunks:
+            if _upsert_chunk_embedding(db, chunk):
+                embedded_count += 1
+            chunks_data.append(
+                {
+                    "chunk_no": chunk.chunk_no,
+                    "page_no": chunk.page_no,
+                    "section_title": chunk.section_title,
+                    "chunk_text": chunk.chunk_text,
+                }
+            )
+        job.embedding_count = embedded_count
         upsert_project_knowledge_card(db, document, job, chunks_data)
         rebuilt_cards += 1
         rebuilt_documents.add(document.document_id)
