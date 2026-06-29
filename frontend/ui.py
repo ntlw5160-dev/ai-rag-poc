@@ -198,6 +198,62 @@ input {
   color: var(--muted);
   font-size: 0.9rem;
 }
+
+.result-titlebar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  background: #ffffff;
+  border: 1px solid #dbe4f0;
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  margin: 0.75rem 0 1rem;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.07);
+}
+.result-titlebar h2 {
+  margin: 0.25rem 0 0;
+  font-size: 1.55rem;
+  color: #07152f;
+}
+.breadcrumb {
+  color: #667085;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.title-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.status-pill,
+.model-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+.status-pill {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+.model-pill {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+div[data-testid="stTabs"] button {
+  font-weight: 800;
+}
+div[data-testid="stTabs"] [aria-selected="true"] {
+  color: #1d4ed8;
+}
 </style>
         """,
         unsafe_allow_html=True,

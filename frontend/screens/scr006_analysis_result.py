@@ -22,7 +22,7 @@ from utils import (
 init_session()
 require_login()
 
-hero("분석 결과", "qwen3가 생성한 항목별 분석 결과를 확인하고 새 버전으로 저장합니다.")
+hero("RFP 분석 결과", "분석 결과, 요구사항 대응, 실제 지식 근거를 한 화면에서 검토합니다.")
 
 projects = st.session_state.get("projects")
 if projects is None:
@@ -145,13 +145,64 @@ except Exception as exc:
     show_api_error(exc)
     experience = {}
 
-with st.expander("유사 경험 및 추천 근거", expanded=False):
-    st.caption("같은 프로젝트 또는 유사 프로젝트에서 지식화된 제안 경험입니다. 신규 RFP 분석과 재분석의 참고 근거로 사용됩니다.")
-    cards = experience.get("knowledge_cards") or []
-    responses = experience.get("proposal_responses") or []
-    strategies = experience.get("strategy_patterns") or []
-    differentiations = experience.get("differentiation_patterns") or []
-    risks = experience.get("risk_patterns") or []
+knowledge_evidence = data.get("knowledge_evidence") or []
+cards = experience.get("knowledge_cards") or []
+responses = experience.get("proposal_responses") or []
+strategies = experience.get("strategy_patterns") or []
+differentiations = experience.get("differentiation_patterns") or []
+risks = experience.get("risk_patterns") or []
+requirements_for_stats = []
+if version_id:
+    try:
+        _workbench_for_stats = api.get_rfp_workbench(int(version_id))
+        requirements_for_stats = _workbench_for_stats.get("requirements", [])
+    except Exception:
+        requirements_for_stats = []
+
+st.markdown(
+    f"""
+<div class="result-titlebar">
+  <div>
+    <div class="breadcrumb">홈 &gt; 분석 관리 &gt; 분석 결과</div>
+    <h2>RFP 분석 결과 (v{version_no or 1}.0)</h2>
+  </div>
+  <div class="title-actions">
+    <span class="status-pill">분석완료</span>
+    <span class="model-pill">qwen3 / bge-m3</span>
+  </div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+stat_cols = st.columns(6)
+category_labels = {"SFR": "SFR(기능)", "PER": "PER(성능)", "SRR": "SRR(신뢰성)", "SER": "SER(보안)", "QUR": "QUR(품질)", "PSR": "PSR(제약)"}
+stat_cols[0].metric("전체 요구사항", len(requirements_for_stats))
+for idx, code_name in enumerate(["SFR", "PER", "SRR", "SER", "QUR", "PSR"], start=1):
+    stat_cols[idx].metric(category_labels[code_name], sum(item.get("requirement_category") == code_name for item in requirements_for_stats))
+
+with st.expander("이번 분석에 실제 반영된 지식 근거", expanded=True):
+    st.caption("아래 목록은 이번 분석 버전 생성 시 RAG 검색 로그에 남은 실제 참조 청크입니다. 이 표가 비어 있으면 경험 카드가 분석에 반영됐다는 증적이 부족합니다.")
+    if knowledge_evidence:
+        evidence_rows = [
+            {
+                "순위": item.get("rank_no"),
+                "유사도": round(float(item.get("similarity_score") or 0), 3),
+                "출처 프로젝트": item.get("source_project_name") or "-",
+                "출처 문서": item.get("source_document_name") or "-",
+                "페이지": item.get("page_no") or "-",
+                "청크": item.get("chunk_no") or "-",
+                "반영 구간": item.get("used_in_section") or "전체 분석",
+                "근거 미리보기": item.get("evidence_text") or "",
+            }
+            for item in knowledge_evidence
+        ]
+        st.dataframe(evidence_rows, use_container_width=True, hide_index=True)
+    else:
+        st.warning("이번 분석 버전에 저장된 지식 근거 로그가 없습니다. 최신 코드로 재분석하거나 지식화/Chroma 구성을 확인하세요.")
+
+with st.expander("보유 경험 자산 후보", expanded=False):
+    st.caption("아래 항목은 현재 프로젝트 또는 유사 프로젝트의 보유 자산입니다. 실제 반영 증적은 위의 '이번 분석에 실제 반영된 지식 근거' 표를 기준으로 판단합니다.")
     metric_cols = st.columns(5)
     metric_cols[0].metric("지식 카드", len(cards))
     metric_cols[1].metric("제안 대응", len(responses))
@@ -189,7 +240,8 @@ with st.expander("유사 경험 및 추천 근거", expanded=False):
             st.write(f"- **{item.get('risk_name')}**: {item.get('risk_text')}")
     if not any([cards, responses, strategies, differentiations, risks]):
         st.info("아직 이 프로젝트에 지식화된 경험 자산이 없습니다. 지식관리에서 RFP와 제안서를 지식화하세요.")
-st.caption("사업 개요 → 요구사항 → 작성 전략 → 제출 준비 → 평가 전략 → 계약·리스크 순서로 검토하세요.")
+
+st.caption("요약 → 요구사항 분석 → 제안서 작성 지침 → 제출서류 → 평가항목 → 기타사항 순서로 검토하세요.")
 tabs = st.tabs([RESULT_TYPE_LABELS[code] for code in ordered_codes if code in results_by_code])
 edit_htmls: dict[str, str] = {}
 

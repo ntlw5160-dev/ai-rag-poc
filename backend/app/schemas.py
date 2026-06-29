@@ -221,9 +221,26 @@ class AnalysisResultItem(BaseModel):
     result_html: str
 
 
+class AnalysisKnowledgeEvidence(BaseModel):
+    rank_no: int
+    similarity_score: float | None = None
+    source_type: str = "지식 청크"
+    source_project_id: int | None = None
+    source_project_name: str | None = None
+    source_document_id: int | None = None
+    source_document_name: str | None = None
+    chunk_id: int | None = None
+    chunk_no: int | None = None
+    page_no: int | None = None
+    section_title: str | None = None
+    evidence_text: str
+    used_in_section: str = "전체 분석"
+
+
 class AnalysisResultsResponse(BaseModel):
     analysis_version_id: int
     results: list[AnalysisResultItem]
+    knowledge_evidence: list[AnalysisKnowledgeEvidence] = []
 
 
 class ManualEditRequest(BaseModel):

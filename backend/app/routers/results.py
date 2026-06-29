@@ -8,6 +8,7 @@ from app.auth import CurrentUser
 from app.database import get_db
 from app.models import Analysis, AnalysisVersion, ReanalysisRequest
 from app.schemas import (
+    AnalysisKnowledgeEvidence,
     AnalysisResultItem,
     AnalysisResultsResponse,
     AnalysisVersionDetailOut,
@@ -19,7 +20,7 @@ from app.schemas import (
     ReanalysisRunRequest,
     ReanalysisRunResponse,
 )
-from app.services.analysis_service import execute_queued_reanalysis, get_results_for_version, manual_edit_results, run_reanalysis
+from app.services.analysis_service import execute_queued_reanalysis, get_knowledge_evidence_for_version, get_results_for_version, manual_edit_results, run_reanalysis
 
 router_results = APIRouter(prefix="/analysis-results", tags=["analysis-results"])
 router_versions = APIRouter(prefix="/analysis-versions", tags=["analysis-versions"])
@@ -36,9 +37,11 @@ def get_analysis_results(
     if version is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="분석 버전을 찾을 수 없습니다.")
     results = get_results_for_version(db, analysis_version_id)
+    evidence = get_knowledge_evidence_for_version(db, analysis_version_id)
     return AnalysisResultsResponse(
         analysis_version_id=analysis_version_id,
         results=[AnalysisResultItem(**item) for item in results],
+        knowledge_evidence=[AnalysisKnowledgeEvidence(**item) for item in evidence],
     )
 
 

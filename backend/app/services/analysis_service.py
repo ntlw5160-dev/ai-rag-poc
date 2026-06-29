@@ -681,3 +681,44 @@ def get_results_for_version(db: Session, analysis_version_id: int) -> list[dict]
         }
         for result, rtype in rows
     ]
+
+
+def get_knowledge_evidence_for_version(db: Session, analysis_version_id: int) -> list[dict]:
+    version = db.get(AnalysisVersion, analysis_version_id)
+    if version is None:
+        return []
+    stmt = (
+        select(RagSearchLog, KnowledgeChunk, Document, Project)
+        .join(KnowledgeChunk, KnowledgeChunk.chunk_id == RagSearchLog.chunk_id)
+        .join(Document, Document.document_id == KnowledgeChunk.document_id)
+        .join(Project, Project.project_id == Document.project_id)
+        .where(RagSearchLog.analysis_id == version.analysis_id)
+        .order_by(RagSearchLog.rank_no.asc())
+    )
+    rows = db.execute(stmt).all()
+    evidence: list[dict] = []
+    seen: set[int] = set()
+    for log, chunk, document, project in rows:
+        if chunk.chunk_id in seen:
+            continue
+        seen.add(chunk.chunk_id)
+        evidence.append(
+            {
+                "rank_no": log.rank_no,
+                "similarity_score": float(log.similarity_score) if log.similarity_score is not None else None,
+                "source_type": "지식 청크",
+                "source_project_id": project.project_id,
+                "source_project_name": project.project_name,
+                "source_document_id": document.document_id,
+                "source_document_name": document.original_file_name or document.title,
+                "chunk_id": chunk.chunk_id,
+                "chunk_no": chunk.chunk_no,
+                "page_no": chunk.page_no,
+                "section_title": chunk.section_title,
+                "evidence_text": chunk.chunk_text[:900],
+                "used_in_section": "분석 프롬프트 RAG 근거",
+            }
+        )
+        if len(evidence) >= 20:
+            break
+    return evidence
