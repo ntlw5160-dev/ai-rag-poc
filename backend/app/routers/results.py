@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from threading import Thread
 
@@ -25,6 +26,7 @@ from app.services.analysis_service import execute_queued_reanalysis, get_knowled
 router_results = APIRouter(prefix="/analysis-results", tags=["analysis-results"])
 router_versions = APIRouter(prefix="/analysis-versions", tags=["analysis-versions"])
 router_reanalysis = APIRouter(prefix="/reanalysis-requests", tags=["reanalysis-requests"])
+logger = logging.getLogger("uvicorn.error")
 
 
 @router_results.get("", response_model=AnalysisResultsResponse)
@@ -37,11 +39,16 @@ def get_analysis_results(
     if version is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="분석 버전을 찾을 수 없습니다.")
     results = get_results_for_version(db, analysis_version_id)
-    evidence = get_knowledge_evidence_for_version(db, analysis_version_id)
+    try:
+        evidence = get_knowledge_evidence_for_version(db, analysis_version_id)
+        evidence_items = [AnalysisKnowledgeEvidence(**item) for item in evidence]
+    except Exception:
+        logger.exception("Failed to serialize knowledge evidence for analysis_version_id=%s", analysis_version_id)
+        evidence_items = []
     return AnalysisResultsResponse(
         analysis_version_id=analysis_version_id,
         results=[AnalysisResultItem(**item) for item in results],
-        knowledge_evidence=[AnalysisKnowledgeEvidence(**item) for item in evidence],
+        knowledge_evidence=evidence_items,
     )
 
 
