@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen3:8b"
     ollama_embedding_model: str = "bge-m3"
     ollama_embedding_timeout_seconds: int = 120
+    chroma_enabled: bool = True
+    chroma_mode: str = "http"
+    chroma_host: str = "10.11.11.13"
+    chroma_port: int = 8001
+    chroma_http_timeout_seconds: int = 3
+    chroma_collection_name: str = "rfp_knowledge_chunks"
+    chroma_persist_dir: str = str(_LOCAL_DATA_ROOT / "chroma")
     # CPU-only notebooks use a compact prompt and response budget.
     ollama_timeout_seconds: int = 900
     ollama_num_predict: int = 1800

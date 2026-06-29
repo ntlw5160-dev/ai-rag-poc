@@ -19,6 +19,11 @@ from app.models import (
     StrategyPattern,
     VectorEmbedding,
 )
+from app.services.chroma_service import (
+    ChromaUnavailableError,
+    query_chunk_embeddings,
+    upsert_chunk_embedding as upsert_chroma_chunk_embedding,
+)
 from app.services.ollama_service import OllamaError, embed_with_ollama
 from app.services.pdf_service import chunk_pages, extract_pdf_text
 
@@ -126,6 +131,15 @@ def _upsert_chunk_embedding(db: Session, chunk: KnowledgeChunk) -> bool:
     embedding_vector = _embed_text_for_storage(chunk.chunk_text)
     if embedding_vector is None:
         return False
+
+    document = db.get(Document, chunk.document_id)
+    vector_store_name = "postgres-jsonb"
+    try:
+        if upsert_chroma_chunk_embedding(chunk, document, embedding_vector):
+            vector_store_name = "chroma"
+    except ChromaUnavailableError:
+        vector_store_name = "postgres-jsonb"
+
     existing = db.query(VectorEmbedding).filter(VectorEmbedding.chunk_id == chunk.chunk_id).first()
     model_key = settings.ollama_embedding_model.replace(":", "-")
     vector_id = f"ollama-{model_key}-{chunk.chunk_id}"
@@ -135,14 +149,14 @@ def _upsert_chunk_embedding(db: Session, chunk: KnowledgeChunk) -> bool:
                 chunk_id=chunk.chunk_id,
                 vector_id=vector_id,
                 embedding_model=settings.ollama_embedding_model,
-                vector_store_name="postgres-jsonb",
+                vector_store_name=vector_store_name,
                 embedding_json=embedding_vector,
             )
         )
     else:
         existing.vector_id = vector_id
         existing.embedding_model = settings.ollama_embedding_model
-        existing.vector_store_name = "postgres-jsonb"
+        existing.vector_store_name = vector_store_name
         existing.embedding_json = embedding_vector
     return True
 
@@ -168,6 +182,27 @@ def _embed_query(text: str) -> list[float] | None:
         return None
 
 
+def _enrich_chroma_matches(
+    db: Session,
+    matches: list[dict],
+    preferred_project_id: int | None,
+    limit: int,
+) -> list[dict]:
+    enriched: list[dict] = []
+    for item in matches:
+        document = db.get(Document, item.get("document_id")) if item.get("document_id") else None
+        project = db.get(Project, document.project_id) if document is not None else None
+        if document is not None:
+            item["document_name"] = document.original_file_name or document.title
+            item["project_id"] = document.project_id
+        if project is not None:
+            item["project_name"] = project.project_name
+        if preferred_project_id and item.get("project_id") == preferred_project_id:
+            item["similarity_score"] = float(item.get("similarity_score") or 0) + 0.05
+        enriched.append(item)
+    enriched.sort(key=lambda row: (-float(row.get("similarity_score") or 0), row.get("document_id") or 0, row.get("chunk_no") or 0))
+    return enriched[:limit]
+
 def search_knowledge(
     db: Session,
     query_text: str,
@@ -191,6 +226,19 @@ def search_knowledge(
 
     terms = _query_terms(query_text)
     query_embedding = _embed_query(query_text)
+    if query_embedding is not None:
+        try:
+            chroma_matches = query_chunk_embeddings(
+                query_embedding,
+                document_id=document_id,
+                project_id=project_id,
+                limit=max(limit * 5, limit),
+            )
+            if chroma_matches:
+                return _enrich_chroma_matches(db, chroma_matches, preferred_project_id, limit)
+        except ChromaUnavailableError:
+            pass
+
     scored: list[dict] = []
     for chunk, document, project, embedding in db.execute(stmt).all():
         chunk_lower = chunk.chunk_text.lower()
