@@ -175,11 +175,22 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-stat_cols = st.columns(6)
-category_labels = {"SFR": "SFR(기능)", "PER": "PER(성능)", "SRR": "SRR(신뢰성)", "SER": "SER(보안)", "QUR": "QUR(품질)", "PSR": "PSR(제약)"}
+category_labels = {
+    "SFR": "SFR(기능)",
+    "PER": "PER(성능)",
+    "SRR": "SRR(신뢰성)",
+    "SER": "SER(보안)",
+    "QUR": "QUR(품질)",
+    "PSR": "PSR(제약)",
+}
+category_codes = list(category_labels.keys())
+stat_cols = st.columns(len(category_codes) + 1)
 stat_cols[0].metric("전체 요구사항", len(requirements_for_stats))
-for idx, code_name in enumerate(["SFR", "PER", "SRR", "SER", "QUR", "PSR"], start=1):
-    stat_cols[idx].metric(category_labels[code_name], sum(item.get("requirement_category") == code_name for item in requirements_for_stats))
+for idx, code_name in enumerate(category_codes, start=1):
+    stat_cols[idx].metric(
+        category_labels[code_name],
+        sum(item.get("requirement_category") == code_name for item in requirements_for_stats),
+    )
 
 with st.expander("이번 분석에 실제 반영된 지식 근거", expanded=True):
     st.caption("아래 목록은 이번 분석 버전 생성 시 RAG 검색 로그에 남은 실제 참조 청크입니다. 이 표가 비어 있으면 경험 카드가 분석에 반영됐다는 증적이 부족합니다.")
