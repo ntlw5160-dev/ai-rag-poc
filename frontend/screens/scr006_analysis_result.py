@@ -204,16 +204,13 @@ category_descriptions = {
     "COR": "기술, 표준, 업무, 법제도 등 제약조건 요구사항",
     "GEN": "일반 요구사항",
 }
-known_codes = list(category_labels.keys())
-extra_codes = sorted(
-    {
+category_codes = list(
+    dict.fromkeys(
         item.get("requirement_category")
         for item in requirements_for_stats
-        if item.get("requirement_category") and item.get("requirement_category") not in category_labels
-    }
+        if item.get("requirement_category")
+    )
 )
-category_codes = [code for code in known_codes if any(item.get("requirement_category") == code for item in requirements_for_stats)]
-category_codes.extend(extra_codes)
 stat_cols = st.columns(len(category_codes) + 1)
 stat_cols[0].metric("전체 요구사항", len(requirements_for_stats))
 for idx, code_name in enumerate(category_codes, start=1):
@@ -228,7 +225,7 @@ if requirements_for_stats:
         [
             {
                 "요구사항 분류": category_labels.get(code_name, code_name),
-                "설명": category_descriptions.get(code_name, "-"),
+                "설명": category_descriptions.get(code_name, "원문 요구사항 분류"),
                 "개수": sum(item.get("requirement_category") == code_name for item in requirements_for_stats),
             }
             for code_name in category_codes

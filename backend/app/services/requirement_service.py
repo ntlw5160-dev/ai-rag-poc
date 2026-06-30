@@ -26,7 +26,7 @@ REQUIREMENT_HEADER = re.compile(
     re.IGNORECASE,
 )
 REQUIREMENT_CODE = re.compile(
-    r"(?P<code>\b(?:SFR|PER|SIR|SRR|SER|QUR|PSR|PMR|MPR|MHR|COR|DAR|GEN)\s*-\s*\d{2,4}\b)",
+    r"(?P<code>\b[A-Z]{2,5}\s*-\s*\d{2,4}\b)",
     re.IGNORECASE,
 )
 PAGE_MARKER = re.compile(r"\[\[PAGE:(\d+)\]\]")
@@ -125,9 +125,9 @@ def _normalize_category(raw_category: str, code: str) -> str:
     if not category:
         return fallback
 
-    match = re.search(r"\(([A-Z]{2,5})\)|\b(SFR|PER|SIR|SRR|SER|QUR|PSR|PMR|MPR|MHR|COR|DAR|GEN)\b", category, re.IGNORECASE)
+    match = re.search(r"\(([A-Z]{2,5})\)", category, re.IGNORECASE)
     if match:
-        return (match.group(1) or match.group(2)).upper()
+        return match.group(1).upper()
 
     category = re.sub(r"\s*요구\s*사항\s*$", " 요구사항", category).strip()
     return fallback
