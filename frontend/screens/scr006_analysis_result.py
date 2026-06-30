@@ -136,8 +136,9 @@ data = st.session_state.get("analysis_results")
 if not data:
     st.stop()
 
-ordered_codes = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
+ordered_codes = ["BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK", "ETC"]
 results_by_code = {item["result_type_code"]: item for item in data["results"]}
+display_codes = [code for code in ordered_codes if code in results_by_code and not (code == "ETC" and "RISK" in results_by_code)]
 
 try:
     experience = api.get_project_experience(int(project_id))
@@ -252,16 +253,17 @@ with st.expander("보유 경험 자산 후보", expanded=False):
     if not any([cards, responses, strategies, differentiations, risks]):
         st.info("아직 이 프로젝트에 지식화된 경험 자산이 없습니다. 지식관리에서 RFP와 제안서를 지식화하세요.")
 
-st.caption("요약 → 요구사항 분석 → 제안서 작성 지침 → 제출서류 → 평가항목 → 기타사항 순서로 검토하세요.")
-tabs = st.tabs([RESULT_TYPE_LABELS[code] for code in ordered_codes if code in results_by_code])
+st.caption("사업 판단 → 참여 조건 → 요구사항 → 제안 전략 → 평가 대응 → 제출 체크 → 리스크 순서로 검토하세요.")
 edit_htmls: dict[str, str] = {}
 
-for tab, code in zip(tabs, [code for code in ordered_codes if code in results_by_code]):
+for index, code in enumerate(display_codes, start=1):
     item = results_by_code[code]
     display_html = strip_legacy_analysis_html(item["result_html"])
-    with tab:
+    section_title = RESULT_TYPE_LABELS.get(code, code)
+    with st.container(border=True):
+        st.markdown(f"### {index}. {section_title}")
         st.markdown(display_html, unsafe_allow_html=True)
-        edit_htmls[code] = display_html
+    edit_htmls[code] = display_html
 
 st.divider()
 st.subheader("요구사항 대응 워크벤치")

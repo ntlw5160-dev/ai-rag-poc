@@ -7,7 +7,7 @@ from constants import RESULT_TYPE_LABELS
 from navigation import P, page_link
 from utils import init_session, require_admin, show_api_error
 
-RESULT_TYPE_ORDER = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
+RESULT_TYPE_ORDER = ["BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK", "ETC"]
 
 init_session()
 require_admin()

@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from time import perf_counter
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -33,24 +33,29 @@ from app.services.requirement_service import (
 )
 
 
-RESULT_TYPES = ["BIZ", "REQ", "GUIDE", "DOC", "EVAL", "ETC"]
+RESULT_TYPES = ["BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK"]
+LEGACY_RESULT_TYPES = ["ETC"]
 logger = logging.getLogger("uvicorn.error")
 
 RESULT_LABELS = {
-    "BIZ": "사업개요 분석",
-    "REQ": "요구사항 분석",
-    "GUIDE": "제안서 작성 지침 분석",
-    "DOC": "제출서류 분석",
-    "EVAL": "평가항목 분석",
-    "ETC": "기타항목 분석",
+    "BIZ": "사업 판단",
+    "ELIG": "참여 조건",
+    "REQ": "요구사항",
+    "GUIDE": "제안 전략",
+    "EVAL": "평가 대응",
+    "DOC": "제출 체크",
+    "RISK": "리스크",
+    "ETC": "리스크",
 }
 
 RESULT_INSTRUCTIONS = {
-    "BIZ": "\uc6d0\ubb38 \ucd08\ubc18\uc758 \uc0ac\uc5c5 \uc694\uc57d\ud45c\ub97c \uc6b0\uc120 \ud655\uc778\ud558\uc5ec \uc0ac\uc5c5\uba85, \ubc1c\uc8fc\uae30\uad00, \uc0ac\uc5c5 \ubc30\uacbd, \ubaa9\uc801, \uc0ac\uc5c5 \ubc94\uc704, \ucd94\uc9c4 \uc77c\uc815, \uc0ac\uc5c5\ube44/\uae30\uac04\uc744 \uc815\ud655\ud788 \uc815\ub9ac\ud558\uc138\uc694. \ud45c\uc5d0 \uc788\ub294 \uac12\uc740 \ubc18\ub4dc\uc2dc \uadf8\ub300\ub85c \uc0ac\uc6a9\ud558\uace0, \uc6d0\ubb38\uc5d0 \uc5c6\uc744 \ub54c\ub9cc \ud655\uc778 \ud544\uc694\ub85c \ud45c\uc2dc\ud558\uc138\uc694.",
-    "REQ": "기능 요구사항, 비기능 요구사항, 기술 요구사항, 보안/운영 요구사항을 표로 정리하세요.",
-    "GUIDE": "제안서 목차, 작성 형식, 분량, 제출 방식, 유의사항을 실행 가능한 체크리스트로 정리하세요.",
-    "DOC": "제출해야 하는 서류, 증빙자료, 서식, 제출 기한과 누락 위험 항목을 정리하세요.",
-    "EVAL": "평가 기준, 배점, 정량/정성 평가 요소, 고득점 전략과 리스크를 정리하세요.",
+    "BIZ": "사업명, 발주기관, 사업기간, 예산, 계약방식, 입찰방식, 사업 목적, 추진배경을 원문 근거 중심으로 정리하세요. 제안 참여 여부를 판단할 수 있는 핵심 사실을 우선하세요.",
+    "ELIG": "입찰 참가 자격, 공동수급, 실적 조건, 인증/면허, 하도급 제한, 제안 제한사항을 참여 가능성 관점에서 정리하세요.",
+    "REQ": "기능, 장비, 인프라, 보안, 성능, 데이터, 운영, 유지보수, 프로젝트관리 요구사항을 하위 구조로 나눠 정리하세요.",
+    "GUIDE": "요구사항과 평가 기준, 보유 경험/RAG를 연결하여 제안 대응 방향, 강조 기술, 유사 수행 경험, 차별화 포인트를 정리하세요.",
+    "EVAL": "배점표, 정성/정량 평가 항목, 고득점 포인트, 감점 위험을 평가 대응 관점에서 정리하세요.",
+    "DOC": "제출서류, 제출 방식, 마감일, 발표, 질의응답, 가격입찰, 산출물을 실행 체크리스트로 정리하세요.",
+    "RISK": "예산 불명확, 요구사항 모호, 과업 범위 과다, 기술/인력 리스크, 계약상 불리 조건, 확인 필요 사항을 정리하세요.",
     "ETC": "계약 조건, 특수 조건, 질의응답 일정, 모호한 항목과 추가 확인 필요 사항을 정리하세요.",
 }
 
@@ -171,6 +176,43 @@ def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: boo
     """
 
 
+def _format_rule_for_type(result_type: str) -> str:
+    rules = {
+        "BIZ": (
+            "\n\n형식 규칙: '### 핵심 사업 정보' 아래 | 판단 항목 | 원문 값 | 원문 근거 | 상태 | 표를 만드세요. "
+            "이어서 '### 사업 목적·추진배경', '### 사업 범위', '### 제안 참여 1차 판단' 순서로 정리하세요. "
+            "예산, 사업기간, 계약방식, 입찰방식은 원문 표현 그대로 적고 없으면 확인 필요로 표시하세요."
+        ),
+        "ELIG": (
+            "\n\n형식 규칙: '### 참여 가능성 요약'을 먼저 쓰고, "
+            "| 조건 | 원문 근거 | 충족 필요사항 | 확인/대응 | 표를 만드세요. "
+            "입찰 참가 자격, 공동수급, 실적, 인증/면허, 하도급, 제안 제한사항을 빠짐없이 검토하세요."
+        ),
+        "REQ": (
+            "\n\n형식 규칙: 기능, 장비, 인프라, 보안, 성능, 데이터, 운영, 유지보수, 프로젝트관리 등 대분류별로 "
+            "'### 대분류명' 제목을 쓰고, 각 요구사항은 Markdown 표(| ID | 요구사항 | 필수 조건/산출물 | 원문 근거 |)에 한 행씩 출력하세요."
+        ),
+        "GUIDE": (
+            "\n\n형식 규칙: '### 제안 대응 전략' 아래 | 대응 영역 | 제안 방향 | 강조 기술/경험 | 차별화 포인트 | 표를 만드세요. "
+            "이어서 '### 요구사항별 대응 방향'과 '### 보유 경험/RAG 활용 포인트'를 정리하세요."
+        ),
+        "EVAL": (
+            "\n\n형식 규칙: '### 평가 대응' 아래 | 평가항목 | 배점 | 원문 근거 | 고득점 포인트 | 감점 위험 | 표로 정리하세요. "
+            "배점이 원문에 없으면 확인 필요로 표시하세요."
+        ),
+        "DOC": (
+            "\n\n형식 규칙: '### 제출·일정 체크리스트' 아래 | 구분 | 항목 | 제출/수행 방식 | 기한 | 담당/주의사항 | 표를 만드세요. "
+            "제출서류, 제출 방식, 마감일, 발표, 질의응답, 가격입찰, 산출물을 포함하세요."
+        ),
+        "RISK": (
+            "\n\n형식 규칙: '### 리스크/확인 필요' 아래 | 리스크 | 원문 근거 | 영향 | 확인/대응 | 심각도 | 표로 정리하세요. "
+            "예산 불명확, 요구사항 모호, 과업 범위 과다, 기술/인력 리스크, 계약상 불리 조건을 검토하세요."
+        ),
+        "ETC": "\n\n형식 규칙: '### 리스크/확인 필요' 아래 | 리스크 | 원문 근거 | 영향 | 확인/대응 | 심각도 | 표로 정리하세요.",
+    }
+    return rules.get(result_type, "")
+
+
 def _run_llm_for_type(
     result_type: str,
     document_text: str,
@@ -198,6 +240,7 @@ def _run_llm_for_type(
         format_rule = "\n\n\ud615\uc2dd \uaddc\uce59: '### \ud3c9\uac00\u00b7\ub4dd\uc810 \uc804\ub7b5' \uc81c\ubaa9 \uc544\ub798 | \ud3c9\uac00\ud56d\ubaa9 | \ubc30\uc810 | \uc6d0\ubb38 \uadfc\uac70 | \uc81c\uc548 \uc804\ub7b5 | \ud45c\ub85c \uc815\ub9ac\ud558\uace0, \ubc30\uc810 \uc5c6\uc74c\uc740 \ud655\uc778 \ud544\uc694\ub85c \ud45c\uc2dc\ud558\uc138\uc694."
     elif result_type == "ETC":
         format_rule = "\n\n\ud615\uc2dd \uaddc\uce59: '### \uacc4\uc57d\u00b7\ucc38\uc5ec \ub9ac\uc2a4\ud06c' \uc81c\ubaa9 \uc544\ub798 | \ud56d\ubaa9 | \uc6d0\ubb38 \uc870\uac74 | \ucc38\uc5ec \uc601\ud5a5 | \ud655\uc778/\ub300\uc751 | \ud45c\ub85c \uc815\ub9ac\ud558\uc138\uc694."
+    format_rule = _format_rule_for_type(result_type)
     system = (
         f"{instruction}{format_rule}\n\n"
         "추가 규칙:\n"
@@ -251,6 +294,7 @@ def _run_reanalysis_for_type(
         format_rule = "\n\n형식 규칙: '### 평가·득점 전략' 제목 아래 | 평가항목 | 배점 | 원문 근거 | 제안 전략 | 표로 정리하고, 배점 없음은 확인 필요로 표시하세요."
     elif result_type == "ETC":
         format_rule = "\n\n형식 규칙: '### 계약·참여 리스크' 제목 아래 | 항목 | 원문 조건 | 참여 영향 | 확인/대응 | 표로 정리하세요."
+    format_rule = _format_rule_for_type(result_type)
 
     system = (
         f"{instruction}{format_rule}\n\n"
@@ -298,10 +342,10 @@ def _run_llm_for_all_types(
     )
     system = (
         "You are an RFP analysis assistant. Answer in Korean.\n"
-        "Return exactly six sections using these markers: [[BIZ]], [[REQ]], [[GUIDE]], [[DOC]], [[EVAL]], [[ETC]].\n"
+        "Return exactly seven sections using these markers: [[BIZ]], [[ELIG]], [[REQ]], [[GUIDE]], [[EVAL]], [[DOC]], [[RISK]].\n"
         "Start directly with [[BIZ]]; never output a preamble or reasoning.\n"
         "Do not use HTML. Use concise Markdown bullets. If evidence is missing, write '확인 필요'.\n"
-        "Keep all reasoning internal and output only the six completed sections.\n"
+        "Keep all reasoning internal and output only the seven completed sections.\n"
         "Treat the target RFP text as the sole authoritative source. Reference knowledge may support strategy, structure, and risk analysis, but must never add another project budget, schedule, organization, or requirement as a fact of the target RFP."
     )
     user_prompt = f"""
@@ -557,6 +601,63 @@ def _create_reanalysis_result_htmls(
     return result_htmls
 
 
+def _extract_markdown_table_items(markdown: str) -> list[dict[str, str]]:
+    lines = [line.strip() for line in markdown.splitlines()]
+    items: list[dict[str, str]] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("|") or index + 1 >= len(lines) or not re.fullmatch(r"[| :\-]+", lines[index + 1]):
+            index += 1
+            continue
+        headers = [cell.strip() for cell in line.strip("|").split("|")]
+        index += 2
+        while index < len(lines) and lines[index].startswith("|"):
+            values = [cell.strip() for cell in lines[index].strip("|").split("|")]
+            if values:
+                padded = values + [""] * max(0, len(headers) - len(values))
+                title = padded[0] or "항목"
+                summary = " / ".join(
+                    f"{header}: {value}"
+                    for header, value in zip(headers[1:], padded[1:])
+                    if value
+                )
+                items.append({"title": title[:500], "summary": summary})
+            index += 1
+    return items
+
+
+def _persist_decision_items(db: Session, analysis_version_id: int, result_htmls: dict[str, str]) -> None:
+    db.execute(text("DELETE FROM rfp_decision_items WHERE analysis_version_id = :version_id"), {"version_id": analysis_version_id})
+    for code in RESULT_TYPES:
+        markdown = _html_to_plain_text(result_htmls.get(code, ""))
+        section_name = RESULT_LABELS.get(code, code)
+        table_items = _extract_markdown_table_items(markdown)
+        if not table_items and markdown:
+            table_items = [{"title": section_name, "summary": markdown[:4000]}]
+        for item in table_items[:100]:
+            db.execute(
+                text(
+                    """
+                    INSERT INTO rfp_decision_items (
+                        analysis_version_id, section_code, section_name, item_title, item_summary, metadata_json
+                    )
+                    VALUES (
+                        :analysis_version_id, :section_code, :section_name, :item_title, :item_summary, CAST(:metadata_json AS JSONB)
+                    )
+                    """
+                ),
+                {
+                    "analysis_version_id": analysis_version_id,
+                    "section_code": code,
+                    "section_name": section_name,
+                    "item_title": item["title"],
+                    "item_summary": item.get("summary") or "",
+                    "metadata_json": '{"source":"analysis_result"}',
+                },
+            )
+
+
 def _next_version_no(db: Session, analysis_id: int) -> int:
     current = db.scalar(select(func.max(AnalysisVersion.version_no)).where(AnalysisVersion.analysis_id == analysis_id))
     return (current or 0) + 1
@@ -596,8 +697,10 @@ def _create_version_with_results(
                 result_html=html_result,
             )
         )
+    db.flush()
+    _persist_decision_items(db, version.analysis_version_id, generated_htmls)
 
-    # Store a source-traceable snapshot alongside the readable six-tab result.
+    # Store a source-traceable snapshot alongside the readable decision-section result.
     # This deliberately runs for every version, so a reanalysis never overwrites
     # a previous version's requirement review evidence.
     persist_requirement_workbench(db, version.analysis_version_id, document.file_path)

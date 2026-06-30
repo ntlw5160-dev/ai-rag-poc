@@ -185,6 +185,18 @@ CREATE TABLE rfp_issues (
     updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE rfp_decision_items (
+    decision_item_id    BIGSERIAL PRIMARY KEY,
+    analysis_version_id BIGINT       NOT NULL REFERENCES analysis_versions (analysis_version_id) ON DELETE CASCADE,
+    section_code        VARCHAR(20)  NOT NULL,
+    section_name        VARCHAR(100) NOT NULL,
+    item_title          VARCHAR(500) NOT NULL,
+    item_summary        TEXT,
+    source_anchor       VARCHAR(200),
+    metadata_json       JSONB,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE reanalysis_requests (
     request_id    BIGSERIAL PRIMARY KEY,
     analysis_id   BIGINT       NOT NULL REFERENCES analyses (analysis_id),
@@ -297,6 +309,8 @@ CREATE INDEX idx_bid_checklist_items_version_id ON bid_checklist_items (analysis
 CREATE INDEX idx_bid_checklist_items_status ON bid_checklist_items (completion_status);
 CREATE INDEX idx_rfp_issues_version_id ON rfp_issues (analysis_version_id);
 CREATE INDEX idx_rfp_issues_status ON rfp_issues (status);
+CREATE INDEX idx_rfp_decision_items_version ON rfp_decision_items (analysis_version_id);
+CREATE INDEX idx_rfp_decision_items_section ON rfp_decision_items (section_code);
 
 CREATE INDEX idx_reanalysis_requests_analysis_id ON reanalysis_requests (analysis_id);
 CREATE INDEX idx_reanalysis_requests_status ON reanalysis_requests (status);
@@ -365,12 +379,14 @@ INSERT INTO document_types (document_type_code, type_name, description) VALUES
     ('COMPANY',  'Company Reference',     '회사 참고 자료');
 
 INSERT INTO result_types (result_type_code, type_name, description) VALUES
-    ('BIZ',   '사업개요 분석',       '사업개요 분석'),
-    ('REQ',   '요구사항 분석',       '요구사항 분석'),
-    ('GUIDE', '제안서 작성 지침 분석', '제안서 작성 지침 분석'),
-    ('DOC',   '제출서류 분석',       '제출서류 분석'),
-    ('EVAL',  '평가항목 분석',       '평가항목 분석'),
-    ('ETC',   '기타항목 분석',       '기타항목 분석');
+    ('BIZ',   '사업 판단',       '사업명, 예산, 기간, 목적, 계약/입찰 방식 등 제안 의사결정 핵심 정보'),
+    ('ELIG',  '참여 조건',       '참가자격, 공동수급, 실적, 인증/면허, 하도급, 제안 제한사항'),
+    ('REQ',   '요구사항',        '기능, 장비, 보안, 성능, 운영, 유지보수, 프로젝트관리 요구사항'),
+    ('GUIDE', '제안 전략',       '요구사항·평가·경험 자산 기반 제안 대응 전략'),
+    ('EVAL',  '평가 대응',       '평가항목, 배점, 고득점 포인트, 감점 위험'),
+    ('DOC',   '제출 체크',       '제출서류, 제출방식, 일정, 발표, 질의응답, 가격입찰, 산출물'),
+    ('RISK',  '리스크',          '리스크, 제약 조건, 계약상 불리 조건, 확인 필요 사항'),
+    ('ETC',   '리스크',          '과거 기타항목 분석 호환 코드');
 
 INSERT INTO change_types (change_type_code, type_name, description) VALUES
     ('INITIAL',     'Initial Analysis',  '최초 분석'),
