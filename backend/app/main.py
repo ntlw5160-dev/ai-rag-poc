@@ -10,7 +10,7 @@ from app.auth import hash_password
 from app.config import ENV_FILE_PATH, settings
 from app.database import Base, SessionLocal
 from app.models import User
-from app.routers import analyses, auth, codes, documents, knowledge, projects, prompts, results, users, workbench
+from app.routers import analyses, auth, codes, documents, knowledge, projects, results, users, workbench
 from app.services.file_storage import ensure_upload_dir
 
 logger = logging.getLogger("uvicorn.error")
@@ -127,7 +127,6 @@ app.include_router(results.router_versions)
 app.include_router(results.router_reanalysis)
 app.include_router(workbench.router)
 app.include_router(codes.router)
-app.include_router(prompts.router)
 
 
 @app.get("/health")

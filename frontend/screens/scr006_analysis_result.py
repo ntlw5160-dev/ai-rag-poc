@@ -424,7 +424,12 @@ with c1:
             show_api_error(exc)
 
 with c2:
-    reanalysis_reason = st.text_area("재분석 의견", key="reanalysis_reason", height=90)
+    reanalysis_reason = st.text_area(
+        "재분석 의견 / 추가 프롬프트",
+        key="reanalysis_reason",
+        height=120,
+        placeholder="예: 기존 분석 결과는 유지하되, 제안사 관점의 대응 전략과 리스크 보완 항목을 추가해줘.",
+    )
     if st.button("재분석 실행", type="primary", use_container_width=True):
         try:
             req = api.create_reanalysis_request(
@@ -469,7 +474,7 @@ with c3:
 
     progress = st.session_state.get("reanalysis_status")
     if not request_id:
-        st.caption("재분석 의견을 입력한 뒤 실행하세요.")
+        st.caption("기존 분석 결과에 추가로 반영할 프롬프트를 입력한 뒤 실행하세요.")
     elif progress:
         labels = {
             "PENDING": "재분석 대기 중",

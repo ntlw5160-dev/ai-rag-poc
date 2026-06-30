@@ -21,7 +21,6 @@ from app.models import (
     RagSearchLog,
     ReanalysisRequest,
     ResultType,
-    SystemPrompt,
 )
 from app.services.knowledge_service import build_project_card_context, build_project_experience_context, search_knowledge, search_project_knowledge_cards
 from app.services.ollama_service import OllamaError, generate_with_ollama
@@ -152,6 +151,14 @@ def _clean_model_response(text: str) -> str:
     return text.strip()
 
 
+def _html_to_plain_text(value: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", value or "", flags=re.IGNORECASE)
+    text = re.sub(r"</(?:p|div|section|header|h[1-6]|li|tr)>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
+
+
 def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: bool) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
     return f"""
@@ -208,6 +215,69 @@ def _run_llm_for_type(
 {memo or "-"}
 
 참고 지식/RAG:
+{rag_context or "-"}
+
+RFP 원문:
+{document_text}
+""".strip()
+    return _clean_model_response(generate_with_ollama(user_prompt, system=system))
+
+
+def _run_reanalysis_for_type(
+    result_type: str,
+    previous_result: str,
+    document_text: str,
+    memo: str | None,
+    rag_context: str,
+    reanalysis_prompt: str,
+) -> str:
+    label = RESULT_LABELS.get(result_type, result_type)
+    instruction = RESULT_INSTRUCTIONS.get(result_type, RESULT_INSTRUCTIONS["ETC"])
+    format_rule = ""
+    if result_type == "BIZ":
+        format_rule = (
+            "\n\n형식 규칙: 문단을 '### 사업 목적', '### 사업 성격', '### 추진배경'으로 나누세요. "
+            "도입물품과 산출물은 반드시 별도의 Markdown 표로 출력하세요. "
+            "도입물품 표 컬럼: | 도입 물품 | 수량/규격 | 도입 목적 |. "
+            "산출물 표 컬럼: | 산출물 | 내용 | 제출 시점 |. 추가로 제안 참여 판단 표(| 판단 항목 | 원문 근거 | 상태 |)를 만드세요."
+        )
+    elif result_type == "REQ":
+        format_rule = "\n\n형식 규칙: 대분류별로 '### 대분류명' 제목을 쓰고, 각 요구사항은 Markdown 표(| ID | 요약 | 필수 조건/산출물 |)에 한 행씩 출력하세요."
+    elif result_type == "GUIDE":
+        format_rule = "\n\n형식 규칙: '### 작성 전략'을 쓰고 | 문서/목차 | 작성 포인트 | 분량/형식 | 표로 정리하세요. 이어서 '### 제안 참여 판단'에 | 판단 항목 | 원문 근거 | 상태 | 표를 만드세요."
+    elif result_type == "DOC":
+        format_rule = "\n\n형식 규칙: '### 제출 필수서류' 제목 아래 | 서류 | 제출방식/기한 | 필수여부 | 미제출 리스크 | 표로 만드세요."
+    elif result_type == "EVAL":
+        format_rule = "\n\n형식 규칙: '### 평가·득점 전략' 제목 아래 | 평가항목 | 배점 | 원문 근거 | 제안 전략 | 표로 정리하고, 배점 없음은 확인 필요로 표시하세요."
+    elif result_type == "ETC":
+        format_rule = "\n\n형식 규칙: '### 계약·참여 리스크' 제목 아래 | 항목 | 원문 조건 | 참여 영향 | 확인/대응 | 표로 정리하세요."
+
+    system = (
+        f"{instruction}{format_rule}\n\n"
+        "추가 규칙:\n"
+        "- 반드시 한국어로 답변합니다.\n"
+        "- 기존 분석 결과의 맞는 내용은 유지하고, 재분석 의견에 적힌 프롬프트/명령을 반영해 보완·확장합니다.\n"
+        "- 재분석 의견이 요구한 추가 항목은 기존 결과 뒤에 자연스럽게 추가하거나 해당 섹션에 병합합니다.\n"
+        "- RFP 원문에 근거가 없으면 추정하지 말고 '확인 필요'라고 표시합니다.\n"
+        "- 다른 프로젝트의 RAG 내용은 전략·리스크 참고용이며, 대상 RFP의 사실로 단정하지 않습니다.\n"
+        "- HTML 태그 없이 Markdown만 사용합니다."
+    )
+    user_prompt = f"""
+/no_think
+
+아래 기존 "{label}" 분석 결과를 기준으로 재분석하세요.
+목표는 기존 결과를 버리는 것이 아니라, 기존 분석 결과에 재분석 의견의 프롬프트 내용을 반영하여 보완된 새 결과를 작성하는 것입니다.
+
+재분석 의견/추가 프롬프트:
+{reanalysis_prompt}
+
+기존 분석 결과:
+{previous_result or "-"}
+
+사용자 메모:
+{memo or "-"}
+
+참고 지식 RAG:
 {rag_context or "-"}
 
 RFP 원문:
@@ -295,16 +365,14 @@ def _run_requirement_analysis(document: Document, memo: str | None, rag_context:
         _run_llm_for_type("REQ", batch, memo, rag_context, item_instruction)
         for batch in batches
     )
-def _load_active_prompt_instructions(db: Session) -> dict[str, str]:
-    """Load prompt_content from active system_prompts; fall back to defaults when missing."""
-    instructions: dict[str, str] = {}
-    for row in db.query(SystemPrompt).all():
-        if row.is_active and row.prompt_content.strip():
-            instructions[row.result_type_code] = row.prompt_content.strip()
-    for code in RESULT_TYPES:
-        if code not in instructions:
-            instructions[code] = RESULT_INSTRUCTIONS.get(code, RESULT_INSTRUCTIONS["ETC"])
-    return instructions
+def _fixed_prompt_instructions() -> dict[str, str]:
+    """Use only code-owned base instructions.
+
+    The admin-managed system_prompts table is intentionally ignored. Operators
+    can steer a single reanalysis through the reanalysis reason instead of
+    changing global prompts for every future analysis.
+    """
+    return {code: RESULT_INSTRUCTIONS.get(code, RESULT_INSTRUCTIONS["ETC"]) for code in RESULT_TYPES}
 
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
@@ -370,7 +438,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
         len(search_hits),
         len(rag_context),
     )
-    prompt_instructions = _load_active_prompt_instructions(db)
+    prompt_instructions = _fixed_prompt_instructions()
     result_htmls: dict[str, str] = {}
 
     if settings.use_mock_llm:
@@ -407,6 +475,85 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
 
+    return result_htmls
+
+
+def _latest_results_for_analysis(db: Session, analysis_id: int) -> dict[str, str]:
+    version = (
+        db.query(AnalysisVersion)
+        .filter(AnalysisVersion.analysis_id == analysis_id)
+        .order_by(AnalysisVersion.version_no.desc())
+        .first()
+    )
+    if version is None:
+        return {}
+    return {
+        item["result_type_code"]: _html_to_plain_text(item["result_html"])
+        for item in get_results_for_version(db, version.analysis_version_id)
+    }
+
+
+def _create_reanalysis_result_htmls(
+    db: Session,
+    analysis: Analysis,
+    document: Document,
+    memo: str | None,
+    reanalysis_prompt: str,
+) -> dict[str, str]:
+    document_text = _document_text(document)
+    knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}\n{reanalysis_prompt}"
+    project_scope = None if settings.cross_project_knowledge_enabled else document.project_id
+    card_hits = search_project_knowledge_cards(
+        db,
+        knowledge_query,
+        project_id=project_scope,
+        preferred_project_id=document.project_id,
+        limit=5,
+    )
+    card_context = build_project_card_context(card_hits, max(settings.knowledge_context_max_chars // 2, 1500))
+    experience_context = build_project_experience_context(
+        db,
+        knowledge_query,
+        project_id=project_scope,
+        preferred_project_id=document.project_id,
+        max_chars=max(settings.knowledge_context_max_chars // 2, 1500),
+    )
+    search_hits = search_knowledge(
+        db,
+        knowledge_query,
+        project_id=project_scope,
+        preferred_project_id=document.project_id,
+        limit=200,
+    )
+    chunk_context = _build_project_rag_context(search_hits)
+    rag_context = "\n\n".join(
+        part
+        for part in (
+            f"Structured proposal experience:\n{experience_context}" if experience_context else "",
+            f"Project knowledge cards:\n{card_context}" if card_context else "",
+            f"Source excerpts for evidence:\n{chunk_context}" if chunk_context else "",
+        )
+        if part
+    )
+    previous_results = _latest_results_for_analysis(db, analysis.analysis_id)
+    result_htmls: dict[str, str] = {}
+    for code in RESULT_TYPES:
+        type_started_at = perf_counter()
+        response = _run_reanalysis_for_type(
+            code,
+            previous_results.get(code, ""),
+            document_text,
+            memo,
+            rag_context,
+            reanalysis_prompt,
+        )
+        logger.info(
+            "Reanalysis document=%s type=%s completed in %.2fs (LLM, prompt-driven)",
+            document.document_id,
+            code,
+            perf_counter() - type_started_at,
+        )
+        result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
     return result_htmls
 
 
@@ -640,6 +787,13 @@ def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | 
     db.refresh(request)
 
     try:
+        result_htmls = _create_reanalysis_result_htmls(
+            db,
+            analysis,
+            document,
+            analysis.memo,
+            request.reason,
+        )
         version = _create_version_with_results(
             db,
             analysis,
@@ -647,6 +801,7 @@ def run_reanalysis(db: Session, request: ReanalysisRequest, version_memo: str | 
             request.requested_by,
             document,
             analysis.memo,
+            result_htmls=result_htmls,
             change_reason=request.reason,
             version_memo=version_memo or "\uc7ac\ubd84\uc11d \uacb0\uacfc",
         )

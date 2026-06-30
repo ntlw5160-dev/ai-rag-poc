@@ -10,7 +10,7 @@ from utils import clear_user_session, init_session, require_admin, show_api_erro
 init_session()
 require_admin()
 
-hero("관리자 홈", "사용자, 지식화 작업, 분석 작업, 시스템 설정을 한 곳에서 확인합니다.")
+hero("관리자 홈", "사용자, 지식화 작업, 분석 작업을 한 곳에서 확인합니다.")
 
 try:
     users = api.list_users()
@@ -30,14 +30,12 @@ card_grid(
     [
         ("사용자 관리", "가입 승인, 상태 변경, 사용자 정보 수정을 처리합니다."),
         ("지식 관리", "참고문서, 지식 카드, 제안 대응, 전략/리스크 패턴을 관리합니다."),
-        ("시스템 관리", "분석 유형별 프롬프트와 운영 설정을 관리합니다."),
     ]
 )
 
-m1, m2, m3 = st.columns(3)
+m1, m2 = st.columns(2)
 m1.page_link(P.SCR009_USER_MGMT, label="사용자 관리", icon=":material/group:")
 m2.page_link(P.SCR011_KNOWLEDGE, label="지식 관리", icon=":material/library_books:")
-m3.page_link(P.SCR013_SYSTEM, label="시스템 관리", icon=":material/settings:")
 
 st.divider()
 if st.button("로그아웃"):
