@@ -21,16 +21,19 @@ if TYPE_CHECKING:
 
 
 REQUIREMENT_HEADER = re.compile(
-    r"(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|번호|ID|아이디)\s*[:：]?\s*"
-    r"(?P<code>[A-Za-z가-힣]{2,}(?:\s*-\s*[A-Za-z0-9가-힣]+){1,3})",
+    r"(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호)\s*[:：]?\s*"
+    r"(?P<code>[A-Z]{2,5}\s*-\s*\d{2,4})",
     re.IGNORECASE,
 )
 REQUIREMENT_CODE = re.compile(
-    r"(?P<code>\b(?:SFR|PER|SIR|SRR|SER|QUR|PSR|DAR|COR|PMR|GEN)\s*-\s*\d{2,4}\b)",
+    r"(?P<code>\b(?:SFR|PER|SIR|SRR|SER|QUR|PSR|PMR|MPR|MHR|COR|DAR|GEN)\s*-\s*\d{2,4}\b)",
     re.IGNORECASE,
 )
 PAGE_MARKER = re.compile(r"\[\[PAGE:(\d+)\]\]")
-_FIELD_BOUNDARY = r"(?=(?:요구\s*사항\s*)?(?:번호|ID|분류|명칭|명|이름|정의|(?:상세\s*)?내용|산출\s*정보)\s*[:：]?|\[\[PAGE:|\Z)"
+_FIELD_BOUNDARY = (
+    r"(?=(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|분류|명칭|명|이름|정의|상세\s*설명|세부\s*내용|"
+    r"(?:상세\s*)?내용|산출\s*정보)\s*[:：]?|\[\[PAGE:|\Z)"
+)
 
 CATEGORY_NAMES = {
     "SFR": "기능 요구사항",
@@ -39,6 +42,10 @@ CATEGORY_NAMES = {
     "SER": "보안 요구사항",
     "QUR": "품질 요구사항",
     "PSR": "프로젝트지원 요구사항",
+    "PMR": "프로젝트관리 요구사항",
+    "MPR": "유지관리 수행 요구사항",
+    "MHR": "유지관리 인력 요구사항",
+    "COR": "제약사항",
     "GEN": "일반 요구사항",
 }
 
@@ -97,20 +104,32 @@ def _field(body: str, labels: str) -> str:
     return _clean(match.group(1)) if match else ""
 
 
+def _strip_field_labels(text: str) -> str:
+    text = re.sub(
+        r"^(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|분류|명칭|명|이름|정의|상세\s*설명|세부\s*내용)\s*[:：]?\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return _clean(text)
+
+
 def _category_from_code(code: str) -> str:
-    return code.split("-", 1)[0].strip()[:20]
+    return code.split("-", 1)[0].strip().upper()[:20]
 
 
 def _normalize_category(raw_category: str, code: str) -> str:
-    """Store only the requirement category, never copied requirement body text."""
+    """Store the code prefix as the category so summary counts match the RFP table."""
     fallback = _category_from_code(code)
     category = _clean(raw_category)
     if not category:
         return fallback
 
+    match = re.search(r"\(([A-Z]{2,5})\)|\b(SFR|PER|SIR|SRR|SER|QUR|PSR|PMR|MPR|MHR|COR|DAR|GEN)\b", category, re.IGNORECASE)
+    if match:
+        return (match.group(1) or match.group(2)).upper()
+
     category = re.sub(r"\s*요구\s*사항\s*$", " 요구사항", category).strip()
-    if len(category) <= 20 and not re.search(r"[。.;]|제\d+조|본\s*사업|대상\s*정보|개인정보|문서|시스템|프로그램", category):
-        return category
     return fallback
 
 
@@ -154,36 +173,15 @@ def _iter_candidate_sentences(page_text: str) -> list[str]:
 
 
 def _extract_fallback_requirements(pages: list[tuple[int, str]]) -> list[dict]:
-    requirements: list[dict] = []
-    seen: set[str] = set()
-    for page_no, text in pages:
-        if "요구사항" not in text and "요구 사항" not in text:
-            continue
-        for sentence in _iter_candidate_sentences(text):
-            key = sentence[:120]
-            if key in seen:
-                continue
-            seen.add(key)
-            category = _guess_fallback_category(sentence)
-            code = f"{category}-{len(requirements) + 1:03d}"
-            requirements.append(
-                {
-                    "requirement_code": code,
-                    "requirement_category": category,
-                    "category_name": CATEGORY_NAMES.get(category, category),
-                    "requirement_name": _fallback_requirement_title(sentence),
-                    "requirement_definition": "",
-                    "requirement_text": sentence,
-                    "mandatory_conditions": _conditions(sentence, sentence),
-                    "source_page_start": page_no,
-                    "source_page_end": page_no,
-                    "source_anchor": f"PDF p.{page_no}",
-                    "source_excerpt": sentence[:6000],
-                }
-            )
-            if len(requirements) >= 30:
-                return requirements
-    return requirements
+    # Do not fabricate requirement rows from generic sentences.  If the RFP does
+    # not expose structured requirement IDs, the UI should say extraction failed
+    # instead of showing unrelated project/proposal text as requirements.
+    return []
+
+
+def _looks_like_requirement_detail(body: str) -> bool:
+    labels = ("요구사항 명칭", "요구사항 분류", "정의", "요구사항 상세설명", "세부내용", "요구사항고유번호")
+    return sum(1 for label in labels if re.search(r"\s*".join(map(re.escape, label)), body)) >= 2
 
 def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
@@ -192,7 +190,14 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
     matches = list(REQUIREMENT_HEADER.finditer(source))
     code_matches = list(REQUIREMENT_CODE.finditer(source))
     if len(code_matches) > len(matches):
-        matches = code_matches
+        detail_matches = []
+        for index, match in enumerate(code_matches):
+            end = code_matches[index + 1].start() if index + 1 < len(code_matches) else len(source)
+            body = source[match.start() : end]
+            if _looks_like_requirement_detail(body):
+                detail_matches.append(match)
+        if detail_matches:
+            matches = detail_matches
     requirements: list[dict] = []
 
     for index, match in enumerate(matches):
@@ -206,18 +211,26 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
 
         body = source[match.start() : end]
         code = re.sub(r"\s*-\s*", "-", match.group("code").strip())
-        category = _normalize_category(_field(body, "분류"), code)
-        title = _field(body, "명칭|명|이름")
-        definition = _field(body, "정의")
-        detail = _field(body, r"(?:상세\s*)?내용") or definition
+        raw_category = _field(body, "분류")
+        category = _normalize_category(raw_category, code)
+        title = _strip_field_labels(_field(body, "명칭|명|이름"))
+        definition = _strip_field_labels(_field(body, "정의"))
+        detail = _strip_field_labels(
+            _field(body, r"세부\s*내용|(?:상세\s*)?내용")
+            or _field(body, r"요구\s*사항\s*상세\s*설명")
+            or definition
+        )
         start_page = _page_at(source, match.start())
         end_page = _page_at(source, max(match.start(), end - 1))
+
+        if not _looks_like_requirement_detail(body):
+            continue
 
         requirements.append(
             {
                 "requirement_code": code,
                 "requirement_category": category,
-                "category_name": CATEGORY_NAMES.get(category, category),
+                "category_name": raw_category or CATEGORY_NAMES.get(category, category),
                 "requirement_name": title or code,
                 "requirement_definition": definition,
                 "requirement_text": detail or _clean(body),
@@ -262,17 +275,17 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
     if not requirements:
         return "원문에서 요구사항 후보를 추출하지 못했습니다. PDF 텍스트 추출 결과를 확인하세요."
 
-    lines = ["원문에서 추출한 요구사항입니다. 세부 근거와 검토 상태는 요구사항 대응 워크벤치에서 관리하세요."]
+    lines = ["원문의 요구사항 상세표에서 추출한 요구사항입니다. 문서의 요구사항고유번호, 명칭, 분류, 정의, 세부내용 기준으로 정리했습니다."]
     categories: dict[str, list[dict]] = {}
     for requirement in requirements:
         categories.setdefault(requirement["requirement_category"], []).append(requirement)
 
     for category, items in categories.items():
-        lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)}", "| ID | 요구사항 | 원문 근거 |", "|---|---|---|"])
+        lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)} ({category})", "| ID | 요구사항 명칭 | 정의 | 세부내용 |", "|---|---|---|---|"])
         for item in items:
-            summary = item["requirement_definition"] or item["requirement_text"]
-            summary = _clean(summary).replace("|", "\\|")[:240]
-            lines.append(f"| {item['requirement_code']} | {item['requirement_name']} | {summary} ({item['source_anchor']}) |")
+            definition = _clean(item["requirement_definition"] or "").replace("|", "\\|")[:180]
+            detail = _clean(item["requirement_text"] or "").replace("|", "\\|")[:500]
+            lines.append(f"| {item['requirement_code']} | {item['requirement_name']} | {definition or '-'} | {detail or '-'} |")
     return "\n".join(lines)
 
 

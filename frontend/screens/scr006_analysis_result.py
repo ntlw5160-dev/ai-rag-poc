@@ -183,8 +183,26 @@ category_labels = {
     "SRR": "SRR(신뢰성)",
     "SER": "SER(보안)",
     "QUR": "QUR(품질)",
-    "PSR": "PSR(제약/지원)",
+    "PSR": "PSR(프로젝트지원)",
+    "PMR": "PMR(프로젝트관리)",
+    "MPR": "MPR(유지관리수행)",
+    "MHR": "MHR(유지관리인력)",
+    "COR": "COR(제약)",
     "GEN": "GEN(일반)",
+}
+category_descriptions = {
+    "SFR": "기능 요구사항",
+    "PER": "성능 요구사항",
+    "SIR": "인터페이스 요구사항",
+    "SRR": "신뢰성 요구사항",
+    "SER": "보안 요구사항",
+    "QUR": "품질 요구사항",
+    "PSR": "프로젝트의 원활한 수행을 위한 시스템/서비스 안정화, 운영, 교육훈련, 기술지원 요구사항",
+    "PMR": "프로젝트 수행을 위한 일반사항, 기술지원, 인력구성, 수행계획 등 프로젝트 관리 요구사항",
+    "MPR": "운영 장비가 정상 기능과 성능을 유지하도록 하는 유지관리 수행 요구사항",
+    "MHR": "과업수행 조직구성, 인력관리, 계약관리에 대한 유지관리 인력 요구사항",
+    "COR": "기술, 표준, 업무, 법제도 등 제약조건 요구사항",
+    "GEN": "일반 요구사항",
 }
 known_codes = list(category_labels.keys())
 extra_codes = sorted(
@@ -202,6 +220,20 @@ for idx, code_name in enumerate(category_codes, start=1):
     stat_cols[idx].metric(
         category_labels.get(code_name, code_name),
         sum(item.get("requirement_category") == code_name for item in requirements_for_stats),
+    )
+
+if requirements_for_stats:
+    st.markdown("#### 요구사항 총괄표")
+    st.table(
+        [
+            {
+                "요구사항 분류": category_labels.get(code_name, code_name),
+                "설명": category_descriptions.get(code_name, "-"),
+                "개수": sum(item.get("requirement_category") == code_name for item in requirements_for_stats),
+            }
+            for code_name in category_codes
+        ]
+        + [{"요구사항 분류": "합계", "설명": "", "개수": len(requirements_for_stats)}]
     )
 
 with st.expander("이번 분석에 실제 반영된 지식 근거", expanded=True):
