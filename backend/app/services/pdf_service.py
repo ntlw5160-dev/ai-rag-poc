@@ -2,7 +2,7 @@ from pathlib import Path
 import re
 
 
-_BAD_TEXT_MARKERS = {"\ufffd", "□", "▯", "�"}
+_BAD_TEXT_MARKERS = {"\ufffd", "�"}
 
 
 def _clean_pdf_text(value: str) -> str:

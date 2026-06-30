@@ -119,18 +119,60 @@ def _category_from_code(code: str) -> str:
 
 
 def _normalize_category(raw_category: str, code: str) -> str:
-    """Store the code prefix as the category so summary counts match the RFP table."""
+    """Store the code prefix as the category so summary counts match the RFP table.
+
+    Some RFP PDFs have extraction/order mistakes in the "요구사항 분류" cell.  The
+    requirement code itself is the authoritative category signal: PMR-006 must be
+    counted as PMR even if the extracted classification text contains "(MHR)".
+    """
     fallback = _category_from_code(code)
-    category = _clean(raw_category)
-    if not category:
-        return fallback
-
-    match = re.search(r"\(([A-Z]{2,5})\)", category, re.IGNORECASE)
-    if match:
-        return match.group(1).upper()
-
-    category = re.sub(r"\s*요구\s*사항\s*$", " 요구사항", category).strip()
     return fallback
+
+
+def _extract_requirement_list_candidates(pages: list[tuple[int, str]]) -> list[dict]:
+    """Extract the RFP's requirement list/table so missing detail rows still count.
+
+    The detailed requirement pages are the source of truth for content.  This
+    list is used only to add placeholder rows for codes that appear in the RFP
+    requirement list but whose detailed table was not text-extracted.
+    """
+    candidates: list[dict] = []
+    seen: set[str] = set()
+    for page_no, text in pages:
+        if "요구사항 목록" not in text and "요구사항 요청사항" not in text and "요구사항 명칭" not in text:
+            continue
+        matches = list(REQUIREMENT_CODE.finditer(text))
+        if len(matches) < 3:
+            continue
+        for index, match in enumerate(matches):
+            code = re.sub(r"\s*-\s*", "-", match.group("code").upper())
+            if code in seen:
+                continue
+            end = matches[index + 1].start() if index + 1 < len(matches) else min(len(text), match.end() + 160)
+            title = _clean(text[match.end() : end])
+            title = re.split(r"(?:[①②③④⑤⑥⑦]\s*|요구사항\s*목록|요구사항\s*요청사항|비고\s*번호|\d+\s*\([A-Z]{2,5}\)|-\s*\d+\s*-)", title)[0]
+            title = title.strip(" :-·ㆍ")
+            if not title or len(title) > 120:
+                continue
+            seen.add(code)
+            category = _category_from_code(code)
+            candidates.append(
+                {
+                    "requirement_code": code,
+                    "requirement_category": category,
+                    "category_name": CATEGORY_NAMES.get(category, category),
+                    "requirement_name": title,
+                    "requirement_definition": "",
+                    "requirement_text": "상세 요구사항 표 텍스트 추출 누락: 원문 요구사항 목록 기준으로 보강된 항목입니다.",
+                    "mandatory_conditions": [],
+                    "source_page_start": page_no,
+                    "source_page_end": page_no,
+                    "source_anchor": f"PDF p.{page_no}",
+                    "source_excerpt": _clean(text[max(0, match.start() - 120) : min(len(text), match.end() + 300)]),
+                    "_from_requirement_list": True,
+                }
+            )
+    return candidates
 
 
 def _guess_fallback_category(text: str) -> str:
@@ -183,13 +225,46 @@ def _looks_like_requirement_detail(body: str) -> bool:
     labels = ("요구사항 명칭", "요구사항 분류", "정의", "요구사항 상세설명", "세부내용", "요구사항고유번호")
     return sum(1 for label in labels if re.search(r"\s*".join(map(re.escape, label)), body)) >= 2
 
+
+def _split_definition_and_detail(body: str) -> tuple[str, str]:
+    """Extract the definition line and the real detailed bullet text from a requirement table.
+
+    In Korean RFP tables, PDF text extraction often interleaves the left-side
+    cell labels ("요구사항 상세설명 / 세부내용") after the first few bullet lines.
+    Splitting definition at the first bullet is more reliable than trusting the
+    extracted cell order.
+    """
+    definition_block = _field(body, "정의")
+    cleaned = _clean(definition_block)
+    if not cleaned:
+        return "", ""
+
+    bullet = re.search(r"(?:^|\s)([○◦ㆍ•▪-]\s*)", cleaned)
+    if bullet:
+        definition = cleaned[: bullet.start()].strip(" :-·ㆍ")
+        detail = cleaned[bullet.start() :].strip()
+    else:
+        definition = cleaned
+        detail = ""
+
+    explicit_detail = _field(body, r"세부\s*내용|(?:상세\s*)?내용") or _field(body, r"요구\s*사항\s*상세\s*설명")
+    if explicit_detail:
+        explicit_detail = _strip_field_labels(explicit_detail)
+        if explicit_detail and explicit_detail not in detail:
+            detail = (detail + " " + explicit_detail).strip() if detail else explicit_detail
+
+    detail = re.sub(r"\s*요구\s*사항\s*(?:세부\s*)?상세\s*설명\s*(?:세부\s*내용)?\s*", " ", detail)
+    detail = re.sub(r"\s*세부\s*내용\s*", " ", detail)
+    return _clean(definition), _clean(detail)
+
+
 def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
     pages = extract_pdf_text(file_path)
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
-    code_matches = list(REQUIREMENT_CODE.finditer(source))
-    if len(code_matches) > len(matches):
+    if not matches:
+        code_matches = list(REQUIREMENT_CODE.finditer(source))
         detail_matches = []
         for index, match in enumerate(code_matches):
             end = code_matches[index + 1].start() if index + 1 < len(code_matches) else len(source)
@@ -214,12 +289,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         raw_category = _field(body, "분류")
         category = _normalize_category(raw_category, code)
         title = _strip_field_labels(_field(body, "명칭|명|이름"))
-        definition = _strip_field_labels(_field(body, "정의"))
-        detail = _strip_field_labels(
-            _field(body, r"세부\s*내용|(?:상세\s*)?내용")
-            or _field(body, r"요구\s*사항\s*상세\s*설명")
-            or definition
-        )
+        definition, detail = _split_definition_and_detail(body)
         start_page = _page_at(source, match.start())
         end_page = _page_at(source, max(match.start(), end - 1))
 
@@ -243,6 +313,12 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         )
     if not requirements:
         requirements = _extract_fallback_requirements(pages)
+    if requirements:
+        existing_codes = {item["requirement_code"] for item in requirements}
+        for candidate in _extract_requirement_list_candidates(pages):
+            if candidate["requirement_code"] not in existing_codes:
+                requirements.append(candidate)
+                existing_codes.add(candidate["requirement_code"])
     return _deduplicate_requirements(requirements)
 
 

@@ -173,7 +173,9 @@ def _clean_fact_value(value: str) -> str:
     value = re.split(r"\s+[가-힣]\.\s+", value)[0]
     value = re.split(r"\s+[□○●ㆍ·]\s*", value)[0]
     value = re.split(r"\s+\*\s+", value)[0]
-    value = re.split(r"\s+(?:주의\s*사항|관련\s*근거|사업\s*목적)\b", value)[0]
+    section_breaks = "|".join(_label_regex(label) for label in ("주의사항", "관련근거", "사업목적"))
+    value = re.split(rf"\s+(?:{section_breaks})\b", value)[0]
+    value = re.split(r"\s+\d{4}\.\s*\d{1,2}\.", value)[0]
     return value.strip(" :-\t")
 
 
@@ -188,6 +190,12 @@ def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> str:
         label_pattern = _label_regex(label)
         pattern = rf"(?:[□○●ㆍ·\-\s]|^){label_pattern}\s*[:：]\s*(.*?)(?=\s*(?:[□○●ㆍ·\-\s])?(?:{stop_pattern})\s*[:：]|$)"
         match = re.search(pattern, compact)
+        if match:
+            value = _clean_fact_value(match.group(1))
+            if value and value != label:
+                return value[:180]
+        loose_pattern = rf"(?:[□○●ㆍ·\-\s]|^){label_pattern}\s+(.*?)(?=\s*(?:[□○●ㆍ·\-\s])?(?:{stop_pattern})(?:\s|[:：])|$)"
+        match = re.search(loose_pattern, compact)
         if match:
             value = _clean_fact_value(match.group(1))
             if value and value != label:
@@ -210,6 +218,7 @@ def _extract_money_value(text: str) -> str:
 def _business_overview_source(pages: list[tuple[int, str]]) -> str:
     candidates: list[tuple[int, int, str]] = []
     label_patterns = [_field_pattern(label) for label in ("사업명", "사업기간", "사업비용", "사업예산", "계약방법")]
+    loose_label_patterns = [_label_regex(label) for label in ("사업명", "주관기관", "발주기관", "사업기간", "사업예산", "계약방법")]
     for page_no, text_value in pages:
         cleaned = re.sub(r"\s+", " ", text_value).strip()
         if not cleaned:
@@ -235,18 +244,31 @@ def _business_overview_source(pages: list[tuple[int, str]]) -> str:
                 score += 20
             candidates.append((score, page_no, cleaned[:2800]))
 
+        loose_label_count = sum(1 for pattern in loose_label_patterns if re.search(pattern, cleaned))
+        if page_no <= 3 and loose_label_count >= 2:
+            candidates.append((70 + 15 * loose_label_count, page_no, cleaned[:1600]))
+
     if not candidates:
         return "\n".join(text for _, text in pages[:5])
 
     candidates.sort(key=lambda item: (-item[0], item[1]))
-    return "\n\n".join(text for _, _, text in candidates[:3])
+    selected: list[str] = []
+    selected_pages: set[int] = set()
+    for _, page_no, text in candidates:
+        if page_no in selected_pages:
+            continue
+        selected.append(text)
+        selected_pages.add(page_no)
+        if len(selected) == 3:
+            break
+    return "\n\n".join(selected)
 
 
 def _build_business_fact_markdown(source_text: str) -> str:
     fact_specs = [
         ("사업명", ("사업명", "사업 명", "용역명", "공고명", "입찰건명")),
         ("사업기간", ("사업기간", "사업 기간", "계약기간", "용역기간", "수행기간", "과업기간")),
-        ("발주처/수요기관", ("발주기관", "발주 기관", "발주처", "발주 처", "수요기관", "수요 기관", "공고기관", "주관기관")),
+        ("발주처/수요기관", ("발주기관", "발주 기관", "발주처", "발주 처", "수요기관", "수요 기관", "공고기관", "주관기관", "주관 기관")),
         ("예산/추정가격", ()),
         ("계약방식", ("계약방법", "계약방식", "계약체결방법")),
         ("입찰방식", ("입찰방법", "입찰방식", "낙찰자 결정방법")),
@@ -257,6 +279,8 @@ def _build_business_fact_markdown(source_text: str) -> str:
             value = _extract_money_value(source_text)
         else:
             value = _extract_labeled_value(source_text, labels)
+            if title == "입찰방식" and value == "확인 필요":
+                value = _extract_labeled_value(source_text, ("계약방법", "계약방식", "계약체결방법"))
         status = "확인 필요" if value == "확인 필요" else "확인"
         rows.append((title, value, status))
     table = ["### 핵심 사업 정보", "| 판단 항목 | 원문 값 | 상태 |", "|---|---|---|"]
