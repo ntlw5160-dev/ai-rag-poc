@@ -168,43 +168,71 @@ def _label_regex(label: str) -> str:
 
 
 def _clean_fact_value(value: str) -> str:
-    value = re.sub(r"^[○●ㆍ·\-\s]+", "", value)
+    value = re.sub(r"^[□○●ㆍ·\-\s]+", "", value)
+    value = re.sub(r"\s+", " ", value)
     value = re.split(r"\s+[가-힣]\.\s+", value)[0]
-    value = re.split(r"\s+[○●ㆍ·]\s*", value)[0]
+    value = re.split(r"\s+[□○●ㆍ·]\s*", value)[0]
+    value = re.split(r"\s+\*\s+", value)[0]
     return value.strip(" :-\t")
 
 
-def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> tuple[str, str]:
+def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> str:
     compact = re.sub(r"\s+", " ", text).strip()
     stop_pattern = "|".join(_label_regex(label) for label in FACT_STOP_LABELS)
     for label in labels:
         label_pattern = _label_regex(label)
-        pattern = rf"{label_pattern}\s*[:：]?\s*(.*?)(?=\s*(?:{stop_pattern})\s*[:：]?|$)"
+        pattern = rf"(?:[□○●ㆍ·\-\s]|^){label_pattern}\s*[:：]?\s*(.*?)(?=\s*(?:[□○●ㆍ·\-\s])?(?:{stop_pattern})\s*[:：]?|$)"
         match = re.search(pattern, compact)
         if match:
             value = _clean_fact_value(match.group(1))
             if value and value != label:
-                start = max(0, match.start() - 30)
-                end = min(len(compact), match.end() + 80)
-                return value[:180], compact[start:end]
-    return "확인 필요", "-"
+                return value[:180]
+    return "확인 필요"
 
 
-def _extract_money_value(text: str) -> tuple[str, str]:
+def _extract_money_value(text: str) -> str:
     labels = ("사업비용", "사업 비용", "사업예산", "예산액", "총사업비", "사업비", "추정가격", "추정금액", "기초금액", "입찰금액")
-    value, evidence = _extract_labeled_value(text, labels)
+    value = _extract_labeled_value(text, labels)
     if value != "확인 필요":
-        return value, evidence
+        return value
     compact = re.sub(r"\s+", " ", text)
     match = re.search(r"((?:금|일금)?\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*원(?:\s*\(?부가[가치]*세\s*포함\)?)?)", compact)
     if match:
-        start = max(0, match.start() - 80)
-        end = min(len(compact), match.end() + 80)
-        return match.group(1).strip(), compact[start:end]
-    return "확인 필요", "-"
+        return match.group(1).strip()
+    return "확인 필요"
 
 
-def _build_business_fact_markdown(document_text: str) -> str:
+def _business_overview_source(pages: list[tuple[int, str]]) -> str:
+    candidates: list[tuple[int, int, str]] = []
+    label_patterns = [
+        _label_regex(label)
+        for label in ("사업명", "사업기간", "사업비용", "사업예산", "발주기관", "수요기관", "계약방법", "입찰방법")
+    ]
+    for page_no, text_value in pages:
+        cleaned = re.sub(r"\s+", " ", text_value).strip()
+        if not cleaned:
+            continue
+        score = 0
+        if re.search(r"사업\s*개요|사업\s*요약", cleaned):
+            score += 100
+        if re.search(r"주의\s*사항", cleaned):
+            score += 20
+        score += 15 * sum(1 for pattern in label_patterns if re.search(pattern, cleaned))
+        if re.search(r"\d{1,3}(?:,\d{3})+\s*원", cleaned):
+            score += 20
+        if re.search(r"착수일|계약\s*체결|개월|일\s*이내", cleaned):
+            score += 10
+        if score > 0:
+            candidates.append((score, page_no, cleaned))
+
+    if not candidates:
+        return "\n".join(text for _, text in pages[:5])
+
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    return "\n\n".join(text for _, _, text in candidates[:3])
+
+
+def _build_business_fact_markdown(source_text: str) -> str:
     fact_specs = [
         ("사업명", ("사업명", "사업 명", "용역명", "공고명", "입찰건명")),
         ("사업기간", ("사업기간", "사업 기간", "계약기간", "용역기간", "수행기간", "과업기간")),
@@ -213,16 +241,16 @@ def _build_business_fact_markdown(document_text: str) -> str:
         ("계약방식", ("계약방법", "계약방식", "계약체결방법")),
         ("입찰방식", ("입찰방법", "입찰방식", "낙찰자 결정방법")),
     ]
-    rows: list[tuple[str, str, str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     for title, labels in fact_specs:
         if title == "예산/추정가격":
-            value, evidence = _extract_money_value(document_text)
+            value = _extract_money_value(source_text)
         else:
-            value, evidence = _extract_labeled_value(document_text, labels)
+            value = _extract_labeled_value(source_text, labels)
         status = "확인 필요" if value == "확인 필요" else "확인"
-        rows.append((title, value, evidence, status))
-    table = ["### 핵심 사업 정보", "| 판단 항목 | 원문 값 | 원문 근거 | 상태 |", "|---|---|---|---|"]
-    table.extend(f"| {title} | {value} | {evidence} | {status} |" for title, value, evidence, status in rows)
+        rows.append((title, value, status))
+    table = ["### 핵심 사업 정보", "| 판단 항목 | 원문 값 | 상태 |", "|---|---|---|"]
+    table.extend(f"| {title} | {value} | {status} |" for title, value, status in rows)
     return "\n".join(table)
 
 
@@ -249,8 +277,8 @@ def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: boo
 def _format_rule_for_type(result_type: str) -> str:
     rules = {
         "BIZ": (
-            "\n\n형식 규칙: '### 핵심 사업 정보' 아래 | 판단 항목 | 원문 값 | 원문 근거 | 상태 | 표를 만드세요. "
-            "이어서 '### 사업 목적·추진배경', '### 사업 범위', '### 제안 참여 1차 판단' 순서로 정리하세요. "
+            "\n\n형식 규칙: '### 핵심 사업 정보' 표는 시스템이 먼저 생성하므로 다시 만들지 마세요. "
+            "'### 사업 목적·추진배경', '### 사업 범위', '### 제안 참여 1차 판단' 순서로만 정리하세요. "
             "예산, 사업기간, 계약방식, 입찰방식은 원문 표현 그대로 적고 없으면 확인 필요로 표시하세요."
         ),
         "ELIG": (
@@ -289,6 +317,7 @@ def _run_llm_for_type(
     memo: str | None,
     rag_context: str,
     instruction: str,
+    business_fact_markdown: str | None = None,
 ) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
     format_rule = ""
@@ -297,8 +326,8 @@ def _run_llm_for_type(
             "\n\n\ud615\uc2dd \uaddc\uce59: \ubb38\ub2e8\uc744 '### \uc0ac\uc5c5 \ubaa9\uc801', '### \uc0ac\uc5c5 \uc131\uaca9', '### \ucd94\uc9c4\ubc30\uacbd'\uc73c\ub85c \ub098\ub204\uc138\uc694. "
             "\ub3c4\uc785\ubb3c\ud488\uacfc \uc0b0\ucd9c\ubb3c\uc740 \ubc18\ub4dc\uc2dc \ubcc4\ub3c4\uc758 Markdown \ud45c\ub85c \ucd9c\ub825\ud558\uc138\uc694. "
             "\ub3c4\uc785\ubb3c\ud488 \ud45c \uceec\ub7fc: | \ub3c4\uc785 \ubb3c\ud488 | \uc218\ub7c9/\uaddc\uaca9 | \ub3c4\uc785 \ubaa9\uc801 |. "
-            "\uc0b0\ucd9c\ubb3c \ud45c \uceec\ub7fc: | \uc0b0\ucd9c\ubb3c | \ub0b4\uc6a9 | \uc81c\ucd9c \uc2dc\uc810 |. \ucd94\uac00\ub85c \uc81c\uc548 \ucc38\uc5ec \ud310\ub2e8 \ud45c(| \ud310\ub2e8 \ud56d\ubaa9 | \uc6d0\ubb38 \uadfc\uac70 | \uc0c1\ud0dc |)\ub97c \ub9cc\ub4dc\uc138\uc694."
-            " \uc0ac\uc5c5\uc608\uc0b0, \ucd1d\uc0ac\uc5c5\ube44, \ucd94\uc815\uac00\uaca9, \uae08\uc561, \uc6d0 \ud45c\ud604\uc774 \uc788\uc73c\uba74 \uc608\uc0b0 \ud589\uc5d0 \uc815\ud655\ud55c \uae08\uc561\uacfc \ubd80\uac00\uc138 \ud3ec\ud568 \uc5ec\ubd80\ub97c \uc6d0\ubb38 \uadf8\ub300\ub85c \uc801\uc73c\uc138\uc694."
+            "\uc0b0\ucd9c\ubb3c \ud45c \uceec\ub7fc: | \uc0b0\ucd9c\ubb3c | \ub0b4\uc6a9 | \uc81c\ucd9c \uc2dc\uc810 |. \ucd94\uac00\ub85c \uc81c\uc548 \ucc38\uc5ec \ud310\ub2e8 \ud45c(| \ud310\ub2e8 \ud56d\ubaa9 | \ud310\ub2e8 \ub0b4\uc6a9 | \uc0c1\ud0dc |)\ub97c \ub9cc\ub4dc\uc138\uc694."
+            " \ud575\uc2ec \uc0ac\uc5c5 \uc815\ubcf4 \ud45c\ub294 \uc2dc\uc2a4\ud15c\uc774 \uba3c\uc800 \uc0dd\uc131\ud558\ubbc0\ub85c \ubc18\ubcf5\ud574\uc11c \ub9cc\ub4e4\uc9c0 \ub9c8\uc138\uc694."
         )
     elif result_type == "REQ":
         format_rule = "\n\n\ud615\uc2dd \uaddc\uce59: \ub300\ubd84\ub958\ubcc4\ub85c '### \ub300\ubd84\ub958\uba85' \uc81c\ubaa9\uc744 \uc4f0\uace0, \uac01 \uc694\uad6c\uc0ac\ud56d\uc740 Markdown \ud45c(| ID | \uc694\uc57d | \ud544\uc218 \uc870\uac74/\uc0b0\ucd9c\ubb3c |)\uc5d0 \ud55c \ud589\uc529 \ucd9c\ub825\ud558\uc138\uc694."
@@ -335,7 +364,7 @@ RFP 원문:
 """.strip()
     response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
     if result_type == "BIZ":
-        response = f"{_build_business_fact_markdown(document_text)}\n\n{response}"
+        response = f"{business_fact_markdown or _build_business_fact_markdown(document_text)}\n\n{response}"
     return response
 
 
@@ -346,6 +375,7 @@ def _run_reanalysis_for_type(
     memo: str | None,
     rag_context: str,
     reanalysis_prompt: str,
+    business_fact_markdown: str | None = None,
 ) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
     instruction = RESULT_INSTRUCTIONS.get(result_type, RESULT_INSTRUCTIONS["ETC"])
@@ -355,7 +385,8 @@ def _run_reanalysis_for_type(
             "\n\n형식 규칙: 문단을 '### 사업 목적', '### 사업 성격', '### 추진배경'으로 나누세요. "
             "도입물품과 산출물은 반드시 별도의 Markdown 표로 출력하세요. "
             "도입물품 표 컬럼: | 도입 물품 | 수량/규격 | 도입 목적 |. "
-            "산출물 표 컬럼: | 산출물 | 내용 | 제출 시점 |. 추가로 제안 참여 판단 표(| 판단 항목 | 원문 근거 | 상태 |)를 만드세요."
+            "산출물 표 컬럼: | 산출물 | 내용 | 제출 시점 |. 추가로 제안 참여 판단 표(| 판단 항목 | 판단 내용 | 상태 |)를 만드세요."
+            " 핵심 사업 정보 표는 시스템이 먼저 생성하므로 반복해서 만들지 마세요."
         )
     elif result_type == "REQ":
         format_rule = "\n\n형식 규칙: 대분류별로 '### 대분류명' 제목을 쓰고, 각 요구사항은 Markdown 표(| ID | 요약 | 필수 조건/산출물 |)에 한 행씩 출력하세요."
@@ -402,7 +433,7 @@ RFP 원문:
 """.strip()
     response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
     if result_type == "BIZ":
-        fact_table = _build_business_fact_markdown(document_text)
+        fact_table = business_fact_markdown or _build_business_fact_markdown(document_text)
         response = f"{fact_table}\n\n{response}"
     return response
 
@@ -498,7 +529,9 @@ def _fixed_prompt_instructions() -> dict[str, str]:
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_started_at = perf_counter()
-    document_text = _document_text(document)
+    pages = extract_pdf_text(document.file_path)
+    document_text = select_analysis_context(pages, settings.analysis_max_chars)
+    business_fact_markdown = _build_business_fact_markdown(_business_overview_source(pages))
     logger.info(
         "Analysis document=%s text selection completed in %.2fs (%d chars)",
         document.document_id,
@@ -584,6 +617,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
                 memo,
                 "" if code == "BIZ" else rag_context,
                 prompt_instructions[code],
+                business_fact_markdown if code == "BIZ" else None,
             )
         logger.info(
             "Analysis document=%s type=%s completed in %.2fs (%s)",
@@ -621,7 +655,9 @@ def _create_reanalysis_result_htmls(
     memo: str | None,
     reanalysis_prompt: str,
 ) -> dict[str, str]:
-    document_text = _document_text(document)
+    pages = extract_pdf_text(document.file_path)
+    document_text = select_analysis_context(pages, settings.analysis_max_chars)
+    business_fact_markdown = _build_business_fact_markdown(_business_overview_source(pages))
     knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}\n{reanalysis_prompt}"
     project_scope = None if settings.cross_project_knowledge_enabled else document.project_id
     card_hits = search_project_knowledge_cards(
@@ -667,6 +703,7 @@ def _create_reanalysis_result_htmls(
             memo,
             "" if code == "BIZ" else rag_context,
             reanalysis_prompt,
+            business_fact_markdown if code == "BIZ" else None,
         )
         logger.info(
             "Reanalysis document=%s type=%s completed in %.2fs (LLM, prompt-driven)",
