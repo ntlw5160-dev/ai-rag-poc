@@ -72,8 +72,9 @@ def show_api_error(exc: Exception):
 
 
 def strip_legacy_analysis_html(result_html: str) -> str:
-    """Remove legacy '분석 모델' line from stored HTML (older mock results)."""
+    """Remove stored wrapper chrome from result HTML before page-level rendering."""
     cleaned = re.sub(r"<p>\s*<strong>분석 모델:</strong>.*?</p>", "", result_html, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<header>\s*<h2>.*?</h2>\s*</header>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
     return cleaned
 
 

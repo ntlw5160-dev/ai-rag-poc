@@ -256,12 +256,12 @@ with st.expander("보유 경험 자산 후보", expanded=False):
 st.caption("사업 판단 → 참여 조건 → 요구사항 → 제안 전략 → 평가 대응 → 제출 체크 → 리스크 순서로 검토하세요.")
 edit_htmls: dict[str, str] = {}
 
-for index, code in enumerate(display_codes, start=1):
+for code in display_codes:
     item = results_by_code[code]
     display_html = strip_legacy_analysis_html(item["result_html"])
     section_title = RESULT_TYPE_LABELS.get(code, code)
     with st.container(border=True):
-        st.markdown(f"### {index}. {section_title}")
+        st.markdown(f"### {section_title}")
         st.markdown(display_html, unsafe_allow_html=True)
     edit_htmls[code] = display_html
 

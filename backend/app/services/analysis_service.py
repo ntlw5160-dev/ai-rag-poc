@@ -156,6 +156,66 @@ def _clean_model_response(text: str) -> str:
     return text.strip()
 
 
+def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> tuple[str, str]:
+    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
+    for line in lines:
+        if not line:
+            continue
+        for label in labels:
+            pattern = rf"{re.escape(label)}\s*[:：]?\s*([^\n|]+)"
+            match = re.search(pattern, line)
+            if match:
+                value = match.group(1).strip(" -\t")
+                value = re.split(r"\s{2,}| {0,1}[|•]", value)[0].strip()
+                if value and value != label:
+                    return value[:160], line[:240]
+    compact = re.sub(r"\s+", " ", text)
+    for label in labels:
+        match = re.search(rf"{re.escape(label)}\s*[:：]?\s*(.{{1,120}})", compact)
+        if match:
+            value = match.group(1).strip(" -\t")
+            value = re.split(r"\s(?:사업명|사업기간|발주기관|발주처|수요기관|예산|사업비|계약방식|입찰방식)\s*[:：]?", value)[0].strip()
+            if value:
+                return value[:160], f"{label} {value}"[:240]
+    return "확인 필요", "-"
+
+
+def _extract_money_value(text: str) -> tuple[str, str]:
+    labels = ("사업예산", "예산액", "총사업비", "사업비", "추정가격", "추정금액", "기초금액", "입찰금액")
+    value, evidence = _extract_labeled_value(text, labels)
+    if value != "확인 필요":
+        return value, evidence
+    compact = re.sub(r"\s+", " ", text)
+    match = re.search(r"((?:금|일금)?\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*원(?:\s*\(?부가[가치]*세\s*포함\)?)?)", compact)
+    if match:
+        start = max(0, match.start() - 80)
+        end = min(len(compact), match.end() + 80)
+        return match.group(1).strip(), compact[start:end]
+    return "확인 필요", "-"
+
+
+def _build_business_fact_markdown(document_text: str) -> str:
+    fact_specs = [
+        ("사업명", ("사업명", "용역명", "공고명", "입찰건명")),
+        ("사업기간", ("사업기간", "계약기간", "용역기간", "수행기간", "과업기간")),
+        ("발주처/수요기관", ("발주기관", "발주처", "수요기관", "공고기관", "주관기관")),
+        ("예산/추정가격", ()),
+        ("계약방식", ("계약방법", "계약방식", "계약체결방법")),
+        ("입찰방식", ("입찰방법", "입찰방식", "낙찰자 결정방법")),
+    ]
+    rows: list[tuple[str, str, str, str]] = []
+    for title, labels in fact_specs:
+        if title == "예산/추정가격":
+            value, evidence = _extract_money_value(document_text)
+        else:
+            value, evidence = _extract_labeled_value(document_text, labels)
+        status = "확인 필요" if value == "확인 필요" else "확인"
+        rows.append((title, value, evidence, status))
+    table = ["### 핵심 사업 정보", "| 판단 항목 | 원문 값 | 원문 근거 | 상태 |", "|---|---|---|---|"]
+    table.extend(f"| {title} | {value} | {evidence} | {status} |" for title, value, evidence, status in rows)
+    return "\n".join(table)
+
+
 def _html_to_plain_text(value: str) -> str:
     text = re.sub(r"<br\s*/?>", "\n", value or "", flags=re.IGNORECASE)
     text = re.sub(r"</(?:p|div|section|header|h[1-6]|li|tr)>", "\n", text, flags=re.IGNORECASE)
@@ -263,7 +323,10 @@ def _run_llm_for_type(
 RFP 원문:
 {document_text}
 """.strip()
-    return _clean_model_response(generate_with_ollama(user_prompt, system=system))
+    response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
+    if result_type == "BIZ":
+        response = f"{_build_business_fact_markdown(document_text)}\n\n{response}"
+    return response
 
 
 def _run_reanalysis_for_type(
@@ -327,7 +390,11 @@ def _run_reanalysis_for_type(
 RFP 원문:
 {document_text}
 """.strip()
-    return _clean_model_response(generate_with_ollama(user_prompt, system=system))
+    response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
+    if result_type == "BIZ":
+        fact_table = _build_business_fact_markdown(document_text)
+        response = f"{fact_table}\n\n{response}"
+    return response
 
 
 def _run_llm_for_all_types(
@@ -505,7 +572,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
                 code,
                 document_text,
                 memo,
-                rag_context,
+                "" if code == "BIZ" else rag_context,
                 prompt_instructions[code],
             )
         logger.info(
@@ -588,7 +655,7 @@ def _create_reanalysis_result_htmls(
             previous_results.get(code, ""),
             document_text,
             memo,
-            rag_context,
+            "" if code == "BIZ" else rag_context,
             reanalysis_prompt,
         )
         logger.info(

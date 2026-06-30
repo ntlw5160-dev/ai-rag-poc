@@ -266,8 +266,9 @@ with action_col:
                 st.session_state.selected_analysis_document_id = doc_id
                 st.session_state.selected_analysis_project_id = project_id
                 st.session_state.results_context_key = None
-                st.switch_page(P.SCR006_ANALYSIS_RESULT)
             st.success(message)
+            if version_id:
+                st.page_link(P.SCR006_ANALYSIS_RESULT, label="분석 결과 보기", icon=":material/analytics:")
         elif status_text == "FAILED":
             st.error(progress.get("error_message") or progress.get("message") or message)
         elif status_text == "CANCELLED":
