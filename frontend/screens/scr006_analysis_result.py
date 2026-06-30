@@ -179,17 +179,28 @@ st.markdown(
 category_labels = {
     "SFR": "SFR(기능)",
     "PER": "PER(성능)",
+    "SIR": "SIR(인터페이스)",
     "SRR": "SRR(신뢰성)",
     "SER": "SER(보안)",
     "QUR": "QUR(품질)",
-    "PSR": "PSR(제약)",
+    "PSR": "PSR(제약/지원)",
+    "GEN": "GEN(일반)",
 }
-category_codes = list(category_labels.keys())
+known_codes = list(category_labels.keys())
+extra_codes = sorted(
+    {
+        item.get("requirement_category")
+        for item in requirements_for_stats
+        if item.get("requirement_category") and item.get("requirement_category") not in category_labels
+    }
+)
+category_codes = [code for code in known_codes if any(item.get("requirement_category") == code for item in requirements_for_stats)]
+category_codes.extend(extra_codes)
 stat_cols = st.columns(len(category_codes) + 1)
 stat_cols[0].metric("전체 요구사항", len(requirements_for_stats))
 for idx, code_name in enumerate(category_codes, start=1):
     stat_cols[idx].metric(
-        category_labels[code_name],
+        category_labels.get(code_name, code_name),
         sum(item.get("requirement_category") == code_name for item in requirements_for_stats),
     )
 

@@ -159,7 +159,7 @@ def _clean_model_response(text: str) -> str:
 FACT_STOP_LABELS = (
     "사업명", "사업기간", "사업비용", "사업비", "사업예산", "예산액", "총사업비", "추정가격", "추정금액",
     "발주기관", "발주처", "수요기관", "공고기관", "주관기관", "계약방법", "계약방식", "입찰방법", "입찰방식",
-    "추진배경", "필요성", "사업범위", "과업범위",
+    "추진배경", "필요성", "사업범위", "과업범위", "주의사항", "관련근거", "사업목적",
 )
 
 
@@ -173,7 +173,12 @@ def _clean_fact_value(value: str) -> str:
     value = re.split(r"\s+[가-힣]\.\s+", value)[0]
     value = re.split(r"\s+[□○●ㆍ·]\s*", value)[0]
     value = re.split(r"\s+\*\s+", value)[0]
+    value = re.split(r"\s+(?:주의\s*사항|관련\s*근거|사업\s*목적)\b", value)[0]
     return value.strip(" :-\t")
+
+
+def _field_pattern(label: str) -> str:
+    return rf"(?:[□○●ㆍ·\-\s]|^){_label_regex(label)}\s*[:：]"
 
 
 def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> str:
@@ -181,7 +186,7 @@ def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> str:
     stop_pattern = "|".join(_label_regex(label) for label in FACT_STOP_LABELS)
     for label in labels:
         label_pattern = _label_regex(label)
-        pattern = rf"(?:[□○●ㆍ·\-\s]|^){label_pattern}\s*[:：]?\s*(.*?)(?=\s*(?:[□○●ㆍ·\-\s])?(?:{stop_pattern})\s*[:：]?|$)"
+        pattern = rf"(?:[□○●ㆍ·\-\s]|^){label_pattern}\s*[:：]\s*(.*?)(?=\s*(?:[□○●ㆍ·\-\s])?(?:{stop_pattern})\s*[:：]|$)"
         match = re.search(pattern, compact)
         if match:
             value = _clean_fact_value(match.group(1))
@@ -204,26 +209,31 @@ def _extract_money_value(text: str) -> str:
 
 def _business_overview_source(pages: list[tuple[int, str]]) -> str:
     candidates: list[tuple[int, int, str]] = []
-    label_patterns = [
-        _label_regex(label)
-        for label in ("사업명", "사업기간", "사업비용", "사업예산", "발주기관", "수요기관", "계약방법", "입찰방법")
-    ]
+    label_patterns = [_field_pattern(label) for label in ("사업명", "사업기간", "사업비용", "사업예산", "계약방법")]
     for page_no, text_value in pages:
         cleaned = re.sub(r"\s+", " ", text_value).strip()
         if not cleaned:
             continue
-        score = 0
-        if re.search(r"사업\s*개요|사업\s*요약", cleaned):
-            score += 100
-        if re.search(r"주의\s*사항", cleaned):
-            score += 20
-        score += 15 * sum(1 for pattern in label_patterns if re.search(pattern, cleaned))
-        if re.search(r"\d{1,3}(?:,\d{3})+\s*원", cleaned):
-            score += 20
-        if re.search(r"착수일|계약\s*체결|개월|일\s*이내", cleaned):
-            score += 10
-        if score > 0:
-            candidates.append((score, page_no, cleaned))
+        for marker in re.finditer(r"(?:^|\s)(?:\d+\.\s*)?사업\s*개요", cleaned):
+            window = cleaned[marker.start() : marker.start() + 2800]
+            label_count = sum(1 for pattern in label_patterns if re.search(pattern, window))
+            if label_count == 0:
+                continue
+            score = 100 + (25 * label_count)
+            if re.search(r"\d{1,3}(?:,\d{3})+\s*원", window):
+                score += 20
+            if re.search(r"착수일|계약\s*체결|개월|일\s*이내", window):
+                score += 10
+            if re.search(r"수행\s*실적|실적\s*증명|별지|서식", window[:500]):
+                score -= 150
+            candidates.append((score, page_no, window))
+
+        label_count = sum(1 for pattern in label_patterns if re.search(pattern, cleaned))
+        if label_count >= 3 and page_no <= 10:
+            score = 60 + (20 * label_count)
+            if re.search(r"\d{1,3}(?:,\d{3})+\s*원", cleaned):
+                score += 20
+            candidates.append((score, page_no, cleaned[:2800]))
 
     if not candidates:
         return "\n".join(text for _, text in pages[:5])

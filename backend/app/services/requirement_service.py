@@ -21,8 +21,12 @@ if TYPE_CHECKING:
 
 
 REQUIREMENT_HEADER = re.compile(
-    r"요구\s*사항\s*(?:번호|ID)\s*[:：]?\s*"
+    r"(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|번호|ID|아이디)\s*[:：]?\s*"
     r"(?P<code>[A-Za-z가-힣]{2,}(?:\s*-\s*[A-Za-z0-9가-힣]+){1,3})",
+    re.IGNORECASE,
+)
+REQUIREMENT_CODE = re.compile(
+    r"(?P<code>\b(?:SFR|PER|SIR|SRR|SER|QUR|PSR|DAR|COR|PMR|GEN)\s*-\s*\d{2,4}\b)",
     re.IGNORECASE,
 )
 PAGE_MARKER = re.compile(r"\[\[PAGE:(\d+)\]\]")
@@ -153,6 +157,8 @@ def _extract_fallback_requirements(pages: list[tuple[int, str]]) -> list[dict]:
     requirements: list[dict] = []
     seen: set[str] = set()
     for page_no, text in pages:
+        if "요구사항" not in text and "요구 사항" not in text:
+            continue
         for sentence in _iter_candidate_sentences(text):
             key = sentence[:120]
             if key in seen:
@@ -175,7 +181,7 @@ def _extract_fallback_requirements(pages: list[tuple[int, str]]) -> list[dict]:
                     "source_excerpt": sentence[:6000],
                 }
             )
-            if len(requirements) >= 80:
+            if len(requirements) >= 30:
                 return requirements
     return requirements
 
@@ -184,6 +190,9 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
     pages = extract_pdf_text(file_path)
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
+    code_matches = list(REQUIREMENT_CODE.finditer(source))
+    if len(code_matches) > len(matches):
+        matches = code_matches
     requirements: list[dict] = []
 
     for index, match in enumerate(matches):
@@ -200,7 +209,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         category = _normalize_category(_field(body, "분류"), code)
         title = _field(body, "명칭|명|이름")
         definition = _field(body, "정의")
-        detail = _field(body, "(?:상세\s*)?내용") or definition
+        detail = _field(body, r"(?:상세\s*)?내용") or definition
         start_page = _page_at(source, match.start())
         end_page = _page_at(source, max(match.start(), end - 1))
 
