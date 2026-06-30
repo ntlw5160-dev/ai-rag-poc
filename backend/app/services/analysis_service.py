@@ -156,32 +156,42 @@ def _clean_model_response(text: str) -> str:
     return text.strip()
 
 
+FACT_STOP_LABELS = (
+    "사업명", "사업기간", "사업비용", "사업비", "사업예산", "예산액", "총사업비", "추정가격", "추정금액",
+    "발주기관", "발주처", "수요기관", "공고기관", "주관기관", "계약방법", "계약방식", "입찰방법", "입찰방식",
+    "추진배경", "필요성", "사업범위", "과업범위",
+)
+
+
+def _label_regex(label: str) -> str:
+    return r"\s*".join(re.escape(char) for char in re.sub(r"\s+", "", label))
+
+
+def _clean_fact_value(value: str) -> str:
+    value = re.sub(r"^[○●ㆍ·\-\s]+", "", value)
+    value = re.split(r"\s+[가-힣]\.\s+", value)[0]
+    value = re.split(r"\s+[○●ㆍ·]\s*", value)[0]
+    return value.strip(" :-\t")
+
+
 def _extract_labeled_value(text: str, labels: tuple[str, ...]) -> tuple[str, str]:
-    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
-    for line in lines:
-        if not line:
-            continue
-        for label in labels:
-            pattern = rf"{re.escape(label)}\s*[:：]?\s*([^\n|]+)"
-            match = re.search(pattern, line)
-            if match:
-                value = match.group(1).strip(" -\t")
-                value = re.split(r"\s{2,}| {0,1}[|•]", value)[0].strip()
-                if value and value != label:
-                    return value[:160], line[:240]
-    compact = re.sub(r"\s+", " ", text)
+    compact = re.sub(r"\s+", " ", text).strip()
+    stop_pattern = "|".join(_label_regex(label) for label in FACT_STOP_LABELS)
     for label in labels:
-        match = re.search(rf"{re.escape(label)}\s*[:：]?\s*(.{{1,120}})", compact)
+        label_pattern = _label_regex(label)
+        pattern = rf"{label_pattern}\s*[:：]?\s*(.*?)(?=\s*(?:{stop_pattern})\s*[:：]?|$)"
+        match = re.search(pattern, compact)
         if match:
-            value = match.group(1).strip(" -\t")
-            value = re.split(r"\s(?:사업명|사업기간|발주기관|발주처|수요기관|예산|사업비|계약방식|입찰방식)\s*[:：]?", value)[0].strip()
-            if value:
-                return value[:160], f"{label} {value}"[:240]
+            value = _clean_fact_value(match.group(1))
+            if value and value != label:
+                start = max(0, match.start() - 30)
+                end = min(len(compact), match.end() + 80)
+                return value[:180], compact[start:end]
     return "확인 필요", "-"
 
 
 def _extract_money_value(text: str) -> tuple[str, str]:
-    labels = ("사업예산", "예산액", "총사업비", "사업비", "추정가격", "추정금액", "기초금액", "입찰금액")
+    labels = ("사업비용", "사업 비용", "사업예산", "예산액", "총사업비", "사업비", "추정가격", "추정금액", "기초금액", "입찰금액")
     value, evidence = _extract_labeled_value(text, labels)
     if value != "확인 필요":
         return value, evidence
@@ -196,9 +206,9 @@ def _extract_money_value(text: str) -> tuple[str, str]:
 
 def _build_business_fact_markdown(document_text: str) -> str:
     fact_specs = [
-        ("사업명", ("사업명", "용역명", "공고명", "입찰건명")),
-        ("사업기간", ("사업기간", "계약기간", "용역기간", "수행기간", "과업기간")),
-        ("발주처/수요기관", ("발주기관", "발주처", "수요기관", "공고기관", "주관기관")),
+        ("사업명", ("사업명", "사업 명", "용역명", "공고명", "입찰건명")),
+        ("사업기간", ("사업기간", "사업 기간", "계약기간", "용역기간", "수행기간", "과업기간")),
+        ("발주처/수요기관", ("발주기관", "발주 기관", "발주처", "발주 처", "수요기관", "수요 기관", "공고기관", "주관기관")),
         ("예산/추정가격", ()),
         ("계약방식", ("계약방법", "계약방식", "계약체결방법")),
         ("입찰방식", ("입찰방법", "입찰방식", "낙찰자 결정방법")),
