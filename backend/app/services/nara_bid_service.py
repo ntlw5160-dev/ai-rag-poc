@@ -154,7 +154,7 @@ def search_bid_notices(
     demand_org_name: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
-    business_type: str | None = "서비스",
+    business_type: str | None = "전체",
     notice_type: str | None = None,
     page_no: int = 1,
     num_of_rows: int = 10,

@@ -16,7 +16,7 @@ def search_bids(
     demand_org_name: str | None = Query(None, description="수요기관명"),
     start_date: date | None = Query(None, description="공고 시작일"),
     end_date: date | None = Query(None, description="공고 종료일"),
-    business_type: str = Query("서비스", description="전체/서비스/물품/공사/외자"),
+    business_type: str = Query("전체", description="전체/서비스/물품/공사/외자"),
     notice_type: str | None = Query(None, description="등록공고/정정공고/재공고 등"),
     page_no: int = Query(1, ge=1),
     num_of_rows: int = Query(10, ge=1, le=100),

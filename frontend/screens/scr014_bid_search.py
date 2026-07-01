@@ -13,7 +13,7 @@ require_login()
 
 hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분석 후보를 확인합니다.")
 
-business_types = ["서비스", "물품", "공사", "외자", "전체"]
+business_types = ["전체", "서비스", "물품", "공사", "외자"]
 notice_types = ["전체", "등록공고", "정정공고", "재공고"]
 
 def _amount(value: str | None) -> str:
