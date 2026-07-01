@@ -25,7 +25,8 @@ from app.services.chroma_service import (
     upsert_chunk_embedding as upsert_chroma_chunk_embedding,
 )
 from app.services.ollama_service import OllamaError, embed_with_ollama
-from app.services.pdf_service import chunk_pages, extract_pdf_text
+from app.services.document_text_service import extract_document_text
+from app.services.pdf_service import chunk_pages
 
 
 KOREAN_CHECK_NEEDED = "\ud655\uc778 \ud544\uc694"
@@ -63,7 +64,11 @@ def execute_queued_knowledge(knowledge_job_id: int) -> None:
         job.embedding_count = 0
         db.commit()
 
-        pages = extract_pdf_text(document.file_path)
+        pages = extract_document_text(
+            document.file_path,
+            original_file_name=document.original_file_name,
+            mime_type=document.mime_type,
+        )
         chunks_data = chunk_pages(
             pages,
             chunk_size=settings.knowledge_chunk_size,

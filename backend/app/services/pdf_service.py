@@ -32,11 +32,14 @@ def _extract_with_pdfplumber(file_path: str) -> list[tuple[int, str]]:
         return []
 
     pages: list[tuple[int, str]] = []
-    with pdfplumber.open(file_path) as pdf:
-        for idx, page in enumerate(pdf.pages, start=1):
-            text = _clean_pdf_text(page.extract_text() or "")
-            if _looks_extracted(text):
-                pages.append((idx, text))
+    try:
+        with pdfplumber.open(file_path) as pdf:
+            for idx, page in enumerate(pdf.pages, start=1):
+                text = _clean_pdf_text(page.extract_text() or "")
+                if _looks_extracted(text):
+                    pages.append((idx, text))
+    except Exception:
+        return []
     return pages
 
 
@@ -47,11 +50,14 @@ def _extract_with_pymupdf(file_path: str) -> list[tuple[int, str]]:
         return []
 
     pages: list[tuple[int, str]] = []
-    with fitz.open(file_path) as pdf:
-        for idx, page in enumerate(pdf, start=1):
-            text = _clean_pdf_text(page.get_text("text") or "")
-            if _looks_extracted(text):
-                pages.append((idx, text))
+    try:
+        with fitz.open(file_path) as pdf:
+            for idx, page in enumerate(pdf, start=1):
+                text = _clean_pdf_text(page.get_text("text") or "")
+                if _looks_extracted(text):
+                    pages.append((idx, text))
+    except Exception:
+        return []
     return pages
 
 
@@ -76,7 +82,7 @@ def extract_pdf_text(file_path: str) -> list[tuple[int, str]]:
 
     if not pages:
         name = Path(file_path).name
-        pages.append((1, f"{name}: PDF 텍스트를 추출하지 못했습니다. OCR 처리가 필요한 문서일 수 있습니다."))
+        pages.append((1, f"{name}: 문서 텍스트를 추출하지 못했습니다. OCR 처리가 필요한 문서일 수 있습니다."))
     return pages
 
 
