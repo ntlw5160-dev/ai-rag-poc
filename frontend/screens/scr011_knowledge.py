@@ -101,10 +101,10 @@ upload_col, job_col = st.columns(2, gap="large")
 with upload_col:
     st.subheader("참고문서 등록")
     uploaded_files = st.file_uploader(
-        "PDF 파일",
-        type=["pdf"],
+        "파일",
+        type=None,
         accept_multiple_files=True,
-        help="파일당 최대 200MB이며 여러 PDF를 한 번에 등록할 수 있습니다.",
+        help="파일당 최대 200MB이며 여러 파일을 한 번에 등록할 수 있습니다.",
     )
     document_type_labels = {
         "제안서": "PROPOSAL",

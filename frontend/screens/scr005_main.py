@@ -179,11 +179,11 @@ with project_col:
                 except Exception as exc:
                     show_api_error(exc)
 with upload_col:
-    st.subheader("RFP PDF 업로드")
+    st.subheader("RFP 문서 업로드")
     project_id = st.session_state.get("selected_project_id")
     if not project_id:
         st.warning("먼저 프로젝트를 생성하거나 선택하세요.")
-    uploaded = st.file_uploader("PDF 파일", type=["pdf"])
+    uploaded = st.file_uploader("파일", type=None)
     title = st.text_input("문서 제목", value=uploaded.name if uploaded else "")
     can_upload = bool(project_id and uploaded)
     if st.button("업로드", type="primary", use_container_width=True, disabled=not can_upload):

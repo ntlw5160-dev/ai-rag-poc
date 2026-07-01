@@ -1,5 +1,7 @@
 from typing import Any
 
+import mimetypes
+
 import httpx
 import streamlit as st
 
@@ -106,7 +108,8 @@ class APIClient:
         token = st.session_state.get("access_token")
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        files = {"file": (file_name, file_bytes, "application/pdf")}
+        content_type, _ = mimetypes.guess_type(file_name)
+        files = {"file": (file_name, file_bytes, content_type or "application/octet-stream")}
         try:
             with httpx.Client(timeout=120) as client:
                 response = client.post(url, data=fields, files=files, headers=headers)

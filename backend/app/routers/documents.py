@@ -27,7 +27,7 @@ async def upload_document(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="document_type_code가 올바르지 않습니다.")
 
     try:
-        stored_name, file_path, file_size = await save_upload_file(file)
+        stored_name, file_path, file_size, mime_type = await save_upload_file(file)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -39,6 +39,7 @@ async def upload_document(
         stored_file_name=stored_name,
         file_path=file_path,
         file_size=file_size,
+        mime_type=mime_type,
         uploader_id=current.user_id,
         description=description,
     )
