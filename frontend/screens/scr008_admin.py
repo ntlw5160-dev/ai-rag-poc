@@ -5,7 +5,7 @@ import streamlit as st
 from api_client import api
 from navigation import P
 from ui import card_grid, hero
-from utils import clear_user_session, init_session, require_admin, show_api_error
+from utils import clear_persistent_login_token, clear_user_session, init_session, require_admin, show_api_error
 
 init_session()
 require_admin()
@@ -39,5 +39,6 @@ m2.page_link(P.SCR011_KNOWLEDGE, label="지식 관리", icon=":material/library_
 
 st.divider()
 if st.button("로그아웃"):
+    clear_persistent_login_token()
     clear_user_session()
-    st.rerun()
+    st.switch_page(P.SCR001_LOGIN)

@@ -2,7 +2,7 @@ import site_setup  # noqa: F401
 
 import streamlit as st
 
-from navigation import build_navigation
+from navigation import P, build_navigation
 from ui import apply_global_style
 from utils import clear_persistent_login_token, clear_user_session, init_session, is_logged_in
 
@@ -17,7 +17,7 @@ if is_logged_in():
         if st.button("로그아웃", use_container_width=True, type="primary"):
             clear_persistent_login_token()
             clear_user_session()
-            st.stop()
+            st.switch_page(P.SCR001_LOGIN)
 
 pg = st.navigation(build_navigation())
 pg.run()
