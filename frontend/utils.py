@@ -60,6 +60,11 @@ def sync_persistent_login_token() -> None:
     storage_key = json.dumps(AUTH_STORAGE_KEY)
     query_key = json.dumps(AUTH_QUERY_PARAM)
     if token:
+        try:
+            if _query_param_value(AUTH_QUERY_PARAM) != token:
+                st.query_params[AUTH_QUERY_PARAM] = token
+        except Exception:
+            pass
         html(
             f"""
             <script>
