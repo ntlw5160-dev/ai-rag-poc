@@ -3,10 +3,12 @@ import json
 import re
 
 import streamlit as st
+from streamlit.components.v1 import html
 
 from api_client import APIError, api
 
 AUTH_QUERY_PARAM = "auth_token"
+AUTH_STORAGE_KEY = "rfp_analysis_auth_token"
 
 
 def _query_param_value(key: str) -> str | None:
@@ -47,6 +49,69 @@ def _restore_user_session_from_query_params() -> None:
         clear_user_session()
 
 
+def sync_persistent_login_token() -> None:
+    """Persist/restore login token across browser refreshes.
+
+    Streamlit session_state is lost on a hard refresh.  We keep the JWT in the
+    browser's localStorage and, when a fresh session starts, redirect once with
+    the token as a query parameter so Python can restore the server-side state.
+    """
+    token = st.session_state.get("access_token")
+    storage_key = json.dumps(AUTH_STORAGE_KEY)
+    query_key = json.dumps(AUTH_QUERY_PARAM)
+    if token:
+        html(
+            f"""
+            <script>
+            try {{
+              window.parent.localStorage.setItem({storage_key}, {json.dumps(token)});
+            }} catch (e) {{}}
+            </script>
+            """,
+            height=0,
+        )
+        return
+
+    if _query_param_value(AUTH_QUERY_PARAM):
+        return
+
+    html(
+        f"""
+        <script>
+        try {{
+          const token = window.parent.localStorage.getItem({storage_key});
+          if (token) {{
+            const url = new URL(window.parent.location.href);
+            if (!url.searchParams.get({query_key})) {{
+              url.searchParams.set({query_key}, token);
+              window.parent.location.replace(url.toString());
+            }}
+          }}
+        }} catch (e) {{}}
+        </script>
+        """,
+        height=0,
+    )
+
+
+def clear_persistent_login_token() -> None:
+    storage_key = json.dumps(AUTH_STORAGE_KEY)
+    query_key = json.dumps(AUTH_QUERY_PARAM)
+    html(
+        f"""
+        <script>
+        try {{
+          window.parent.localStorage.removeItem({storage_key});
+          const url = new URL(window.parent.location.href);
+          url.searchParams.delete({query_key});
+          window.parent.location.replace(url.toString());
+        }} catch (e) {{}}
+        </script>
+        """,
+        height=0,
+    )
+
+
 def init_session():
     defaults = {
         "access_token": None,
@@ -72,6 +137,7 @@ def init_session():
         if key not in st.session_state:
             st.session_state[key] = value
     _restore_user_session_from_query_params()
+    sync_persistent_login_token()
 
 
 def is_logged_in() -> bool:
