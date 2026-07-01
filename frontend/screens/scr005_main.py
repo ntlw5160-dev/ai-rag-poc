@@ -310,10 +310,12 @@ with action_col:
                 st.session_state.selected_analysis_document_id = doc_id
                 st.session_state.selected_analysis_project_id = project_id
                 st.session_state.results_context_key = None
+                st.session_state.analysis_auto_open_pending = True
                 st.session_state.analysis_status = {
                     "status": result.get("status", "PENDING"),
                     "elapsed_seconds": 0,
                     "analysis_id": result["analysis_id"],
+                    "analysis_version_id": result.get("analysis_version_id"),
                 }
                 st.rerun()
             except Exception as exc:
@@ -341,6 +343,7 @@ with action_col:
             else:
                 try:
                     st.session_state.analysis_status = api.cancel_analysis(int(aid))
+                    st.session_state.analysis_auto_open_pending = False
                 except Exception as exc:
                     show_api_error(exc)
 
@@ -363,11 +366,14 @@ with action_col:
                 st.session_state.selected_analysis_project_id = project_id
                 st.session_state.results_context_key = None
             st.success(message)
-            if version_id:
-                st.page_link(P.SCR006_ANALYSIS_RESULT, label="분석 결과 보기", icon=":material/analytics:")
+            if version_id and st.session_state.get("analysis_auto_open_pending"):
+                st.session_state.analysis_auto_open_pending = False
+                st.switch_page(P.SCR006_ANALYSIS_RESULT)
         elif status_text == "FAILED":
+            st.session_state.analysis_auto_open_pending = False
             st.error(progress.get("error_message") or progress.get("message") or message)
         elif status_text == "CANCELLED":
+            st.session_state.analysis_auto_open_pending = False
             st.warning(message)
         else:
             st.info(message)
@@ -390,14 +396,6 @@ st.markdown(
 )
 
 quick_links = [
-    {
-        "title": "분석 결과 보기",
-        "description": "최근 분석 결과와 요구사항, 평가 대응, 리스크를 확인합니다.",
-        "icon": "📊",
-        "page": P.SCR006_ANALYSIS_RESULT,
-        "button": "분석 결과 보기",
-        "key": "quick_nav_result_view",
-    },
     {
         "title": "분석 결과",
         "description": "프로젝트와 RFP 문서를 선택해 저장된 결과를 조회합니다.",

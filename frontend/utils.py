@@ -136,6 +136,7 @@ def init_session():
         "selected_knowledge_job_id": None,
         "selected_reanalysis_request_id": None,
         "analysis_results": None,
+        "analysis_auto_open_pending": False,
         "bid_search_status": None,
     }
     for key, value in defaults.items():
