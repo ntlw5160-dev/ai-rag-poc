@@ -222,7 +222,7 @@ with analysis_col:
         st.info("프로젝트를 먼저 선택하세요.")
         doc_id = None
     elif not rfp_docs:
-        st.info("분석할 RFP 문서를 먼저 업로드하세요.")
+        st.info("분석할 RFP PDF를 먼저 업로드하세요.")
         doc_id = None
     else:
         doc_options = build_document_options(rfp_docs)
@@ -232,7 +232,7 @@ with analysis_col:
             doc_options[0][0],
         )
         selected_label = st.selectbox(
-            "RFP 문서",
+            "RFP PDF 파일",
             list(doc_labels.keys()),
             index=list(doc_labels.keys()).index(default_label),
         )
@@ -241,7 +241,7 @@ with analysis_col:
     memo = st.text_input("분석 메모", placeholder="분석 시 참고할 내용을 입력하세요")
 
 with action_col:
-    st.caption("Notebook 2 FastAPI가 문서 본문을 추출한 뒤 Ollama로 분석합니다.")
+    st.caption("Notebook 2 FastAPI가 PDF 본문을 추출한 뒤 Ollama로 분석합니다.")
     mock_mode = False
     try:
         mock_mode = bool(api.health().get("use_mock_llm"))

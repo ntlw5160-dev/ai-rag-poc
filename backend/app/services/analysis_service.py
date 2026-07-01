@@ -25,7 +25,7 @@ from app.models import (
 from app.services.knowledge_service import build_project_card_context, build_project_experience_context, search_knowledge, search_project_knowledge_cards
 from app.services.ollama_service import OllamaError, generate_with_ollama
 from app.services.analysis_context_service import select_analysis_context
-from app.services.document_text_service import extract_document_text
+from app.services.pdf_service import extract_pdf_text
 from app.services.requirement_service import (
     build_requirement_markdown,
     extract_rfp_requirements,
@@ -60,16 +60,8 @@ RESULT_INSTRUCTIONS = {
 }
 
 
-def _document_pages(document: Document) -> list[tuple[int, str]]:
-    return extract_document_text(
-        document.file_path,
-        original_file_name=document.original_file_name,
-        mime_type=document.mime_type,
-    )
-
-
 def _document_text(document: Document) -> str:
-    pages = _document_pages(document)
+    pages = extract_pdf_text(document.file_path)
     return select_analysis_context(pages, settings.analysis_max_chars)
 
 
@@ -535,7 +527,7 @@ def _parse_marked_sections(text: str) -> dict[str, str]:
 
 def _requirement_batches(document: Document) -> list[str]:
     batches: list[str] = []
-    for page_no, text in _document_pages(document):
+    for page_no, text in extract_pdf_text(document.file_path):
         cleaned = re.sub(r"\s+", " ", text).strip()
         if not cleaned or not ("\uc694\uad6c\uc0ac\ud56d" in cleaned or re.search(r"[A-Za-z\uac00-\ud7a3]+-\d{3}", cleaned)):
             continue
@@ -571,7 +563,7 @@ def _fixed_prompt_instructions() -> dict[str, str]:
 
 def _create_result_htmls(db: Session, document: Document, memo: str | None) -> dict[str, str]:
     document_started_at = perf_counter()
-    pages = _document_pages(document)
+    pages = extract_pdf_text(document.file_path)
     document_text = select_analysis_context(pages, settings.analysis_max_chars)
     business_fact_markdown = _build_business_fact_markdown(_business_overview_source(pages))
     logger.info(
@@ -582,11 +574,7 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     )
 
     requirements_started_at = perf_counter()
-    requirements = extract_rfp_requirements(
-        document.file_path,
-        original_file_name=document.original_file_name,
-        mime_type=document.mime_type,
-    )
+    requirements = extract_rfp_requirements(document.file_path)
     logger.info(
         "Analysis document=%s requirement extraction completed in %.2fs (%d requirements)",
         document.document_id,
@@ -701,7 +689,7 @@ def _create_reanalysis_result_htmls(
     memo: str | None,
     reanalysis_prompt: str,
 ) -> dict[str, str]:
-    pages = _document_pages(document)
+    pages = extract_pdf_text(document.file_path)
     document_text = select_analysis_context(pages, settings.analysis_max_chars)
     business_fact_markdown = _build_business_fact_markdown(_business_overview_source(pages))
     knowledge_query = f"{document.title}\n{document_text[:2000]}\n{memo or ''}\n{reanalysis_prompt}"
@@ -863,13 +851,7 @@ def _create_version_with_results(
     # Store a source-traceable snapshot alongside the readable decision-section result.
     # This deliberately runs for every version, so a reanalysis never overwrites
     # a previous version's requirement review evidence.
-    persist_requirement_workbench(
-        db,
-        version.analysis_version_id,
-        document.file_path,
-        original_file_name=document.original_file_name,
-        mime_type=document.mime_type,
-    )
+    persist_requirement_workbench(db, version.analysis_version_id, document.file_path)
 
     search_hits = search_knowledge(
         db,

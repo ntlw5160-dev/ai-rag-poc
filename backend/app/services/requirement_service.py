@@ -12,7 +12,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from app.services.document_text_service import extract_document_text
+from app.services.pdf_service import extract_pdf_text
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -258,18 +258,9 @@ def _split_definition_and_detail(body: str) -> tuple[str, str]:
     return _clean(definition), _clean(detail)
 
 
-def extract_rfp_requirements(
-    file_path: str,
-    *,
-    original_file_name: str | None = None,
-    mime_type: str | None = None,
-) -> list[dict]:
+def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
-    pages = extract_document_text(
-        file_path,
-        original_file_name=original_file_name,
-        mime_type=mime_type,
-    )
+    pages = extract_pdf_text(file_path)
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
     if not matches:
@@ -442,29 +433,14 @@ def _add_detected_issues(db: Session, analysis_version_id: int, pages: list[tupl
             )
 
 
-def persist_requirement_workbench(
-    db: Session,
-    analysis_version_id: int,
-    file_path: str,
-    *,
-    original_file_name: str | None = None,
-    mime_type: str | None = None,
-) -> int:
+def persist_requirement_workbench(db: Session, analysis_version_id: int, file_path: str) -> int:
     """Create a fresh, auditable workbench snapshot for an analysis version."""
     from sqlalchemy import delete, select
 
     from app.models import BidChecklistItem, RequirementEvidence, RfpIssue, RfpRequirement
 
-    requirements = extract_rfp_requirements(
-        file_path,
-        original_file_name=original_file_name,
-        mime_type=mime_type,
-    )
-    pages = extract_document_text(
-        file_path,
-        original_file_name=original_file_name,
-        mime_type=mime_type,
-    )
+    requirements = extract_rfp_requirements(file_path)
+    pages = extract_pdf_text(file_path)
 
     existing_requirement_ids = select(RfpRequirement.rfp_requirement_id).where(
         RfpRequirement.analysis_version_id == analysis_version_id
