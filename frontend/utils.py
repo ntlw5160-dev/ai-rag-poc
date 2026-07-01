@@ -1,8 +1,50 @@
+import base64
+import json
 import re
 
 import streamlit as st
 
 from api_client import APIError, api
+
+AUTH_QUERY_PARAM = "auth_token"
+
+
+def _query_param_value(key: str) -> str | None:
+    try:
+        value = st.query_params.get(key)
+    except Exception:
+        return None
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
+def _decode_token_payload(token: str) -> dict:
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload.encode("utf-8")).decode("utf-8"))
+
+
+def _restore_user_session_from_query_params() -> None:
+    if st.session_state.get("access_token"):
+        return
+    token = _query_param_value(AUTH_QUERY_PARAM)
+    if not token:
+        return
+
+    try:
+        payload = _decode_token_payload(token)
+        st.session_state.access_token = token
+        st.session_state.user_id = int(payload["sub"])
+        st.session_state.username = payload.get("username")
+        st.session_state.role = payload.get("role")
+        profile = api.get_user(st.session_state.user_id)
+        st.session_state.name = profile.get("name")
+        st.session_state.email = profile.get("email")
+        st.session_state.phone = profile.get("phone")
+        st.session_state.status = profile.get("status")
+    except Exception:
+        clear_user_session()
 
 
 def init_session():
@@ -24,10 +66,12 @@ def init_session():
         "selected_knowledge_job_id": None,
         "selected_reanalysis_request_id": None,
         "analysis_results": None,
+        "bid_search_status": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+    _restore_user_session_from_query_params()
 
 
 def is_logged_in() -> bool:
@@ -57,11 +101,20 @@ def set_user_session(data: dict):
     st.session_state.phone = data.get("phone")
     st.session_state.role = data["role"]
     st.session_state.status = data.get("status")
+    try:
+        st.query_params[AUTH_QUERY_PARAM] = data["access_token"]
+    except Exception:
+        pass
 
 
 def clear_user_session():
     for key in ["access_token", "user_id", "username", "name", "email", "phone", "role", "status"]:
         st.session_state[key] = None
+    try:
+        if AUTH_QUERY_PARAM in st.query_params:
+            del st.query_params[AUTH_QUERY_PARAM]
+    except Exception:
+        pass
 
 
 def show_api_error(exc: Exception):

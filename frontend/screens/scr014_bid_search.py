@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import time
 
 import site_setup  # noqa: F401
 
@@ -46,6 +47,9 @@ with st.form("bid_search_form"):
     submitted = st.form_submit_button("검색", type="primary", use_container_width=True)
 
 if submitted:
+    started_at = time.perf_counter()
+    status_box = st.empty()
+    status_box.info("검색중 · 경과 0초")
     try:
         st.session_state.bid_search_result = api.search_bids(
             keyword=keyword.strip(),
@@ -58,8 +62,19 @@ if submitted:
             num_of_rows=int(num_of_rows),
         )
         st.session_state.selected_bid_notice_id = None
+        elapsed = int(time.perf_counter() - started_at)
+        st.session_state.bid_search_status = {"status": "COMPLETED", "elapsed_seconds": elapsed}
+        status_box.success(f"검색완료 · 경과 {elapsed}초")
     except Exception as exc:
+        elapsed = int(time.perf_counter() - started_at)
+        st.session_state.bid_search_status = {"status": "FAILED", "elapsed_seconds": elapsed}
+        status_box.error(f"검색실패 · 경과 {elapsed}초")
         show_api_error(exc)
+
+search_status = st.session_state.get("bid_search_status")
+if search_status:
+    label = "검색완료" if search_status.get("status") == "COMPLETED" else "검색실패"
+    st.caption(f"{label} · 경과 {search_status.get('elapsed_seconds') or 0}초")
 
 result = st.session_state.get("bid_search_result")
 if not result:

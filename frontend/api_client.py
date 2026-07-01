@@ -95,8 +95,12 @@ class APIClient:
     def update_project(self, project_id: int, payload: dict) -> dict:
         return self._request("PATCH", f"/projects/{project_id}", json=payload, headers=self._headers())
 
-    def delete_project(self, project_id: int) -> dict:
-        return self._request("DELETE", f"/projects/{project_id}", headers=self._headers())
+    def get_project(self, project_id: int) -> dict:
+        return self._request("GET", f"/projects/{project_id}", headers=self._headers())
+
+    def delete_project(self, project_id: int, force: bool = False) -> dict:
+        params = {"force": "true"} if force else None
+        return self._request("DELETE", f"/projects/{project_id}", params=params, headers=self._headers())
 
     def list_projects(self, keyword: str | None = None) -> list:
         params = {"keyword": keyword} if keyword else None

@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg2://rfp_user:change_me@10.11.11.13:5432/rfp_analysis"
     secret_key: str = "rfp-poc-secret-change-in-production"
-    access_token_expire_minutes: int = 480
+    access_token_expire_minutes: int = 43200
     # Keep user-uploaded RFP files outside the Git working tree.
     upload_dir: str = str(_LOCAL_DATA_ROOT / "uploads")
     max_upload_mb: int = 200

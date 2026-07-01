@@ -164,18 +164,53 @@ with project_col:
                         except Exception as exc:
                             show_api_error(exc)
 
-            st.warning("삭제는 등록된 문서가 없는 프로젝트만 가능합니다.")
+            @st.dialog("프로젝트 삭제 확인")
+            def _confirm_delete_project(project_id: int, project_name: str, document_count: int):
+                st.warning(
+                    f"프로젝트 내에 문서가 있습니다. 삭제 하겠습니까?\n\n"
+                    f"프로젝트: {project_name}\n문서 수: {document_count}개"
+                )
+                c_yes, c_no = st.columns(2)
+                with c_yes:
+                    if st.button("네", type="primary", use_container_width=True):
+                        try:
+                            api.delete_project(project_id, force=True)
+                            st.session_state.selected_project_id = None
+                            st.session_state.selected_document_id = None
+                            st.session_state.selected_analysis_id = None
+                            st.session_state.selected_analysis_version_id = None
+                            st.session_state.projects = None
+                            load_projects()
+                            st.success("프로젝트와 등록 문서가 삭제되었습니다.")
+                            st.rerun()
+                        except Exception as exc:
+                            show_api_error(exc)
+                with c_no:
+                    if st.button("아니오", use_container_width=True):
+                        st.info("삭제를 취소했습니다.")
+                        st.rerun()
+
+            st.info("문서가 등록된 프로젝트도 확인 팝업에서 '네'를 선택하면 삭제할 수 있습니다.")
             delete_confirm = st.checkbox("선택한 프로젝트를 삭제합니다.", key=f"delete_project_confirm_{selected_project['project_id']}")
             if st.button("프로젝트 삭제", use_container_width=True, disabled=not delete_confirm):
                 try:
-                    api.delete_project(selected_project["project_id"])
-                    st.session_state.selected_project_id = None
-                    st.session_state.selected_document_id = None
-                    st.session_state.selected_analysis_id = None
-                    st.session_state.selected_analysis_version_id = None
-                    load_projects()
-                    st.success("프로젝트가 삭제되었습니다.")
-                    st.rerun()
+                    project_documents = api.list_documents(project_id=selected_project["project_id"])
+                    if project_documents:
+                        _confirm_delete_project(
+                            int(selected_project["project_id"]),
+                            selected_project.get("project_name") or "",
+                            len(project_documents),
+                        )
+                    else:
+                        api.delete_project(selected_project["project_id"])
+                        st.session_state.selected_project_id = None
+                        st.session_state.selected_document_id = None
+                        st.session_state.selected_analysis_id = None
+                        st.session_state.selected_analysis_version_id = None
+                        st.session_state.projects = None
+                        load_projects()
+                        st.success("프로젝트가 삭제되었습니다.")
+                        st.rerun()
                 except Exception as exc:
                     show_api_error(exc)
 with upload_col:
