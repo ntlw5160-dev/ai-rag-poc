@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     nara_api_key: str = ""
     nara_api_base_url: str = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService"
     nara_api_timeout_seconds: int = 15
+    nara_api_max_scan_pages: int = 30
 
     @field_validator("use_mock_llm", mode="before")
     @classmethod
