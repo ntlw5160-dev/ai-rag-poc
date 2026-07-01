@@ -377,11 +377,70 @@ with action_col:
             st.rerun()
 
 st.divider()
-st.subheader("빠른 이동")
-l1, l2, l3 = st.columns(3)
-l1.page_link(P.SCR006_ANALYSIS_RESULT, label="분석 결과", icon=":material/analytics:")
-l2.page_link(P.SCR007_ANALYSIS_HISTORY, label="분석 이력", icon=":material/history:")
+st.markdown(
+    """
+<div class="quick-nav-header">
+  <div>
+    <h3>빠른 이동</h3>
+    <p>자주 쓰는 화면으로 바로 이동하세요.</p>
+  </div>
+</div>
+    """,
+    unsafe_allow_html=True,
+)
+
+quick_links = [
+    {
+        "title": "분석 결과 보기",
+        "description": "최근 분석 결과와 요구사항, 평가 대응, 리스크를 확인합니다.",
+        "icon": "📊",
+        "page": P.SCR006_ANALYSIS_RESULT,
+        "button": "분석 결과 보기",
+        "key": "quick_nav_result_view",
+    },
+    {
+        "title": "분석 결과",
+        "description": "프로젝트와 RFP 문서를 선택해 저장된 결과를 조회합니다.",
+        "icon": "🧭",
+        "page": P.SCR006_ANALYSIS_RESULT,
+        "button": "분석 결과",
+        "key": "quick_nav_result",
+    },
+    {
+        "title": "분석 이력",
+        "description": "분석 버전, 재분석 기록, 변경 이력을 추적합니다.",
+        "icon": "🕘",
+        "page": P.SCR007_ANALYSIS_HISTORY,
+        "button": "분석 이력",
+        "key": "quick_nav_history",
+    },
+]
 if st.session_state.role == "ADMIN":
-    l3.page_link(P.SCR008_ADMIN, label="관리자 홈", icon=":material/admin_panel_settings:")
-else:
-    l3.write("")
+    quick_links.append(
+        {
+            "title": "관리자 홈",
+            "description": "사용자, 시스템, 지식 관리 메뉴로 이동합니다.",
+            "icon": "⚙️",
+            "page": P.SCR008_ADMIN,
+            "button": "관리자 홈",
+            "key": "quick_nav_admin",
+        }
+    )
+
+cols = st.columns(len(quick_links), gap="large")
+for col, item in zip(cols, quick_links):
+    with col:
+        st.markdown(
+            f"""
+<div class="quick-nav-card">
+  <div class="quick-nav-icon">{item["icon"]}</div>
+  <strong>{item["title"]}</strong>
+  <span>{item["description"]}</span>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div class="quick-nav-action">', unsafe_allow_html=True)
+        if st.button(item["button"], key=item["key"], use_container_width=True):
+            st.switch_page(item["page"])
+        st.markdown("</div>", unsafe_allow_html=True)

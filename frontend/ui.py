@@ -254,6 +254,75 @@ div[data-testid="stTabs"] button {
 div[data-testid="stTabs"] [aria-selected="true"] {
   color: #1d4ed8;
 }
+
+.quick-nav-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.4rem 0 0.9rem;
+}
+.quick-nav-header h3 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.quick-nav-header p {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+}
+.quick-nav-card {
+  min-height: 142px;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background:
+    radial-gradient(circle at top right, rgba(37, 99, 235, 0.14), transparent 10rem),
+    linear-gradient(180deg, rgba(255,255,255,0.95), rgba(248,250,252,0.95));
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.09);
+  padding: 1.1rem 1.15rem;
+  margin-bottom: 0.65rem;
+  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+.quick-nav-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.42);
+  box-shadow: 0 24px 52px rgba(15, 23, 42, 0.13);
+}
+.quick-nav-icon {
+  display: inline-flex;
+  width: 2.45rem;
+  height: 2.45rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #2563eb, #0f766e);
+  color: white;
+  font-size: 1.2rem;
+  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.22);
+}
+.quick-nav-card strong {
+  display: block;
+  margin-top: 0.8rem;
+  color: #0f172a;
+  font-size: 1.05rem;
+}
+.quick-nav-card span {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.quick-nav-action div.stButton > button {
+  min-height: 3rem;
+  border-radius: 14px;
+  font-weight: 900;
+  background: linear-gradient(180deg, #ffffff, #f8fafc);
+  border: 1px solid rgba(37, 99, 235, 0.26);
+}
+.quick-nav-action div.stButton > button:hover {
+  background: linear-gradient(180deg, #eff6ff, #dbeafe);
+  color: #1d4ed8;
+}
 </style>
         """,
         unsafe_allow_html=True,
