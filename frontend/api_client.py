@@ -90,6 +90,12 @@ class APIClient:
     def create_project(self, payload: dict) -> dict:
         return self._request("POST", "/projects", json=payload, headers=self._headers())
 
+    def update_project(self, project_id: int, payload: dict) -> dict:
+        return self._request("PATCH", f"/projects/{project_id}", json=payload, headers=self._headers())
+
+    def delete_project(self, project_id: int) -> dict:
+        return self._request("DELETE", f"/projects/{project_id}", headers=self._headers())
+
     def list_projects(self, keyword: str | None = None) -> list:
         params = {"keyword": keyword} if keyword else None
         return self._request("GET", "/projects", params=params, headers=self._headers())
@@ -158,6 +164,10 @@ class APIClient:
     def search_bids(self, **params) -> dict:
         clean_params = {key: value for key, value in params.items() if value not in (None, "")}
         return self._request("GET", "/bids/search", params=clean_params, headers=self._headers(), timeout=120)
+
+    def register_bid_rfp(self, payload: dict) -> dict:
+        return self._request("POST", "/bids/register-rfp", json=payload, headers=self._headers(), timeout=120)
+
     def run_analysis(self, document_id: int, requested_by: int, memo: str | None = None) -> dict:
         return self._request(
             "POST",

@@ -5,6 +5,7 @@ import site_setup  # noqa: F401
 import streamlit as st
 
 from api_client import api
+from navigation import P
 from ui import hero
 from utils import init_session, require_login, show_api_error
 
@@ -16,6 +17,7 @@ hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분�
 business_types = ["전체", "서비스", "물품", "공사", "외자"]
 notice_types = ["전체", "등록공고", "정정공고", "재공고"]
 
+
 def _amount(value: str | None) -> str:
     if not value:
         return ""
@@ -23,6 +25,11 @@ def _amount(value: str | None) -> str:
         return f"{int(float(value)):,}"
     except Exception:
         return str(value)
+
+
+def _safe(value: str | None) -> str:
+    return str(value or "").strip()
+
 
 with st.form("bid_search_form"):
     col1, col2 = st.columns(2)
@@ -142,3 +149,57 @@ if attachments:
             st.markdown(f"- {file_name}")
 else:
     st.info("첨부파일 링크가 응답에 포함되지 않았습니다. 원문 공고에서 확인하세요.")
+
+st.divider()
+st.subheader("RFP 분석 대상으로 등록")
+pdf_attachments = [
+    attachment
+    for attachment in attachments
+    if _safe(attachment.get("file_name")).lower().endswith(".pdf") and attachment.get("file_url")
+]
+if not pdf_attachments:
+    st.warning("등록 가능한 PDF 첨부파일이 없습니다. HWP/HWPX 파일은 현재 자동 등록 대상에서 제외합니다.")
+else:
+    pdf_labels = {attachment.get("file_name") or "첨부파일.pdf": attachment for attachment in pdf_attachments}
+    default_project_name = selected_item.get("notice_name") or "나라장터 RFP"
+    register_col, guide_col = st.columns([1.2, 0.8], gap="large")
+    with register_col:
+        selected_pdf_label = st.selectbox("등록할 PDF 첨부파일", list(pdf_labels.keys()))
+        new_project_name = st.text_input("새 프로젝트명", value=default_project_name[:120])
+        project_description = st.text_area(
+            "프로젝트 설명",
+            value=(
+                f"나라장터 공고번호: {selected_item.get('bid_notice_no') or '-'}\n"
+                f"수요기관: {selected_item.get('demand_org_name') or '-'}\n"
+                f"공고기관: {selected_item.get('notice_org_name') or '-'}"
+            ),
+            height=110,
+        )
+        if st.button("새 프로젝트 생성 후 RFP 등록", type="primary", use_container_width=True):
+            selected_attachment = pdf_labels[selected_pdf_label]
+            try:
+                registered = api.register_bid_rfp(
+                    {
+                        "project_name": new_project_name.strip(),
+                        "project_description": project_description.strip() or None,
+                        "notice_name": selected_item.get("notice_name") or selected_pdf_label,
+                        "bid_notice_no": selected_item.get("bid_notice_no"),
+                        "demand_org_name": selected_item.get("demand_org_name"),
+                        "notice_org_name": selected_item.get("notice_org_name"),
+                        "detail_url": selected_item.get("detail_url") or selected_item.get("original_url"),
+                        "attachment_file_name": selected_attachment.get("file_name"),
+                        "attachment_file_url": selected_attachment.get("file_url"),
+                    }
+                )
+                st.session_state.selected_project_id = registered["project_id"]
+                st.session_state.selected_document_id = registered["document_id"]
+                st.session_state.projects = None
+                st.session_state.analysis_status = None
+                st.session_state.selected_analysis_id = None
+                st.session_state.selected_analysis_version_id = None
+                st.success(registered["message"])
+                st.page_link(P.SCR005_MAIN, label="대시보드에서 분석 실행", icon=":material/dashboard:")
+            except Exception as exc:
+                show_api_error(exc)
+    with guide_col:
+        st.info("PDF 첨부파일을 다운로드해 새 프로젝트의 RFP 문서로 등록합니다. 등록 후 대시보드에서 qwen3 분석을 실행하세요.")

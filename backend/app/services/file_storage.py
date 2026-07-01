@@ -73,6 +73,31 @@ async def save_upload_file(upload: UploadFile) -> tuple[str, str, int]:
     return stored_name, str(dest), size
 
 
+
+
+def save_pdf_bytes(file_name: str, content: bytes) -> tuple[str, str, int]:
+    if not file_name or not file_name.lower().endswith(".pdf"):
+        raise ValueError("PDF 파일만 등록할 수 있습니다.")
+    if not content:
+        raise ValueError("파일이 비어 있습니다.")
+    if not content.startswith(b"%PDF-"):
+        raise ValueError("올바른 PDF 파일이 아닙니다.")
+    max_bytes = _max_upload_bytes()
+    if len(content) > max_bytes:
+        raise ValueError(f"파일 크기는 {settings.max_upload_mb}MB를 초과할 수 없습니다.")
+
+    upload_dir = ensure_upload_dir()
+    stored_name = f"{uuid.uuid4().hex}.pdf"
+    dest = upload_dir / stored_name
+    try:
+        with open(dest, "wb") as f:
+            f.write(content)
+    except Exception:
+        if dest.exists():
+            dest.unlink()
+        raise
+    return stored_name, str(dest), len(content)
+
 def delete_file(file_path: str) -> None:
     target = _safe_upload_path(file_path)
     if os.path.exists(target):

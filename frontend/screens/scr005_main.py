@@ -50,6 +50,20 @@ except Exception as exc:
 
 st.divider()
 
+
+def _normalize_project_name(name: str | None) -> str:
+    return " ".join((name or "").split()).strip()
+
+
+def _project_name_exists(projects: list[dict], name: str, exclude_project_id: int | None = None) -> bool:
+    normalized = _normalize_project_name(name)
+    return any(
+        _normalize_project_name(project.get("project_name")) == normalized
+        and project.get("project_id") != exclude_project_id
+        for project in projects
+    )
+
+
 project_col, upload_col = st.columns([0.95, 1.05], gap="large")
 
 with project_col:
@@ -71,20 +85,24 @@ with project_col:
 
     if not projects:
         st.caption("문서를 업로드하기 전에 프로젝트를 생성하세요.")
-        with st.form("new_project"):
+        with st.form("new_project_empty"):
             pname = st.text_input("프로젝트명", value="RFP 분석 PoC")
             pdesc = st.text_input("설명", value="qwen3 기반 RFP 분석")
             if st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True):
-                try:
-                    p = api.create_project(
-                        {"project_name": pname, "description": pdesc, "created_by": st.session_state.user_id}
-                    )
-                    st.session_state.selected_project_id = p["project_id"]
-                    st.session_state.projects = [p]
-                    st.success(f"프로젝트가 생성되었습니다. ID: {p['project_id']}")
-                    st.rerun()
-                except Exception as exc:
-                    show_api_error(exc)
+                pname = _normalize_project_name(pname)
+                if not pname:
+                    st.error("프로젝트명을 입력하세요.")
+                else:
+                    try:
+                        p = api.create_project(
+                            {"project_name": pname, "description": pdesc.strip() or None, "created_by": st.session_state.user_id}
+                        )
+                        st.session_state.selected_project_id = p["project_id"]
+                        st.session_state.projects = [p]
+                        st.success(f"프로젝트가 생성되었습니다. ID: {p['project_id']}")
+                        st.rerun()
+                    except Exception as exc:
+                        show_api_error(exc)
     else:
         labels = {f"{p['project_id']} - {p['project_name']}": p["project_id"] for p in projects}
         default_key = next(
@@ -93,19 +111,26 @@ with project_col:
         )
         selected = st.selectbox("프로젝트 선택", list(labels.keys()), index=list(labels.keys()).index(default_key))
         st.session_state.selected_project_id = labels[selected]
+        selected_project = next(
+            (project for project in projects if project["project_id"] == st.session_state.selected_project_id),
+            projects[0],
+        )
 
         with st.expander("새 프로젝트 생성"):
             with st.form("new_project"):
                 pname = st.text_input("프로젝트명", placeholder="예: 교육청 네트워크 사업")
                 pdesc = st.text_input("설명", placeholder="프로젝트 설명")
                 if st.form_submit_button("프로젝트 생성", type="primary", use_container_width=True):
-                    if not pname.strip():
+                    pname = _normalize_project_name(pname)
+                    if not pname:
                         st.error("프로젝트명을 입력하세요.")
+                    elif _project_name_exists(projects, pname):
+                        st.error("이미 같은 프로젝트명이 있습니다.")
                     else:
                         try:
                             p = api.create_project(
                                 {
-                                    "project_name": pname.strip(),
+                                    "project_name": pname,
                                     "description": pdesc.strip() or None,
                                     "created_by": st.session_state.user_id,
                                 }
@@ -117,6 +142,42 @@ with project_col:
                         except Exception as exc:
                             show_api_error(exc)
 
+        with st.expander("선택 프로젝트 수정/삭제"):
+            with st.form("edit_project"):
+                edit_name = st.text_input("프로젝트명 수정", value=selected_project.get("project_name") or "")
+                edit_desc = st.text_input("설명 수정", value=selected_project.get("description") or "")
+                if st.form_submit_button("프로젝트 수정", type="primary", use_container_width=True):
+                    edit_name = _normalize_project_name(edit_name)
+                    if not edit_name:
+                        st.error("프로젝트명을 입력하세요.")
+                    elif _project_name_exists(projects, edit_name, exclude_project_id=selected_project["project_id"]):
+                        st.error("이미 같은 프로젝트명이 있습니다.")
+                    else:
+                        try:
+                            api.update_project(
+                                selected_project["project_id"],
+                                {"project_name": edit_name, "description": edit_desc.strip() or None},
+                            )
+                            load_projects()
+                            st.success("프로젝트가 수정되었습니다.")
+                            st.rerun()
+                        except Exception as exc:
+                            show_api_error(exc)
+
+            st.warning("삭제는 등록된 문서가 없는 프로젝트만 가능합니다.")
+            delete_confirm = st.checkbox("선택한 프로젝트를 삭제합니다.", key=f"delete_project_confirm_{selected_project['project_id']}")
+            if st.button("프로젝트 삭제", use_container_width=True, disabled=not delete_confirm):
+                try:
+                    api.delete_project(selected_project["project_id"])
+                    st.session_state.selected_project_id = None
+                    st.session_state.selected_document_id = None
+                    st.session_state.selected_analysis_id = None
+                    st.session_state.selected_analysis_version_id = None
+                    load_projects()
+                    st.success("프로젝트가 삭제되었습니다.")
+                    st.rerun()
+                except Exception as exc:
+                    show_api_error(exc)
 with upload_col:
     st.subheader("RFP PDF 업로드")
     project_id = st.session_state.get("selected_project_id")

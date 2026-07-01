@@ -433,3 +433,23 @@ class BidSearchResponse(BaseModel):
     filtered_count: int
     items: list[BidNoticeOut]
     errors: list[str] = Field(default_factory=list)
+
+
+class BidRfpRegisterRequest(BaseModel):
+    project_name: str
+    project_description: str | None = None
+    notice_name: str
+    bid_notice_no: str | None = None
+    demand_org_name: str | None = None
+    notice_org_name: str | None = None
+    detail_url: str | None = None
+    attachment_file_name: str
+    attachment_file_url: str
+
+
+class BidRfpRegisterResponse(BaseModel):
+    project_id: int
+    project_name: str
+    document_id: int
+    document_title: str
+    message: str

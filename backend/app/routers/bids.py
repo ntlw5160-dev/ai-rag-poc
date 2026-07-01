@@ -1,12 +1,33 @@
 from datetime import date
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
-from app.schemas import BidSearchResponse
+from app.database import get_db
+from app.models import Document, DocumentType, Project
+from app.schemas import BidRfpRegisterRequest, BidRfpRegisterResponse, BidSearchResponse
+from app.services.file_storage import delete_file, save_pdf_bytes
 from app.services.nara_bid_service import BID_OPERATION_BY_TYPE, search_bid_notices
 
 router = APIRouter(prefix="/bids", tags=["bids"])
+
+
+def _normalize_project_name(name: str) -> str:
+    return " ".join((name or "").split()).strip()
+
+
+def _download_pdf(url: str) -> bytes:
+    try:
+        response = httpx.get(url, timeout=60, follow_redirects=True, headers={"User-Agent": "RFP-Analysis-System/1.0"})
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise ValueError(f"첨부파일 다운로드에 실패했습니다: {exc}") from exc
+    content = response.content
+    if not content.startswith(b"%PDF-"):
+        raise ValueError("선택한 첨부파일이 PDF가 아니거나 다운로드 응답이 PDF가 아닙니다.")
+    return content
 
 
 @router.get("/search", response_model=BidSearchResponse)
@@ -36,3 +57,72 @@ def search_bids(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/register-rfp", response_model=BidRfpRegisterResponse)
+def register_bid_rfp(payload: BidRfpRegisterRequest, current: CurrentUser, db: Session = Depends(get_db)):
+    project_name = _normalize_project_name(payload.project_name)
+    if not project_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="프로젝트명을 입력하세요.")
+    duplicate = db.query(Project).filter(Project.project_name == project_name).first()
+    if duplicate is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="이미 같은 프로젝트명이 있습니다.")
+    if db.get(DocumentType, "RFP") is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="RFP 문서 유형 코드가 없습니다.")
+    file_name = (payload.attachment_file_name or "").strip()
+    if not file_name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PDF 첨부파일만 RFP 분석 대상으로 등록할 수 있습니다.")
+
+    stored_name = None
+    file_path = None
+    try:
+        content = _download_pdf(payload.attachment_file_url)
+        stored_name, file_path, file_size = save_pdf_bytes(file_name, content)
+        description_parts = [
+            "나라장터 입찰공고에서 등록",
+            f"공고번호: {payload.bid_notice_no or '-'}",
+            f"수요기관: {payload.demand_org_name or '-'}",
+            f"공고기관: {payload.notice_org_name or '-'}",
+            f"원문: {payload.detail_url or '-'}",
+        ]
+        project = Project(
+            project_name=project_name,
+            description=payload.project_description or "\n".join(description_parts),
+            created_by=current.user_id,
+        )
+        db.add(project)
+        db.flush()
+        document_title = payload.notice_name or file_name
+        document = Document(
+            document_type_code="RFP",
+            project_id=project.project_id,
+            title=document_title[:300],
+            original_file_name=file_name[:255],
+            stored_file_name=stored_name,
+            file_path=file_path,
+            file_size=file_size,
+            uploader_id=current.user_id,
+            description="\n".join(description_parts),
+        )
+        db.add(document)
+        db.commit()
+        db.refresh(project)
+        db.refresh(document)
+    except ValueError as exc:
+        db.rollback()
+        if file_path:
+            delete_file(file_path)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception:
+        db.rollback()
+        if file_path:
+            delete_file(file_path)
+        raise
+
+    return BidRfpRegisterResponse(
+        project_id=project.project_id,
+        project_name=project.project_name,
+        document_id=document.document_id,
+        document_title=document.title,
+        message="입찰공고 PDF가 새 프로젝트의 RFP 문서로 등록되었습니다.",
+    )
