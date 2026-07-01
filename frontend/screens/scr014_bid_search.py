@@ -111,23 +111,41 @@ for item in items:
         }
     )
 
-st.dataframe(
+st.caption("표에서 공고번호, 공고명, 수요기관 등 어느 셀이든 클릭하면 해당 공고의 상세조회가 아래에 표시됩니다.")
+table_event = st.dataframe(
     rows,
     use_container_width=True,
     hide_index=True,
     column_config={"상세 링크": st.column_config.LinkColumn("상세 링크", display_text="나라장터")},
+    on_select="rerun",
+    selection_mode="single-row",
+    key="bid_search_result_table",
 )
 
-labels = {
-    f"{item.get('bid_notice_no')} · {item.get('notice_name')}": item.get("notice_id")
-    for item in items
-}
-selected_label = st.selectbox("상세 조회", list(labels.keys()))
-selected_id = labels[selected_label]
+selected_rows: list[int] = []
+try:
+    selected_rows = list(table_event.selection.rows)
+except Exception:
+    try:
+        selected_rows = list((table_event.get("selection") or {}).get("rows") or [])
+    except Exception:
+        selected_rows = []
+
+current_notice_ids = {item.get("notice_id") for item in items}
+if selected_rows:
+    selected_index = selected_rows[0]
+    if 0 <= selected_index < len(items):
+        st.session_state.selected_bid_notice_id = items[selected_index].get("notice_id")
+
+if st.session_state.get("selected_bid_notice_id") not in current_notice_ids:
+    st.session_state.selected_bid_notice_id = items[0].get("notice_id")
+
+selected_id = st.session_state.selected_bid_notice_id
 selected_item = next((item for item in items if item.get("notice_id") == selected_id), items[0])
 
 st.divider()
-st.subheader("공고 상세")
+st.subheader("상세 조회")
+st.caption(f"{selected_item.get('bid_notice_no')} · {selected_item.get('notice_name')}")
 info_cols = st.columns(3)
 info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
 info_cols[1].metric("공고상태", selected_item.get("notice_status") or "-")
