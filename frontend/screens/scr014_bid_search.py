@@ -1,0 +1,144 @@
+from datetime import date, timedelta
+
+import site_setup  # noqa: F401
+
+import streamlit as st
+
+from api_client import api
+from ui import hero
+from utils import init_session, require_login, show_api_error
+
+init_session()
+require_login()
+
+hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분석 후보를 확인합니다.")
+
+business_types = ["서비스", "물품", "공사", "외자", "전체"]
+notice_types = ["전체", "등록공고", "정정공고", "재공고"]
+
+def _amount(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return f"{int(float(value)):,}"
+    except Exception:
+        return str(value)
+
+with st.form("bid_search_form"):
+    col1, col2 = st.columns(2)
+    with col1:
+        keyword = st.text_input("검색 키워드", placeholder="공고명을 입력하세요")
+        start_date = st.date_input("공고 시작일", value=date.today() - timedelta(days=7))
+        business_type = st.selectbox("업무구분", business_types, index=0)
+        page_no = st.number_input("페이지 번호", min_value=1, value=1, step=1)
+    with col2:
+        demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
+        end_date = st.date_input("공고 종료일", value=date.today())
+        notice_type = st.selectbox("공고유형", notice_types, index=0)
+        num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=20, step=5)
+    submitted = st.form_submit_button("검색", type="primary", use_container_width=True)
+
+if submitted:
+    try:
+        st.session_state.bid_search_result = api.search_bids(
+            keyword=keyword.strip(),
+            demand_org_name=demand_org_name.strip(),
+            start_date=start_date.isoformat(),
+            end_date=end_date.isoformat(),
+            business_type=business_type,
+            notice_type=None if notice_type == "전체" else notice_type,
+            page_no=int(page_no),
+            num_of_rows=int(num_of_rows),
+        )
+        st.session_state.selected_bid_notice_id = None
+    except Exception as exc:
+        show_api_error(exc)
+
+result = st.session_state.get("bid_search_result")
+if not result:
+    st.info("검색 조건을 입력한 뒤 나라장터 입찰공고를 조회하세요.")
+    st.stop()
+
+if result.get("errors"):
+    for message in result["errors"]:
+        st.warning(message)
+
+items = result.get("items") or []
+st.caption(
+    f"API 전체 {result.get('api_total_count', 0):,}건 중 현재 조회 범위에서 {result.get('filtered_count', 0):,}건이 검색되었습니다."
+)
+
+if not items:
+    st.warning("검색 결과가 없습니다. 기간, 업무구분, 키워드를 조정하세요.")
+    st.stop()
+
+rows = []
+for item in items:
+    rows.append(
+        {
+            "입찰공고번호": item.get("bid_notice_no"),
+            "공고명": item.get("notice_name"),
+            "수요기관": item.get("demand_org_name"),
+            "공고기관": item.get("notice_org_name"),
+            "공고일자": item.get("notice_date"),
+            "입찰마감일시": item.get("bid_close_datetime"),
+            "공고상태": item.get("notice_status"),
+            "업무구분": item.get("business_type"),
+            "예산/추정가격": _amount(item.get("budget_amount") or item.get("estimated_price")),
+            "상세 링크": item.get("detail_url"),
+        }
+    )
+
+st.dataframe(
+    rows,
+    use_container_width=True,
+    hide_index=True,
+    column_config={"상세 링크": st.column_config.LinkColumn("상세 링크", display_text="나라장터")},
+)
+
+labels = {
+    f"{item.get('bid_notice_no')} · {item.get('notice_name')}": item.get("notice_id")
+    for item in items
+}
+selected_label = st.selectbox("상세 조회", list(labels.keys()))
+selected_id = labels[selected_label]
+selected_item = next((item for item in items if item.get("notice_id") == selected_id), items[0])
+
+st.divider()
+st.subheader("공고 상세")
+info_cols = st.columns(3)
+info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
+info_cols[1].metric("공고상태", selected_item.get("notice_status") or "-")
+info_cols[2].metric("예산/추정가격", _amount(selected_item.get("budget_amount") or selected_item.get("estimated_price")) or "-")
+
+detail_rows = [
+    {"항목": "공고명", "내용": selected_item.get("notice_name")},
+    {"항목": "공고번호", "내용": f"{selected_item.get('bid_notice_no')} - {selected_item.get('bid_notice_ord')}"},
+    {"항목": "수요기관", "내용": selected_item.get("demand_org_name")},
+    {"항목": "공고기관", "내용": selected_item.get("notice_org_name")},
+    {"항목": "계약방법", "내용": selected_item.get("contract_method")},
+    {"항목": "낙찰자결정방법", "내용": selected_item.get("award_method")},
+    {"항목": "입찰방식", "내용": selected_item.get("bid_method")},
+    {"항목": "공고일자", "내용": selected_item.get("notice_date")},
+    {"항목": "마감일자", "내용": selected_item.get("bid_close_datetime")},
+]
+st.dataframe(detail_rows, use_container_width=True, hide_index=True)
+
+link_cols = st.columns(2)
+if selected_item.get("detail_url"):
+    link_cols[0].link_button("원문 공고 열기", selected_item["detail_url"], use_container_width=True)
+if selected_item.get("original_url"):
+    link_cols[1].link_button("상세 링크 열기", selected_item["original_url"], use_container_width=True)
+
+attachments = selected_item.get("attachments") or []
+st.subheader("첨부파일/RFP 링크")
+if attachments:
+    for attachment in attachments:
+        file_name = attachment.get("file_name") or "첨부파일"
+        file_url = attachment.get("file_url")
+        if file_url:
+            st.markdown(f"- [{file_name}]({file_url})")
+        else:
+            st.markdown(f"- {file_name}")
+else:
+    st.info("첨부파일 링크가 응답에 포함되지 않았습니다. 원문 공고에서 확인하세요.")

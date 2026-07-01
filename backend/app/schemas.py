@@ -397,3 +397,39 @@ class PromptUpdate(BaseModel):
     prompt_title: str | None = None
     prompt_content: str
     is_active: bool | None = True
+
+
+class BidNoticeAttachmentOut(BaseModel):
+    file_name: str
+    file_url: str
+
+
+class BidNoticeOut(BaseModel):
+    notice_id: str
+    business_type: str
+    bid_notice_no: str
+    bid_notice_ord: str
+    notice_name: str
+    demand_org_name: str | None = None
+    notice_org_name: str | None = None
+    notice_date: str | None = None
+    bid_close_datetime: str | None = None
+    notice_status: str | None = None
+    contract_method: str | None = None
+    award_method: str | None = None
+    bid_method: str | None = None
+    budget_amount: str | None = None
+    estimated_price: str | None = None
+    detail_url: str | None = None
+    original_url: str | None = None
+    attachments: list[BidNoticeAttachmentOut] = Field(default_factory=list)
+    raw: dict = Field(default_factory=dict)
+
+
+class BidSearchResponse(BaseModel):
+    page_no: int
+    num_of_rows: int
+    api_total_count: int
+    filtered_count: int
+    items: list[BidNoticeOut]
+    errors: list[str] = Field(default_factory=list)

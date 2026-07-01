@@ -154,6 +154,10 @@ class APIClient:
     def list_project_knowledge_cards(self, **params) -> list:
         return self._request("GET", "/knowledge/cards", params=params, headers=self._headers())
 
+
+    def search_bids(self, **params) -> dict:
+        clean_params = {key: value for key, value in params.items() if value not in (None, "")}
+        return self._request("GET", "/bids/search", params=clean_params, headers=self._headers(), timeout=30)
     def run_analysis(self, document_id: int, requested_by: int, memo: str | None = None) -> dict:
         return self._request(
             "POST",

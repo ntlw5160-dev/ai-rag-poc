@@ -24,6 +24,7 @@ class P:
     SCR010_ADMIN_USER_EDIT = "screens/scr010_admin_user_edit.py"
     SCR011_KNOWLEDGE = "screens/scr011_knowledge.py"
     SCR012_KNOWLEDGE_DETAIL = "screens/scr012_knowledge_detail.py"
+    SCR014_BID_SEARCH = "screens/scr014_bid_search.py"
 
 
 def page_link(path: str, **kwargs):
@@ -44,6 +45,7 @@ def build_navigation() -> dict[str, list[st.Page]]:
             st.Page(P.SCR005_MAIN, title="대시보드", icon=":material/dashboard:"),
             st.Page(P.SCR006_ANALYSIS_RESULT, title="분석 결과", icon=":material/analytics:"),
             st.Page(P.SCR007_ANALYSIS_HISTORY, title="분석 이력", icon=":material/history:"),
+            st.Page(P.SCR014_BID_SEARCH, title="입찰공고 검색", icon=":material/travel_explore:"),
             st.Page(P.SCR004_PROFILE, title="내 정보", icon=":material/account_circle:"),
         ],
     }

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     knowledge_context_max_chars: int = 4000
     cross_project_knowledge_enabled: bool = True
     use_mock_llm: bool = False
+    nara_api_key: str = ""
+    nara_api_base_url: str = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService"
+    nara_api_timeout_seconds: int = 15
 
     @field_validator("use_mock_llm", mode="before")
     @classmethod
