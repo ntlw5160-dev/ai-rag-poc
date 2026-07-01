@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 import math
 import os
@@ -84,6 +85,69 @@ def _sort_notice_key(notice: dict[str, Any]) -> str:
     return notice.get("notice_date") or ""
 
 
+def _base_params(api_key: str, start_date: date | None, end_date: date | None, page_no: int, rows: int) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "serviceKey": api_key,
+        "pageNo": page_no,
+        "numOfRows": rows,
+        "type": "json",
+        "inqryDiv": "1",
+    }
+    begin = _date_param(start_date, "0000")
+    end = _date_param(end_date, "2359")
+    if begin:
+        params["inqryBgnDt"] = begin
+    if end:
+        params["inqryEndDt"] = end
+    return params
+
+
+def _fetch_bid_page(
+    api_key: str,
+    item_type: str,
+    operation: str,
+    page_no: int,
+    rows: int,
+    start_date: date | None,
+    end_date: date | None,
+) -> dict[str, Any]:
+    url = f"{settings.nara_api_base_url.rstrip('/')}/{operation}"
+    params = _base_params(api_key, start_date, end_date, page_no, rows)
+    response = httpx.get(url, params=params, timeout=settings.nara_api_timeout_seconds)
+    response.raise_for_status()
+    payload = response.json()
+    header = payload.get("response", {}).get("header", {})
+    if header.get("resultCode") not in (None, "00"):
+        raise ValueError(str(header.get("resultMsg") or header.get("resultCode")))
+    body = payload.get("response", {}).get("body", {})
+    return {
+        "item_type": item_type,
+        "page_no": page_no,
+        "total_count": int(body.get("totalCount") or 0),
+        "items": body.get("items") or [],
+    }
+
+
+def _collect_matching_notices(
+    pages: list[dict[str, Any]],
+    keyword: str | None,
+    demand_org_name: str | None,
+    notice_type: str | None,
+) -> list[dict[str, Any]]:
+    matches: list[dict[str, Any]] = []
+    seen_notice_ids: set[str] = set()
+    for page in pages:
+        item_type = page["item_type"]
+        for raw_item in page.get("items") or []:
+            notice = normalize_bid_notice(raw_item, item_type)
+            if notice["notice_id"] in seen_notice_ids:
+                continue
+            if _matches_filter(notice, keyword, demand_org_name, notice_type):
+                seen_notice_ids.add(notice["notice_id"])
+                matches.append(notice)
+    return matches
+
+
 def search_bid_notices(
     *,
     keyword: str | None = None,
@@ -100,64 +164,51 @@ def search_bid_notices(
         raise ValueError("NARA_API_KEY 또는 PUBLIC_DATA_API_KEY를 backend/.env에 설정하세요.")
 
     selected_types = list(BID_OPERATION_BY_TYPE) if not business_type or business_type == "전체" else [business_type]
-    all_matches: list[dict[str, Any]] = []
-    seen_notice_ids: set[str] = set()
-    api_total_count = 0
-    scanned_pages = 0
-    errors: list[str] = []
     api_rows = 100
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
+    max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
+    errors: list[str] = []
+    api_total_count = 0
+    fetched_pages: list[dict[str, Any]] = []
 
-    for item_type in selected_types:
-        operation = BID_OPERATION_BY_TYPE.get(item_type)
-        if operation is None:
-            continue
-        url = f"{settings.nara_api_base_url.rstrip('/')}/{operation}"
-        type_total_count = 0
-        for api_page in range(1, max_scan_pages + 1):
-            params = {
-                "serviceKey": api_key,
-                "pageNo": api_page,
-                "numOfRows": api_rows,
-                "type": "json",
-                "inqryDiv": "1",
-            }
-            begin = _date_param(start_date, "0000")
-            end = _date_param(end_date, "2359")
-            if begin:
-                params["inqryBgnDt"] = begin
-            if end:
-                params["inqryEndDt"] = end
+    first_page_jobs = [
+        (item_type, operation, 1)
+        for item_type in selected_types
+        if (operation := BID_OPERATION_BY_TYPE.get(item_type)) is not None
+    ]
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_map = {
+            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, start_date, end_date): (item_type, api_page)
+            for item_type, operation, api_page in first_page_jobs
+        }
+        remaining_jobs: list[tuple[str, str, int]] = []
+        for future in as_completed(future_map):
+            item_type, api_page = future_map[future]
             try:
-                response = httpx.get(url, params=params, timeout=settings.nara_api_timeout_seconds)
-                response.raise_for_status()
-                payload = response.json()
-                header = payload.get("response", {}).get("header", {})
-                if header.get("resultCode") not in (None, "00"):
-                    errors.append(f"{item_type}: {header.get('resultMsg') or header.get('resultCode')}")
-                    break
-                body = payload.get("response", {}).get("body", {})
-                if api_page == 1:
-                    type_total_count = int(body.get("totalCount") or 0)
-                    api_total_count += type_total_count
-                raw_items = body.get("items") or []
-                if not raw_items:
-                    break
-                scanned_pages += 1
-                for raw_item in raw_items:
-                    notice = normalize_bid_notice(raw_item, item_type)
-                    if notice["notice_id"] in seen_notice_ids:
-                        continue
-                    if _matches_filter(notice, keyword, demand_org_name, notice_type):
-                        seen_notice_ids.add(notice["notice_id"])
-                        all_matches.append(notice)
-                total_pages = max(math.ceil(type_total_count / api_rows), 1) if type_total_count else api_page
-                if api_page >= total_pages:
-                    break
+                page = future.result()
+                fetched_pages.append(page)
+                total_count = int(page.get("total_count") or 0)
+                api_total_count += total_count
+                operation = BID_OPERATION_BY_TYPE[item_type]
+                total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
+                for next_page in range(2, min(total_pages, max_scan_pages) + 1):
+                    remaining_jobs.append((item_type, operation, next_page))
             except Exception as exc:
                 errors.append(f"{item_type}: {exc}")
-                break
 
+        future_map = {
+            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, start_date, end_date): (item_type, api_page)
+            for item_type, operation, api_page in remaining_jobs
+        }
+        for future in as_completed(future_map):
+            item_type, api_page = future_map[future]
+            try:
+                fetched_pages.append(future.result())
+            except Exception as exc:
+                errors.append(f"{item_type} {api_page}페이지: {exc}")
+
+    all_matches = _collect_matching_notices(fetched_pages, keyword, demand_org_name, notice_type)
     all_matches.sort(key=_sort_notice_key, reverse=True)
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
@@ -165,7 +216,7 @@ def search_bid_notices(
 
     if len(all_matches) == 0 and api_total_count > 0 and any([_text(keyword), _text(demand_org_name), _text(notice_type)]):
         errors.append(
-            f"조회된 원본 {scanned_pages}페이지 안에서 조건과 일치하는 공고가 없습니다. 검색 기간을 줄이거나 NARA_API_MAX_SCAN_PAGES 값을 늘려보세요."
+            f"조회된 원본 {len(fetched_pages)}페이지 안에서 조건과 일치하는 공고가 없습니다. 검색 기간을 줄이거나 NARA_API_MAX_SCAN_PAGES 값을 늘려보세요."
         )
 
     return {
