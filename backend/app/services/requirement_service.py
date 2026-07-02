@@ -36,6 +36,11 @@ _FIELD_BOUNDARY = (
 )
 
 CATEGORY_NAMES = {
+    "ECR": "시스템요구사항(장비)",
+    "FUN": "기능요구사항",
+    "INT": "인터페이스요구사항",
+    "DAR": "데이터요구사항",
+    "TER": "테스트요구사항",
     "SFR": "기능 요구사항",
     "PER": "성능 요구사항",
     "SIR": "인터페이스 요구사항",
@@ -161,6 +166,124 @@ def _normalize_category(raw_category: str, code: str) -> str:
     """
     fallback = _category_from_code(code)
     return fallback
+
+
+def _extract_requirement_summary_rows(pages: list[tuple[int, str]]) -> list[dict]:
+    """Read the RFP's own requirement summary table.
+
+    Many RFPs define their requirement taxonomy in a "요구사항 총괄표" table.
+    That table is more authoritative for category totals than ad-hoc code
+    matches found later in product names or prose.
+    """
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for page_no, text in pages:
+        if not re.search(r"\(\s*[^()\-\d]{1,40}\s*-\s*[A-Z]{2,5}\s*\)", text):
+            continue
+        compact = _clean(text)
+        summary_positions = [pos for pos in (compact.find("요구사항 총괄표"), compact.find("요구사항")) if pos >= 0]
+        window_start = min(summary_positions) if summary_positions else 0
+        window = compact[window_start : window_start + 6000] if window_start >= 0 else compact[:6000]
+        header_pattern = re.compile(
+            r"\(\s*(?P<korean>[^()\-\d]{1,40})\s*-\s*(?P<code>[A-Z]{2,5})\s*\)",
+            re.DOTALL,
+        )
+        headers = list(header_pattern.finditer(window))
+        for index, match in enumerate(headers):
+            code = match.group("code").upper()
+            if code in seen:
+                continue
+            end = headers[index + 1].start() if index + 1 < len(headers) else len(window)
+            segment = window[match.end() : end]
+            if index + 1 == len(headers):
+                total_match = re.search(r"합\s*계", segment)
+                if total_match:
+                    segment = segment[: total_match.start()]
+            counts = [int(value) for value in re.findall(r"\b\d{1,3}\b", segment)]
+            if not counts:
+                continue
+            count = counts[0] if index + 1 == len(headers) else counts[-1]
+            description = _clean(re.sub(r"\b\d{1,3}\b\s*$", "", segment))
+            description = re.sub(r"\s*\|\s*", " ", description)
+            prefix = window[max(0, match.start() - 50) : match.start()]
+            label_match = re.search(r"([가-힣A-Za-z\s]{2,40}(?:요구사항|제약사항))\s*$", prefix)
+            label = _clean(label_match.group(1)) if label_match else f"{_clean(match.group('korean'))} 요구사항"
+            label = re.sub(r"^(?:요구사항\s*구분|요구사항\s*설명|개수)\s*", "", label).strip()
+            rows.append(
+                {
+                    "code": code,
+                    "label": label,
+                    "korean": _clean(match.group("korean")),
+                    "description": description[:1000],
+                    "count": count,
+                    "page_no": page_no,
+                }
+            )
+            seen.add(code)
+    return rows
+
+
+def _allowed_summary_codes(summary_rows: list[dict]) -> set[str]:
+    return {row["code"] for row in summary_rows if row.get("code")}
+
+
+def _filter_to_summary_categories(requirements: list[dict], summary_rows: list[dict]) -> list[dict]:
+    allowed = _allowed_summary_codes(summary_rows)
+    if not allowed:
+        return requirements
+    return [
+        item
+        for item in requirements
+        if _category_from_code(item.get("requirement_code", "")) in allowed
+    ]
+
+
+def _backfill_summary_placeholders(requirements: list[dict], summary_rows: list[dict]) -> list[dict]:
+    """Keep summary counts honest without inventing detailed requirement text."""
+    if not summary_rows:
+        return requirements
+
+    existing_codes = {item["requirement_code"] for item in requirements}
+    by_category: dict[str, int] = {}
+    for item in requirements:
+        category = _category_from_code(item["requirement_code"])
+        by_category[category] = by_category.get(category, 0) + 1
+
+    output = list(requirements)
+    for row in summary_rows:
+        category = row["code"]
+        missing = max(0, int(row["count"]) - by_category.get(category, 0))
+        if missing <= 0:
+            continue
+        next_no = 1
+        for _ in range(missing):
+            while f"{category}-{next_no:03d}" in existing_codes:
+                next_no += 1
+            code = f"{category}-{next_no:03d}"
+            existing_codes.add(code)
+            output.append(
+                {
+                    "requirement_code": code,
+                    "requirement_category": category,
+                    "category_name": row.get("label") or CATEGORY_NAMES.get(category, category),
+                    "requirement_name": "총괄표 기준 상세 미추출 요구사항",
+                    "requirement_definition": row.get("description") or "",
+                    "requirement_text": (
+                        "원문 요구사항 총괄표에는 이 분류의 요구사항이 "
+                        f"{row['count']}개로 명시되어 있으나, PDF 상세표 텍스트 추출에서 "
+                        "개별 요구사항 ID/세부내용을 안정적으로 복원하지 못했습니다. "
+                        "랜덤 본문을 요구사항으로 표시하지 않기 위해 보정 항목으로 표시합니다."
+                    ),
+                    "mandatory_conditions": [],
+                    "source_page_start": row.get("page_no") or 1,
+                    "source_page_end": row.get("page_no") or 1,
+                    "source_anchor": f"PDF p.{row.get('page_no') or 1}",
+                    "source_excerpt": row.get("description") or "",
+                    "_from_requirement_summary": True,
+                }
+            )
+            next_no += 1
+    return output
 
 
 def _extract_requirement_list_candidates(pages: list[tuple[int, str]]) -> list[dict]:
@@ -295,12 +418,22 @@ def _split_definition_and_detail(body: str) -> tuple[str, str]:
 def extract_rfp_requirements(file_path: str) -> list[dict]:
     """Extract requirement records from Korean and English-style RFP layouts."""
     pages = extract_pdf_text(file_path)
+    summary_rows = _extract_requirement_summary_rows(pages)
+    allowed_codes = _allowed_summary_codes(summary_rows)
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
+    if allowed_codes:
+        matches = [
+            match
+            for match in matches
+            if _category_from_code(re.sub(r"\s*-\s*", "-", match.group("code").upper())) in allowed_codes
+        ]
     if not matches:
         code_matches = list(REQUIREMENT_CODE.finditer(source))
         detail_matches = []
         for index, match in enumerate(code_matches):
+            if allowed_codes and _category_from_code(re.sub(r"\s*-\s*", "-", match.group("code").upper())) not in allowed_codes:
+                continue
             end = code_matches[index + 1].start() if index + 1 < len(code_matches) else len(source)
             body = source[match.start() : end]
             if _looks_like_requirement_detail(body):
@@ -347,12 +480,15 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         )
     if not requirements:
         requirements = _extract_fallback_requirements(pages)
+    requirements = _filter_to_summary_categories(requirements, summary_rows)
     if requirements:
         existing_codes = {item["requirement_code"] for item in requirements}
         for candidate in _extract_requirement_list_candidates(pages):
             if candidate["requirement_code"] not in existing_codes:
                 requirements.append(candidate)
                 existing_codes.add(candidate["requirement_code"])
+    requirements = _filter_to_summary_categories(requirements, summary_rows)
+    requirements = _backfill_summary_placeholders(requirements, summary_rows)
     return _deduplicate_requirements(requirements)
 
 
