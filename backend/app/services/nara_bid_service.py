@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date
+from datetime import date, timedelta
 import math
 import os
 from typing import Any
@@ -102,6 +102,26 @@ def _base_params(api_key: str, start_date: date | None, end_date: date | None, p
     return params
 
 
+def _date_windows(start_date: date | None, end_date: date | None, *, max_days: int = 31) -> list[tuple[date | None, date | None]]:
+    """Split long Nara date ranges into stable API-sized windows.
+
+    The Nara bid API can return incomplete/empty results for wide ranges with
+    broad keywords.  Querying smaller non-overlapping windows and merging the
+    results makes "2026-05-01~2026-07-02" include the same notices that appear
+    in "2026-06-25~2026-07-02".
+    """
+    if start_date is None or end_date is None or start_date > end_date:
+        return [(start_date, end_date)]
+
+    windows: list[tuple[date | None, date | None]] = []
+    cursor = start_date
+    while cursor <= end_date:
+        window_end = min(cursor + timedelta(days=max_days - 1), end_date)
+        windows.append((cursor, window_end))
+        cursor = window_end + timedelta(days=1)
+    return windows
+
+
 def _fetch_bid_page(
     api_key: str,
     item_type: str,
@@ -171,20 +191,27 @@ def search_bid_notices(
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
 
+    date_windows = _date_windows(start_date, end_date)
     first_page_jobs = [
-        (item_type, operation, 1)
+        (item_type, operation, 1, window_start, window_end)
         for item_type in selected_types
+        for window_start, window_end in date_windows
         if (operation := BID_OPERATION_BY_TYPE.get(item_type)) is not None
     ]
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_map = {
-            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, start_date, end_date): (item_type, api_page)
-            for item_type, operation, api_page in first_page_jobs
+            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, window_start, window_end): (
+                item_type,
+                api_page,
+                window_start,
+                window_end,
+            )
+            for item_type, operation, api_page, window_start, window_end in first_page_jobs
         }
-        remaining_jobs: list[tuple[str, str, int]] = []
+        remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
         for future in as_completed(future_map):
-            item_type, api_page = future_map[future]
+            item_type, api_page, window_start, window_end = future_map[future]
             try:
                 page = future.result()
                 fetched_pages.append(page)
@@ -193,20 +220,27 @@ def search_bid_notices(
                 operation = BID_OPERATION_BY_TYPE[item_type]
                 total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
                 for next_page in range(2, min(total_pages, max_scan_pages) + 1):
-                    remaining_jobs.append((item_type, operation, next_page))
+                    remaining_jobs.append((item_type, operation, next_page, window_start, window_end))
             except Exception as exc:
-                errors.append(f"{item_type}: {exc}")
+                range_label = f"{window_start or '-'}~{window_end or '-'}"
+                errors.append(f"{item_type} {range_label}: {exc}")
 
         future_map = {
-            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, start_date, end_date): (item_type, api_page)
-            for item_type, operation, api_page in remaining_jobs
+            executor.submit(_fetch_bid_page, api_key, item_type, operation, api_page, api_rows, window_start, window_end): (
+                item_type,
+                api_page,
+                window_start,
+                window_end,
+            )
+            for item_type, operation, api_page, window_start, window_end in remaining_jobs
         }
         for future in as_completed(future_map):
-            item_type, api_page = future_map[future]
+            item_type, api_page, window_start, window_end = future_map[future]
             try:
                 fetched_pages.append(future.result())
             except Exception as exc:
-                errors.append(f"{item_type} {api_page}페이지: {exc}")
+                range_label = f"{window_start or '-'}~{window_end or '-'}"
+                errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
 
     all_matches = _collect_matching_notices(fetched_pages, keyword, demand_org_name, notice_type)
     all_matches.sort(key=_sort_notice_key, reverse=True)
