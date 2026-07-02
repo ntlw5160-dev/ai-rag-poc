@@ -64,6 +64,40 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _analysis_cell_text(text: str, *, summarize_over: int = 1200, max_points: int = 10) -> str:
+    """Format requirement text for the LLM prompt without cutting mid-sentence.
+
+    The database keeps the full extracted text.  This prompt-facing formatter
+    keeps short values as-is, and turns long values into a deterministic
+    sentence/bullet summary so the model sees the substance instead of a raw
+    character slice.
+    """
+    cleaned = _clean(text)
+    if not cleaned:
+        return ""
+    if len(cleaned) <= summarize_over:
+        return cleaned.replace("|", "\\|")
+
+    parts = re.split(
+        r"(?:\s*[○◦ㆍ•▪]\s+|\s*-\s+|\s*\d+[.)]\s+|(?<=[.!?。])\s+|(?<=[다요함음됨])\.\s*)",
+        cleaned,
+    )
+    points: list[str] = []
+    for part in parts:
+        point = _strip_field_labels(part)
+        if len(point) < 8:
+            continue
+        if point in points:
+            continue
+        points.append(point)
+        if len(points) >= max_points:
+            break
+
+    if not points:
+        return cleaned.replace("|", "\\|")
+    return ("요약(원문 세부내용 기준): " + " / ".join(points)).replace("|", "\\|")
+
+
 def _page_at(text: str, position: int) -> int:
     markers = list(PAGE_MARKER.finditer(text, 0, position + 1))
     return int(markers[-1].group(1)) if markers else 1
@@ -359,8 +393,8 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
     for category, items in categories.items():
         lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)} ({category})", "| ID | 요구사항 명칭 | 정의 | 세부내용 |", "|---|---|---|---|"])
         for item in items:
-            definition = _clean(item["requirement_definition"] or "").replace("|", "\\|")[:400]
-            detail = _clean(item["requirement_text"] or "").replace("|", "\\|")[:1200]
+            definition = _analysis_cell_text(item["requirement_definition"] or "", summarize_over=600, max_points=4)
+            detail = _analysis_cell_text(item["requirement_text"] or "", summarize_over=1200, max_points=10)
             lines.append(f"| {item['requirement_code']} | {item['requirement_name']} | {definition or '-'} | {detail or '-'} |")
     return "\n".join(lines)
 
