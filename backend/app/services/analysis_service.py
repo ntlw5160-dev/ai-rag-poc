@@ -321,7 +321,14 @@ def _extract_business_facts_from_analysis(text: str) -> dict[str, str]:
 
 
 def _merge_business_fact_markdown(table_markdown: str, analysis_text: str) -> str:
-    """Fill deterministic fact table gaps with facts found by the BIZ LLM pass."""
+    """Prefer BIZ LLM fact bullets over brittle regex table values.
+
+    The initial fact table is built by regex before the BIZ LLM pass.  PDF text
+    extraction can collapse labels and section text, causing false "confirmed"
+    values such as a project name plus the next contract-period sentence.  When
+    the BIZ analysis explicitly emits a fact bullet, use that value even if the
+    regex table row was not marked "확인 필요".
+    """
     facts = _extract_business_facts_from_analysis(analysis_text)
     if not facts:
         return table_markdown
@@ -338,7 +345,7 @@ def _merge_business_fact_markdown(table_markdown: str, analysis_text: str) -> st
             continue
         title, value, status = cells
         replacement = facts.get(title)
-        if replacement and (value == "확인 필요" or status == "확인 필요"):
+        if replacement:
             merged.append(f"| {title} | {replacement} | 확인 |")
         else:
             merged.append(line)
