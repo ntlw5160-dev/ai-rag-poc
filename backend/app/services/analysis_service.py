@@ -294,6 +294,57 @@ def _build_business_fact_markdown(source_text: str) -> str:
     return "\n".join(table)
 
 
+BUSINESS_FACT_ALIASES = {
+    "사업명": ("사업명", "용역명", "공고명", "입찰건명"),
+    "사업기간": ("사업기간", "계약기간", "용역기간", "수행기간", "과업기간"),
+    "발주처/수요기관": ("발주기관", "발주처", "수요기관", "공고기관", "주관기관"),
+    "예산/추정가격": ("예산", "사업예산", "사업비", "사업비용", "추정가격", "추정금액"),
+    "계약방식": ("계약방식", "계약방법", "계약체결방법"),
+    "입찰방식": ("입찰방식", "입찰방법", "낙찰자 결정방법"),
+}
+
+
+def _extract_business_facts_from_analysis(text: str) -> dict[str, str]:
+    facts: dict[str, str] = {}
+    plain = _html_to_plain_text(text)
+    for title, aliases in BUSINESS_FACT_ALIASES.items():
+        for alias in aliases:
+            pattern = rf"(?:^|[\n\-•*]\s*)\**{re.escape(alias)}\**\s*[:：]\s*(.+?)(?=\n|$)"
+            match = re.search(pattern, plain, flags=re.IGNORECASE)
+            if not match:
+                continue
+            value = _clean_fact_value(match.group(1))
+            if value and value != "확인 필요":
+                facts[title] = value[:220]
+                break
+    return facts
+
+
+def _merge_business_fact_markdown(table_markdown: str, analysis_text: str) -> str:
+    """Fill deterministic fact table gaps with facts found by the BIZ LLM pass."""
+    facts = _extract_business_facts_from_analysis(analysis_text)
+    if not facts:
+        return table_markdown
+
+    lines = table_markdown.splitlines()
+    merged: list[str] = []
+    for line in lines:
+        if not line.startswith("|") or line.startswith("|---"):
+            merged.append(line)
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) != 3 or cells[0] == "판단 항목":
+            merged.append(line)
+            continue
+        title, value, status = cells
+        replacement = facts.get(title)
+        if replacement and (value == "확인 필요" or status == "확인 필요"):
+            merged.append(f"| {title} | {replacement} | 확인 |")
+        else:
+            merged.append(line)
+    return "\n".join(merged)
+
+
 def _html_to_plain_text(value: str) -> str:
     text = re.sub(r"<br\s*/?>", "\n", value or "", flags=re.IGNORECASE)
     text = re.sub(r"</(?:p|div|section|header|h[1-6]|li|tr)>", "\n", text, flags=re.IGNORECASE)
@@ -404,7 +455,9 @@ RFP 원문:
 """.strip()
     response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
     if result_type == "BIZ":
-        response = f"{business_fact_markdown or _build_business_fact_markdown(document_text)}\n\n{response}"
+        fact_table = business_fact_markdown or _build_business_fact_markdown(document_text)
+        fact_table = _merge_business_fact_markdown(fact_table, response)
+        response = f"{fact_table}\n\n{response}"
     return response
 
 
@@ -474,6 +527,7 @@ RFP 원문:
     response = _clean_model_response(generate_with_ollama(user_prompt, system=system))
     if result_type == "BIZ":
         fact_table = business_fact_markdown or _build_business_fact_markdown(document_text)
+        fact_table = _merge_business_fact_markdown(fact_table, response)
         response = f"{fact_table}\n\n{response}"
     return response
 
