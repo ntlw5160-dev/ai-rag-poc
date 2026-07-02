@@ -137,6 +137,7 @@ def init_session():
         "selected_reanalysis_request_id": None,
         "analysis_results": None,
         "analysis_auto_open_pending": False,
+        "dashboard_notice": None,
         "bid_search_status": None,
     }
     for key, value in defaults.items():

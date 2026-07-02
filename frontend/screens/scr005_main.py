@@ -22,6 +22,10 @@ require_login()
 
 hero("대시보드", "프로젝트 선택, RFP 업로드, qwen3 분석 실행을 한 화면에서 처리합니다.")
 
+dashboard_notice = st.session_state.pop("dashboard_notice", None)
+if dashboard_notice:
+    st.success(dashboard_notice)
+
 try:
     health = api.health()
     if health.get("use_mock_llm"):

@@ -64,9 +64,7 @@ def register_bid_rfp(payload: BidRfpRegisterRequest, current: CurrentUser, db: S
     project_name = _normalize_project_name(payload.project_name)
     if not project_name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="프로젝트명을 입력하세요.")
-    duplicate = db.query(Project).filter(Project.project_name == project_name).first()
-    if duplicate is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="이미 같은 프로젝트명이 있습니다.")
+    existing_project = db.query(Project).filter(Project.project_name == project_name).first()
     if db.get(DocumentType, "RFP") is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="RFP 문서 유형 코드가 없습니다.")
     file_name = (payload.attachment_file_name or "").strip()
@@ -85,13 +83,17 @@ def register_bid_rfp(payload: BidRfpRegisterRequest, current: CurrentUser, db: S
             f"공고기관: {payload.notice_org_name or '-'}",
             f"원문: {payload.detail_url or '-'}",
         ]
-        project = Project(
-            project_name=project_name,
-            description=payload.project_description or "\n".join(description_parts),
-            created_by=current.user_id,
-        )
-        db.add(project)
-        db.flush()
+        project_created = existing_project is None
+        if existing_project is None:
+            project = Project(
+                project_name=project_name,
+                description=payload.project_description or "\n".join(description_parts),
+                created_by=current.user_id,
+            )
+            db.add(project)
+            db.flush()
+        else:
+            project = existing_project
         document_title = payload.notice_name or file_name
         document = Document(
             document_type_code="RFP",
@@ -124,5 +126,9 @@ def register_bid_rfp(payload: BidRfpRegisterRequest, current: CurrentUser, db: S
         project_name=project.project_name,
         document_id=document.document_id,
         document_title=document.title,
-        message="입찰공고 PDF가 새 프로젝트의 RFP 문서로 등록되었습니다.",
+        message=(
+            "입찰공고 PDF가 새 프로젝트의 RFP 문서로 등록되었습니다."
+            if project_created
+            else "입찰공고 PDF가 기존 프로젝트의 RFP 문서로 추가 등록되었습니다."
+        ),
     )

@@ -230,8 +230,8 @@ else:
                 st.session_state.analysis_status = None
                 st.session_state.selected_analysis_id = None
                 st.session_state.selected_analysis_version_id = None
-                st.success(registered["message"])
-                st.page_link(P.SCR005_MAIN, label="대시보드에서 분석 실행", icon=":material/dashboard:")
+                st.session_state.dashboard_notice = registered["message"]
+                st.switch_page(P.SCR005_MAIN)
             except Exception as exc:
                 show_api_error(exc)
     with guide_col:
