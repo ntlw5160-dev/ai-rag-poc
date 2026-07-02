@@ -170,6 +170,12 @@ def _label_regex(label: str) -> str:
 def _clean_fact_value(value: str) -> str:
     value = re.sub(r"^[□○●ㆍ·\-\s]+", "", value)
     value = re.sub(r"\s+", " ", value)
+    value = re.split(
+        r"\s+\d+\.\s*(?:용역|사업|과업|제안|요구사항|평가|제출|계약|리스크)\s*"
+        r"(?:개요|내용|범위|요구사항|안내|전략|조건|절차|방식)",
+        value,
+        maxsplit=1,
+    )[0]
     value = re.split(r"\s+[가-힣]\.\s+", value)[0]
     value = re.split(r"\s+[□○●ㆍ·]\s*", value)[0]
     value = re.split(r"\s+\*\s+", value)[0]

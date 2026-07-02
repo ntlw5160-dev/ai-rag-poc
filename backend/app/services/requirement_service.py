@@ -359,8 +359,8 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
     for category, items in categories.items():
         lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)} ({category})", "| ID | 요구사항 명칭 | 정의 | 세부내용 |", "|---|---|---|---|"])
         for item in items:
-            definition = _clean(item["requirement_definition"] or "").replace("|", "\\|")[:180]
-            detail = _clean(item["requirement_text"] or "").replace("|", "\\|")[:500]
+            definition = _clean(item["requirement_definition"] or "").replace("|", "\\|")[:400]
+            detail = _clean(item["requirement_text"] or "").replace("|", "\\|")[:1200]
             lines.append(f"| {item['requirement_code']} | {item['requirement_name']} | {definition or '-'} | {detail or '-'} |")
     return "\n".join(lines)
 
