@@ -136,7 +136,7 @@ data = st.session_state.get("analysis_results")
 if not data:
     st.stop()
 
-ordered_codes = ["BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK", "ETC"]
+ordered_codes = ["REPORT", "BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK", "ETC"]
 results_by_code = {item["result_type_code"]: item for item in data["results"]}
 display_codes = [code for code in ordered_codes if code in results_by_code and not (code == "ETC" and "RISK" in results_by_code)]
 

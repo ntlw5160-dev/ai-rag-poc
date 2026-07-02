@@ -1,4 +1,5 @@
 RESULT_TYPE_LABELS = {
+    "REPORT": "제안검토 종합 리포트",
     "BIZ": "사업 판단",
     "ELIG": "참여 조건",
     "REQ": "요구사항",

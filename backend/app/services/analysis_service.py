@@ -33,11 +33,12 @@ from app.services.requirement_service import (
 )
 
 
-RESULT_TYPES = ["BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK"]
+RESULT_TYPES = ["REPORT", "BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK"]
 LEGACY_RESULT_TYPES = ["ETC"]
 logger = logging.getLogger("uvicorn.error")
 
 RESULT_LABELS = {
+    "REPORT": "제안검토 종합 리포트",
     "BIZ": "사업 판단",
     "ELIG": "참여 조건",
     "REQ": "요구사항",
@@ -49,6 +50,13 @@ RESULT_LABELS = {
 }
 
 RESULT_INSTRUCTIONS = {
+    "REPORT": (
+        "너는 RFP 문서 추출기가 아니라 제안 PM/사업개발 담당자입니다. "
+        "RFP 원문, 결정적으로 추출된 사업 기본정보와 요구사항, 평가/제출/리스크 분석, "
+        "그리고 지식화된 경험 자산/RAG 근거를 종합해서 이 사업을 시작할지 판단할 수 있는 최종 리포트를 작성하세요. "
+        "대상 RFP의 사실은 반드시 대상 RFP 원문 또는 결정 추출 결과만 근거로 삼고, "
+        "RAG/경험 자산은 제안 전략, 차별화, 리스크 대응 참고로만 사용하세요."
+    ),
     "BIZ": "사업명, 발주기관, 사업기간, 예산, 계약방식, 입찰방식, 사업 목적, 추진배경을 원문 근거 중심으로 정리하세요. 제안 참여 여부를 판단할 수 있는 핵심 사실을 우선하세요.",
     "ELIG": "입찰 참가 자격, 공동수급, 실적 조건, 인증/면허, 하도급 제한, 제안 제한사항을 참여 가능성 관점에서 정리하세요.",
     "REQ": "기능, 장비, 인프라, 보안, 성능, 데이터, 운영, 유지보수, 프로젝트관리 요구사항을 하위 구조로 나눠 정리하세요.",
@@ -551,10 +559,10 @@ def _run_llm_for_all_types(
     )
     system = (
         "You are an RFP analysis assistant. Answer in Korean.\n"
-        "Return exactly seven sections using these markers: [[BIZ]], [[ELIG]], [[REQ]], [[GUIDE]], [[EVAL]], [[DOC]], [[RISK]].\n"
-        "Start directly with [[BIZ]]; never output a preamble or reasoning.\n"
+        "Return exactly eight sections using these markers: [[REPORT]], [[BIZ]], [[ELIG]], [[REQ]], [[GUIDE]], [[EVAL]], [[DOC]], [[RISK]].\n"
+        "Start directly with [[REPORT]]; never output a preamble or reasoning.\n"
         "Do not use HTML. Use concise Markdown bullets. If evidence is missing, write '확인 필요'.\n"
-        "Keep all reasoning internal and output only the seven completed sections.\n"
+        "Keep all reasoning internal and output only the eight completed sections.\n"
         "Treat the target RFP text as the sole authoritative source. Reference knowledge may support strategy, structure, and risk analysis, but must never add another project budget, schedule, organization, or requirement as a fact of the target RFP."
     )
     user_prompt = f"""
@@ -618,6 +626,85 @@ def _run_requirement_analysis(document: Document, memo: str | None, rag_context:
         _run_llm_for_type("REQ", batch, memo, rag_context, item_instruction)
         for batch in batches
     )
+
+
+def _truncate_for_prompt(value: str | None, max_chars: int) -> str:
+    text_value = (value or "").strip()
+    if len(text_value) <= max_chars:
+        return text_value
+    return text_value[:max_chars].rstrip() + "\n... [truncated]"
+
+
+def _build_material_context(responses: dict[str, str]) -> str:
+    parts: list[str] = []
+    for code in ("BIZ", "ELIG", "REQ", "GUIDE", "EVAL", "DOC", "RISK"):
+        content = _html_to_plain_text(responses.get(code, ""))
+        if not content:
+            continue
+        parts.append(
+            "## {label}\n{content}".format(
+                label=RESULT_LABELS.get(code, code),
+                content=_truncate_for_prompt(content, 3500 if code == "REQ" else 2200),
+            )
+        )
+    return "\n\n".join(parts)
+
+
+def _run_proposal_review_report(
+    document_text: str,
+    memo: str | None,
+    rag_context: str,
+    business_fact_markdown: str,
+    requirement_markdown: str,
+    material_responses: dict[str, str],
+) -> str:
+    material_context = _build_material_context(material_responses)
+    system = (
+        f"{RESULT_INSTRUCTIONS['REPORT']}\n\n"
+        "출력은 반드시 한국어 Markdown으로 작성합니다.\n"
+        "최종 리포트는 사용자가 제안 착수 여부와 제안 방향을 판단하기 위한 문서입니다.\n"
+        "단순 원문 추출표를 반복하지 말고, 사실·요구사항·평가·제출·리스크·경험자산을 연결해 해석하세요.\n"
+        "대상 RFP 사실과 다른 프로젝트의 RAG 사실을 섞지 마세요. RAG는 '우리 경험/참고 전략'으로만 표현하세요.\n"
+        "근거가 약하거나 원문에서 확인되지 않는 항목은 '확인 필요'로 표시하세요.\n\n"
+        "필수 출력 형식:\n"
+        "# 제안검토 종합 리포트\n"
+        "## 1. 한 줄 판단\n"
+        "## 2. 참여 추천도\n"
+        "## 3. 핵심 사업 정보 해석\n"
+        "## 4. 사업 성격과 난이도\n"
+        "## 5. 요구사항 구조 해석\n"
+        "## 6. 평가/제출 관점 핵심 포인트\n"
+        "## 7. 지식화 경험/RAG 활용 포인트\n"
+        "## 8. 주요 리스크와 확인 필요사항\n"
+        "## 9. 제안 착수 액션 플랜\n"
+        "## 10. 종합 결론"
+    )
+    user_prompt = f"""
+/no_think
+
+아래 자료를 종합해서 RFP 제안검토 최종 리포트를 작성하세요.
+
+사용자 메모:
+{memo or "-"}
+
+[대상 RFP 핵심 사업 정보 - 결정 추출]
+{business_fact_markdown or "-"}
+
+[대상 RFP 요구사항 - 결정 추출]
+{_truncate_for_prompt(requirement_markdown, 9000) or "-"}
+
+[하위 분석 결과]
+{material_context or "-"}
+
+[지식화 경험/RAG 참고 자료]
+{_truncate_for_prompt(rag_context, max(settings.knowledge_context_max_chars, 4000)) or "-"}
+
+[대상 RFP 원문 발췌]
+{_truncate_for_prompt(document_text, settings.analysis_max_chars)}
+""".strip()
+    return _clean_model_response(generate_with_ollama(user_prompt, system=system))
+
+
 def _fixed_prompt_instructions() -> dict[str, str]:
     """Use only code-owned base instructions.
 
@@ -705,7 +792,8 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
     # Analyze each result type independently. A combined response can omit its
     # section markers and place an unrelated section in the BIZ result.
     responses: dict[str, str] = {}
-    for code in RESULT_TYPES:
+    material_result_types = [code for code in RESULT_TYPES if code != "REPORT"]
+    for code in material_result_types:
         type_started_at = perf_counter()
         if code == "REQ":
             # Requirement coverage is deterministic.  A model can summarize this
@@ -727,6 +815,20 @@ def _create_result_htmls(db: Session, document: Document, memo: str | None) -> d
             perf_counter() - type_started_at,
             "deterministic" if code == "REQ" else "LLM",
         )
+    report_started_at = perf_counter()
+    responses["REPORT"] = _run_proposal_review_report(
+        document_text=document_text,
+        memo=memo,
+        rag_context=rag_context,
+        business_fact_markdown=business_fact_markdown,
+        requirement_markdown=responses.get("REQ", build_requirement_markdown(requirements)),
+        material_responses=responses,
+    )
+    logger.info(
+        "Analysis document=%s type=REPORT completed in %.2fs (LLM synthesis)",
+        document.document_id,
+        perf_counter() - report_started_at,
+    )
     for code in RESULT_TYPES:
         response = responses.get(code, "확인 필요")
         result_htmls[code] = _wrap_result_html(code, response, settings.ollama_model, is_mock=False)
