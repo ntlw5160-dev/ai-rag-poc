@@ -659,10 +659,17 @@ def _run_proposal_review_report(
     material_responses: dict[str, str],
 ) -> str:
     material_context = _build_material_context(material_responses)
+    verified_business_context = _truncate_for_prompt(
+        _html_to_plain_text(material_responses.get("BIZ", "")) or business_fact_markdown,
+        5000,
+    )
     system = (
         f"{RESULT_INSTRUCTIONS['REPORT']}\n\n"
         "출력은 반드시 한국어 Markdown으로 작성합니다.\n"
-        "최종 리포트는 사용자가 제안 착수 여부와 제안 방향을 판단하기 위한 문서입니다.\n"
+        "이 단계의 역할은 원문을 새로 추출하는 것이 아니라, 이미 검증된 하위 분석 결과를 종합해 제안 착수 판단 리포트를 만드는 것입니다.\n"
+        "사업명, 발주기관, 사업기간, 예산, 계약방식, 입찰방식은 반드시 [검증된 사업 판단 결과]를 최우선으로 사용하세요.\n"
+        "RFP 원문 뒤쪽에 포함된 입찰서식, 하도급 계획서, 사업자등록번호, 대표자, 주소, [입력] 같은 작성 양식은 절대 사업 정보로 사용하지 마세요.\n"
+        "표나 양식에 있는 '[사업명 입력]', '[개월 수 입력]', '[상호명 입력]' 같은 플레이스홀더를 출력하면 실패입니다.\n"
         "단순 원문 추출표를 반복하지 말고, 사실·요구사항·평가·제출·리스크·경험자산을 연결해 해석하세요.\n"
         "대상 RFP 사실과 다른 프로젝트의 RAG 사실을 섞지 마세요. RAG는 '우리 경험/참고 전략'으로만 표현하세요.\n"
         "근거가 약하거나 원문에서 확인되지 않는 항목은 '확인 필요'로 표시하세요.\n\n"
@@ -690,6 +697,9 @@ def _run_proposal_review_report(
 [대상 RFP 핵심 사업 정보 - 결정 추출]
 {business_fact_markdown or "-"}
 
+[검증된 사업 판단 결과 - 최우선 사용]
+{verified_business_context or "-"}
+
 [대상 RFP 요구사항 - 결정 추출]
 {_truncate_for_prompt(requirement_markdown, 9000) or "-"}
 
@@ -699,8 +709,9 @@ def _run_proposal_review_report(
 [지식화 경험/RAG 참고 자료]
 {_truncate_for_prompt(rag_context, max(settings.knowledge_context_max_chars, 4000)) or "-"}
 
-[대상 RFP 원문 발췌]
-{_truncate_for_prompt(document_text, settings.analysis_max_chars)}
+[대상 RFP 원문 발췌 - 보조 참고용]
+아래 원문은 하위 분석 결과를 보조 확인할 때만 사용하세요. 입찰서식/작성양식/하도급계획서 양식은 무시하세요.
+{_truncate_for_prompt(document_text, min(settings.analysis_max_chars, 4000))}
 """.strip()
     return _clean_model_response(generate_with_ollama(user_prompt, system=system))
 
