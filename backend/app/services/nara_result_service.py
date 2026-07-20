@@ -147,6 +147,12 @@ def _fetch_result_page(
         params=_base_params(api_key, start_date, end_date, page_no, rows),
         timeout=settings.nara_api_timeout_seconds,
     )
+    if response.status_code == 403:
+        raise PermissionError(
+            "나라장터 낙찰정보서비스 API 권한이 없습니다. "
+            "공공데이터포털에서 '조달청_나라장터 낙찰정보서비스' 활용신청 후 "
+            "승인된 서비스키를 backend/.env의 NARA_API_KEY에 설정하세요."
+        )
     response.raise_for_status()
     payload = response.json()
     header = payload.get("response", {}).get("header", {})
@@ -254,6 +260,7 @@ def search_bid_results(
                 errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
 
     all_matches = _collect_matching_results(fetched_pages, keyword, demand_org_name)
+    errors = list(dict.fromkeys(errors))
     all_matches.sort(key=_sort_result_key, reverse=True)
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
