@@ -201,6 +201,9 @@ def _extract_requirement_summary_rows_from_tables(file_path: str) -> list[dict]:
                 except Exception:
                     continue
                 for table in tables:
+                    table_text = _clean(" ".join(str(cell or "") for raw_row in (table or []) for cell in raw_row))
+                    if not re.search(r"요구\s*사항\s*구분|요구\s*사항\s*설명|개\s*수|합\s*계", table_text):
+                        continue
                     for raw_row in table or []:
                         cells = [_clean(str(cell or "")) for cell in raw_row]
                         row_text = " ".join(cell for cell in cells if cell)
@@ -351,6 +354,31 @@ def _is_embedded_detail_table(rows: list[list[str]]) -> bool:
     return bool(re.search(r"\b구분\b|장비\s*수량|세부\s*요구\s*사항|수량|합계", text))
 
 
+def _requirement_code_from_detail_table(rows: list[list[str]]) -> str:
+    """Return a requirement ID only when it appears in the table's ID position.
+
+    Product names and security algorithms can look like requirement IDs
+    (for example AES-256).  Treating every ``[A-Z]-number`` token as a
+    requirement code creates bogus categories such as AES.  A valid detail
+    table code must be either the first header cell/row value or the value next
+    to a requirement-number label.
+    """
+    for row_index, row in enumerate(rows[:3]):
+        cells = [cell for cell in row if cell]
+        if not cells:
+            continue
+        for cell in cells:
+            match = REQUIREMENT_CODE.fullmatch(cell)
+            if match and (row_index == 0 or len(cells) <= 2):
+                return re.sub(r"\s*-\s*", "-", match.group("code").upper())
+        row_text = " ".join(cells)
+        if re.search(r"(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호)", row_text):
+            match = REQUIREMENT_CODE.search(row_text)
+            if match:
+                return re.sub(r"\s*-\s*", "-", match.group("code").upper())
+    return ""
+
+
 def _is_label_cell(value: str) -> bool:
     return bool(
         re.fullmatch(
@@ -411,10 +439,9 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
                     table_text = _table_text(rows)
                     if not re.search(r"요구\s*사항\s*명칭|세부\s*내용|요구\s*사항\s*상세\s*설명", table_text):
                         continue
-                    code_match = REQUIREMENT_CODE.search(table_text)
-                    if not code_match:
+                    code = _requirement_code_from_detail_table(rows)
+                    if not code:
                         continue
-                    code = re.sub(r"\s*-\s*", "-", code_match.group("code").upper())
                     category = _category_from_code(code)
                     if allowed_codes and category not in allowed_codes:
                         continue
