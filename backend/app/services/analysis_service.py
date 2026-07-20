@@ -374,6 +374,9 @@ def _html_to_plain_text(value: str) -> str:
 
 def _wrap_result_html(result_type: str, body: str, model_name: str, is_mock: bool) -> str:
     label = RESULT_LABELS.get(result_type, result_type)
+    raw_html_marker = "<!-- RAW_HTML -->"
+    if body.lstrip().startswith(raw_html_marker):
+        return _markdown_to_html(body)
     return f"""
     <section class="analysis-result">
       <header>

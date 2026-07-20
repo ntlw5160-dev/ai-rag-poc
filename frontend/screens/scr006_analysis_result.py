@@ -159,6 +159,13 @@ if version_id:
         requirements_for_stats = _workbench_for_stats.get("requirements", [])
     except Exception:
         requirements_for_stats = []
+false_requirement_prefixes = {"AES", "ARIA", "DES", "RSA", "SHA", "SSL", "TLS"}
+requirements_for_stats = [
+    item
+    for item in requirements_for_stats
+    if (item.get("requirement_category") or "").upper() not in false_requirement_prefixes
+    and str(item.get("requirement_code") or "").upper().split("-", 1)[0] not in false_requirement_prefixes
+]
 
 st.markdown(
     f"""

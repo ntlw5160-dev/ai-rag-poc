@@ -187,6 +187,15 @@ def _is_false_requirement_prefix(code_or_category: str) -> bool:
     return _category_from_code(code_or_category) in FALSE_REQUIREMENT_PREFIXES
 
 
+def _filter_false_requirement_items(requirements: list[dict]) -> list[dict]:
+    return [
+        item
+        for item in requirements
+        if not _is_false_requirement_prefix(item.get("requirement_code", ""))
+        and not _is_false_requirement_prefix(item.get("requirement_category", ""))
+    ]
+
+
 def _normalize_category(raw_category: str, code: str) -> str:
     """Store the code prefix as the category so summary counts match the RFP table.
 
@@ -840,7 +849,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
         requirements = _filter_to_summary_categories(requirements, summary_rows)
         requirements = _cap_summary_category_counts(requirements, summary_rows)
         requirements = _backfill_summary_placeholders(requirements, summary_rows)
-        return _deduplicate_requirements(requirements)
+        return _filter_false_requirement_items(_deduplicate_requirements(requirements))
 
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
@@ -912,7 +921,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
     requirements = _filter_to_summary_categories(requirements, summary_rows)
     requirements = _cap_summary_category_counts(requirements, summary_rows)
     requirements = _backfill_summary_placeholders(requirements, summary_rows)
-    return _deduplicate_requirements(requirements)
+    return _filter_false_requirement_items(_deduplicate_requirements(requirements))
 
 
 def _deduplicate_requirements(requirements: list[dict]) -> list[dict]:
@@ -972,11 +981,53 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _plain_text_from_html(value: str) -> str:
+    text = re.sub(r"<br\s*/?>", "\n", value or "", flags=re.IGNORECASE)
+    text = re.sub(r"</(?:tr|p|div|li|h[1-6])>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return _clean(html.unescape(text))
+
+
+def _token_set(value: str) -> set[str]:
+    return set(re.findall(r"[A-Za-z0-9가-힣]{2,}", _clean(value).lower()))
+
+
+def _is_table_duplicate_text(text: str, table_text: str) -> bool:
+    cleaned = _clean(text)
+    if len(cleaned) < 8:
+        return False
+    if cleaned in table_text:
+        return True
+    tokens = _token_set(cleaned)
+    if len(tokens) < 4:
+        return False
+    table_tokens = _token_set(table_text)
+    overlap = len(tokens & table_tokens) / max(1, len(tokens))
+    return overlap >= 0.7
+
+
+def _non_duplicate_detail_body_html(body: str, table_html: str) -> str:
+    table_text = _plain_text_from_html(table_html)
+    cleaned = _clean(body)
+    if not cleaned:
+        return ""
+
+    parts = [part.strip() for part in re.split(r"\s*[•○]\s*", cleaned) if part.strip()]
+    if len(parts) <= 1:
+        return "" if _is_table_duplicate_text(cleaned, table_text) else f"<div>{html.escape(cleaned)}</div>"
+
+    kept = [part for part in parts if not _is_table_duplicate_text(part, table_text)]
+    if not kept:
+        return ""
+    return "<ul>" + "".join(f"<li>{html.escape(part)}</li>" for part in kept) + "</ul>"
+
+
 def _requirement_detail_html(text: str) -> str:
     body, tables = _split_text_and_markdown_tables(text or "")
     if tables:
         table_html = re.sub(r"^\s*####\s*(?:원문\s*표\s*요약|\?먮Ц\s*\?{2,}\s*\?붿빟)\s*", "", tables).strip()
-        return table_html or "-"
+        body_html = _non_duplicate_detail_body_html(body, table_html)
+        return "".join(part for part in (body_html, table_html) if part) or "-"
 
     body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
     return f"<div>{html.escape(body_summary)}</div>" if body_summary else "-"

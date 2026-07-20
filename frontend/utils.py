@@ -205,6 +205,22 @@ def strip_legacy_analysis_html(result_html: str) -> str:
     return cleaned
 
 
+def strip_legacy_analysis_html(result_html: str) -> str:
+    """Remove stored wrapper chrome from result HTML before page-level rendering."""
+    cleaned = re.sub(r"<p>\s*<strong>.*?</strong>.*?</p>", "", result_html or "", flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<header>\s*<h2>.*?</h2>\s*</header>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    body_match = re.search(
+        r"<div\s+class=[\"']analysis-body[\"']\s*>(?P<body>.*?)</div>\s*</section>\s*$",
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if body_match:
+        cleaned = body_match.group("body")
+    cleaned = re.sub(r"^\s*<section\s+class=[\"']analysis-result[\"']\s*>\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*</section>\s*$", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
 def document_display_name(doc: dict) -> str:
     return doc.get("original_file_name") or doc.get("title") or f"document_{doc.get('document_id')}"
 
