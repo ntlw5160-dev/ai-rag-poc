@@ -116,6 +116,10 @@ def _build_project_rag_context(search_hits: list[dict]) -> str:
     )
 
 def _markdown_to_html(text: str) -> str:
+    raw_html_marker = "<!-- RAW_HTML -->"
+    if text.lstrip().startswith(raw_html_marker):
+        return text.lstrip()[len(raw_html_marker) :].strip()
+
     lines = text.strip().splitlines()
     output: list[str] = []
     index = 0

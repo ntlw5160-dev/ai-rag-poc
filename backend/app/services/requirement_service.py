@@ -8,6 +8,7 @@ analysis result.
 
 from __future__ import annotations
 
+import html
 import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -329,6 +330,31 @@ def _markdown_cell(value: str) -> str:
     return _clean(value).replace("|", "\\|").replace("\n", "<br>")
 
 
+def _html_cell(value: str) -> str:
+    return html.escape(_clean(value)).replace("\n", "<br>")
+
+
+def _table_to_html(rows: list[list[str]]) -> str:
+    rows = [[_html_cell(cell) for cell in row] for row in rows if any(_clean(cell) for cell in row)]
+    if not rows:
+        return ""
+    max_cols = max(len(row) for row in rows)
+    normalized = [row + [""] * (max_cols - len(row)) for row in rows]
+    header = normalized[0]
+    body = normalized[1:] or [[""] * max_cols]
+    header_html = "".join(f"<th>{cell}</th>" for cell in header)
+    body_html = "\n".join(
+        "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
+        for row in body
+    )
+    return (
+        '<table class="requirement-embedded-table">'
+        f"<thead><tr>{header_html}</tr></thead>"
+        f"<tbody>{body_html}</tbody>"
+        "</table>"
+    )
+
+
 def _table_to_markdown(rows: list[list[str]]) -> str:
     rows = [[_markdown_cell(cell) for cell in row] for row in rows if any(_clean(cell) for cell in row)]
     if not rows:
@@ -505,9 +531,9 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
                             candidate_rows = _table_rows(candidate)
                             if not _is_embedded_detail_table(candidate_rows):
                                 continue
-                            markdown = _table_to_markdown(candidate_rows)
-                            if markdown and markdown not in embedded_tables:
-                                embedded_tables.append(markdown)
+                            table_html = _table_to_html(candidate_rows)
+                            if table_html and table_html not in embedded_tables:
+                                embedded_tables.append(table_html)
 
                     title = _strip_field_labels(title)
                     definition = _strip_field_labels(definition)
@@ -902,6 +928,77 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
                     detail or "-",
                 ]
             )
+    return "\n".join(lines)
+
+
+def _requirement_detail_html(text: str) -> str:
+    body, tables = _split_text_and_markdown_tables(text or "")
+    body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
+    parts: list[str] = []
+    if body_summary:
+        parts.append(f"<div>{html.escape(body_summary)}</div>")
+    if tables:
+        table_html = tables.replace("#### ?먮Ц ???붿빟", "", 1).strip()
+        if table_html:
+            parts.append('<div class="embedded-table-label">원문 표 요약</div>')
+            parts.append(table_html)
+    return "".join(parts) or "-"
+
+
+def build_requirement_markdown(requirements: list[dict]) -> str:
+    if not requirements:
+        return "원문에서 요구사항 정보를 추출하지 못했습니다. PDF 텍스트 추출 결과를 확인하세요."
+
+    categories: dict[str, list[dict]] = {}
+    for requirement in requirements:
+        categories.setdefault(requirement["requirement_category"], []).append(requirement)
+
+    lines = [
+        "<!-- RAW_HTML -->",
+        "<style>",
+        ".requirement-result-table{width:100%;border-collapse:collapse;margin:18px 0 28px 0;font-size:15px;}",
+        ".requirement-result-table th,.requirement-result-table td{border:1px solid #cbd5e1;padding:10px;vertical-align:top;line-height:1.65;}",
+        ".requirement-result-table th{background:#eef3ff;text-align:left;font-weight:700;}",
+        ".requirement-result-table td.req-id{width:92px;white-space:nowrap;}",
+        ".requirement-result-table td.req-name{width:230px;}",
+        ".requirement-result-table td.req-definition{width:36%;}",
+        ".requirement-embedded-table{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px;background:#fff;}",
+        ".requirement-embedded-table th,.requirement-embedded-table td{border:1px solid #94a3b8;padding:6px 8px;vertical-align:top;}",
+        ".requirement-embedded-table th{background:#dbeafe;text-align:center;}",
+        ".embedded-table-label{font-weight:700;margin-top:10px;margin-bottom:4px;}",
+        "</style>",
+        "<h1>요구사항</h1>",
+        "<p>원문의 요구사항 상세표에서 추출한 요구사항입니다. 문서의 요구사항고유번호, 명칭, 분류, 정의, 세부내용 기준으로 정리했습니다.</p>",
+    ]
+
+    for category, items in categories.items():
+        title = html.escape(CATEGORY_NAMES.get(category, category))
+        category_code = html.escape(category)
+        lines.extend(
+            [
+                f"<h2>{title} ({category_code})</h2>",
+                '<table class="requirement-result-table">',
+                "<thead><tr><th>ID</th><th>요구사항 명칭</th><th>정의</th><th>세부내용</th></tr></thead>",
+                "<tbody>",
+            ]
+        )
+        for item in items:
+            requirement_code = html.escape(item.get("requirement_code") or "-")
+            requirement_name = html.escape(item.get("requirement_name") or "-")
+            definition = html.escape(
+                _analysis_cell_text(item.get("requirement_definition") or "", summarize_over=600, max_points=4)
+                or "-"
+            )
+            detail = _requirement_detail_html(item.get("requirement_text") or "")
+            lines.append(
+                "<tr>"
+                f'<td class="req-id">{requirement_code}</td>'
+                f'<td class="req-name">{requirement_name}</td>'
+                f'<td class="req-definition">{definition}</td>'
+                f"<td>{detail}</td>"
+                "</tr>"
+            )
+        lines.extend(["</tbody>", "</table>"])
     return "\n".join(lines)
 
 
