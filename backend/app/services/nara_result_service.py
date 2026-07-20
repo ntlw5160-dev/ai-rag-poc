@@ -151,7 +151,7 @@ def _fetch_result_page(
         raise PermissionError(
             "나라장터 낙찰정보서비스 API 권한이 없습니다. "
             "공공데이터포털에서 '조달청_나라장터 낙찰정보서비스' 활용신청 후 "
-            "승인된 서비스키를 backend/.env의 NARA_API_KEY에 설정하세요."
+            "승인된 서비스키를 backend/.env의 NARA_RESULT_API_KEY에 설정하세요."
         )
     response.raise_for_status()
     payload = response.json()
@@ -196,9 +196,14 @@ def search_bid_results(
     page_no: int = 1,
     num_of_rows: int = 10,
 ) -> dict[str, Any]:
-    api_key = settings.nara_api_key or os.getenv("PUBLIC_DATA_API_KEY", "")
+    api_key = (
+        settings.nara_result_api_key
+        or os.getenv("NARA_RESULT_API_KEY", "")
+        or settings.nara_api_key
+        or os.getenv("PUBLIC_DATA_API_KEY", "")
+    )
     if not api_key:
-        raise ValueError("NARA_API_KEY 또는 PUBLIC_DATA_API_KEY를 backend/.env에 설정하세요.")
+        raise ValueError("NARA_RESULT_API_KEY 또는 NARA_API_KEY를 backend/.env에 설정하세요.")
 
     selected_types = [key for key in RESULT_OPERATION_BY_TYPE if key != "전체"] if not business_type or business_type == "전체" else [business_type]
     api_rows = 100
