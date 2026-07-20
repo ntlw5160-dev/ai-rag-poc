@@ -288,6 +288,151 @@ def _extract_requirement_summary_rows(file_path: str, pages: list[tuple[int, str
     return table_rows or _extract_requirement_summary_rows_from_text(pages)
 
 
+def _is_label_cell(value: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|분류|명칭|명|이름|정의|상세\s*설명|세부\s*내용|내용)",
+            _clean(value),
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _row_value_after_label(cells: list[str], label_pattern: str) -> str:
+    for index, cell in enumerate(cells):
+        if re.search(label_pattern, cell, re.IGNORECASE):
+            values = [
+                value
+                for value in cells[index + 1 :]
+                if value and not _is_label_cell(value) and not REQUIREMENT_CODE.fullmatch(value)
+            ]
+            if values:
+                return _clean(" ".join(values))
+            value = re.sub(label_pattern, "", cell, flags=re.IGNORECASE)
+            return _clean(value)
+    joined = " ".join(cells)
+    match = re.search(rf"{label_pattern}\s*[:：]?\s*(.+)", joined, re.IGNORECASE)
+    return _clean(match.group(1)) if match else ""
+
+
+def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: set[str]) -> list[dict]:
+    """Extract requirement detail tables before using free-text regex.
+
+    RFP detail pages usually render each requirement as a small table:
+    code row -> requirement name -> category -> definition -> detail bullets.
+    The previous free-text scanner could accidentally start from summary/list
+    tables, causing names, definitions and detail text to be shifted.  This
+    table-first extractor keeps the original cells aligned.
+    """
+    try:
+        import pdfplumber
+    except ImportError:
+        return []
+
+    requirements: list[dict] = []
+    seen_codes: set[str] = set()
+    try:
+        with pdfplumber.open(file_path) as pdf:
+            for page_no, page in enumerate(pdf.pages, start=1):
+                try:
+                    tables = page.extract_tables() or []
+                except Exception:
+                    continue
+                for table in tables:
+                    rows = [[_clean(str(cell or "")) for cell in raw_row] for raw_row in (table or [])]
+                    row_texts = [" ".join(cell for cell in row if cell) for row in rows]
+                    table_text = "\n".join(row_texts)
+                    if not re.search(r"요구\s*사항\s*명칭|세부\s*내용|요구\s*사항\s*상세\s*설명", table_text):
+                        continue
+                    code_match = REQUIREMENT_CODE.search(table_text)
+                    if not code_match:
+                        continue
+                    code = re.sub(r"\s*-\s*", "-", code_match.group("code").upper())
+                    category = _category_from_code(code)
+                    if allowed_codes and category not in allowed_codes:
+                        continue
+                    if code in seen_codes:
+                        continue
+
+                    title = ""
+                    raw_category = ""
+                    definition = ""
+                    detail_parts: list[str] = []
+
+                    for row in rows:
+                        row_text = " ".join(cell for cell in row if cell)
+                        if not title and re.search(r"요구\s*사항\s*명칭|요구\s*사항\s*명\b|명칭", row_text):
+                            title = _row_value_after_label(row, r"(?:요구\s*사항\s*)?(?:명칭|명|이름)")
+                        if not raw_category and re.search(r"요구\s*사항\s*분류|분류", row_text):
+                            raw_category = _row_value_after_label(row, r"(?:요구\s*사항\s*)?분류")
+                        if not definition and re.search(r"\b정의\b|정\s*의", row_text):
+                            definition = _row_value_after_label(row, r"정\s*의")
+                        if re.search(r"세부\s*내용", row_text) or (
+                            re.search(r"상세\s*설명", row_text) and not re.search(r"정\s*의", row_text)
+                        ):
+                            value = _row_value_after_label(row, r"(?:요구\s*사항\s*)?(?:상세\s*설명|세부\s*내용|내용)")
+                            if not value:
+                                # Common shape: ["요구사항 상세설명", "세부내용", "○ ..."]
+                                for cell_index, cell in enumerate(row):
+                                    if re.search(r"세부\s*내용|상세\s*설명", cell):
+                                        value = _clean(
+                                            " ".join(
+                                                part
+                                                for part in row[cell_index + 1 :]
+                                                if part and not _is_label_cell(part)
+                                            )
+                                        )
+                                        break
+                            if value:
+                                detail_parts.append(value)
+
+                    # Some PDFs put detail bullet cells on following rows below
+                    # the "세부내용" row, with the first columns blank.
+                    in_detail_area = False
+                    for row in rows:
+                        row_text = " ".join(cell for cell in row if cell)
+                        if re.search(r"세부\s*내용", row_text):
+                            in_detail_area = True
+                            continue
+                        if in_detail_area and not re.search(r"요구\s*사항\s*명칭|요구\s*사항\s*분류|정\s*의", row_text):
+                            values = [cell for cell in row if cell and not _is_label_cell(cell)]
+                            if values:
+                                detail_parts.append(" ".join(values))
+
+                    title = _strip_field_labels(title)
+                    definition = _strip_field_labels(definition)
+                    detail = _clean(" ".join(dict.fromkeys(_strip_field_labels(part) for part in detail_parts if part)))
+
+                    if not title and not definition and not detail:
+                        continue
+                    if not title:
+                        title = code
+                    if not definition and detail:
+                        first_sentence = re.split(r"(?:[○◦ㆍ•▪]\s+|-\s+)", detail, maxsplit=1)[0]
+                        definition = _clean(first_sentence)[:300]
+
+                    source_excerpt = _clean(table_text)
+                    requirements.append(
+                        {
+                            "requirement_code": code,
+                            "requirement_category": category,
+                            "category_name": raw_category or CATEGORY_NAMES.get(category, category),
+                            "requirement_name": title,
+                            "requirement_definition": definition,
+                            "requirement_text": detail or definition,
+                            "mandatory_conditions": _conditions(table_text, detail or definition),
+                            "source_page_start": page_no,
+                            "source_page_end": page_no,
+                            "source_anchor": f"PDF p.{page_no}",
+                            "source_excerpt": source_excerpt[:6000],
+                        }
+                    )
+                    seen_codes.add(code)
+    except Exception:
+        return []
+    return requirements
+
+
 def _allowed_summary_codes(summary_rows: list[dict]) -> set[str]:
     return {row["code"] for row in summary_rows if row.get("code")}
 
@@ -504,6 +649,19 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
     pages = extract_pdf_text(file_path)
     summary_rows = _extract_requirement_summary_rows(file_path, pages)
     allowed_codes = _allowed_summary_codes(summary_rows)
+    requirements = _extract_requirement_detail_rows_from_tables(file_path, allowed_codes)
+    if requirements:
+        requirements = _filter_to_summary_categories(requirements, summary_rows)
+        existing_codes = {item["requirement_code"] for item in requirements}
+        for candidate in _extract_requirement_list_candidates(pages):
+            if candidate["requirement_code"] not in existing_codes:
+                requirements.append(candidate)
+                existing_codes.add(candidate["requirement_code"])
+        requirements = _filter_to_summary_categories(requirements, summary_rows)
+        requirements = _cap_summary_category_counts(requirements, summary_rows)
+        requirements = _backfill_summary_placeholders(requirements, summary_rows)
+        return _deduplicate_requirements(requirements)
+
     source = "\n".join(f"[[PAGE:{page_no}]]\n{text}" for page_no, text in pages)
     matches = list(REQUIREMENT_HEADER.finditer(source))
     if allowed_codes:
@@ -524,7 +682,7 @@ def extract_rfp_requirements(file_path: str) -> list[dict]:
                 detail_matches.append(match)
         if detail_matches:
             matches = detail_matches
-    requirements: list[dict] = []
+    requirements = []
 
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
