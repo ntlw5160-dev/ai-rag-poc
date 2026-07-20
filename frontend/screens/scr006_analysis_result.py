@@ -361,7 +361,7 @@ if version_id:
             )
             selected_requirement = requirement_by_id[selected_id]
             st.markdown(f"**원문 위치:** {selected_requirement.get('source_anchor') or '확인 필요'}")
-            st.write(selected_requirement["requirement_text"])
+            st.markdown(selected_requirement["requirement_text"] or "-")
             conditions = selected_requirement.get("mandatory_conditions") or []
             if conditions:
                 with st.expander("추출된 필수 조건", expanded=False):

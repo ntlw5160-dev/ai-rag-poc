@@ -103,6 +103,22 @@ def _analysis_cell_text(text: str, *, summarize_over: int = 1200, max_points: in
     return ("요약(원문 세부내용 기준): " + " / ".join(points)).replace("|", "\\|")
 
 
+def _split_text_and_markdown_tables(text: str) -> tuple[str, str]:
+    marker = "#### 원문 표 요약"
+    if marker not in text:
+        return text, ""
+    before, after = text.split(marker, 1)
+    return before.strip(), (marker + after).strip()
+
+
+def _requirement_detail_markdown(text: str) -> str:
+    body, tables = _split_text_and_markdown_tables(text or "")
+    body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
+    if tables:
+        return "\n\n".join(part for part in [body_summary, tables] if part)
+    return body_summary
+
+
 def _page_at(text: str, position: int) -> int:
     markers = list(PAGE_MARKER.finditer(text, 0, position + 1))
     return int(markers[-1].group(1)) if markers else 1
@@ -288,6 +304,53 @@ def _extract_requirement_summary_rows(file_path: str, pages: list[tuple[int, str
     return table_rows or _extract_requirement_summary_rows_from_text(pages)
 
 
+def _table_rows(table: object) -> list[list[str]]:
+    try:
+        raw_rows = table.extract()  # pdfplumber Table object
+    except AttributeError:
+        raw_rows = table
+    except Exception:
+        raw_rows = []
+    return [[_clean(str(cell or "")) for cell in raw_row] for raw_row in (raw_rows or [])]
+
+
+def _table_text(rows: list[list[str]]) -> str:
+    return "\n".join(" ".join(cell for cell in row if cell) for row in rows)
+
+
+def _bbox_inside(inner: tuple[float, float, float, float], outer: tuple[float, float, float, float]) -> bool:
+    return inner[0] >= outer[0] and inner[1] >= outer[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
+
+def _markdown_cell(value: str) -> str:
+    return _clean(value).replace("|", "\\|").replace("\n", "<br>")
+
+
+def _table_to_markdown(rows: list[list[str]]) -> str:
+    rows = [[_markdown_cell(cell) for cell in row] for row in rows if any(_clean(cell) for cell in row)]
+    if not rows:
+        return ""
+    max_cols = max(len(row) for row in rows)
+    normalized = [row + [""] * (max_cols - len(row)) for row in rows]
+    header = normalized[0]
+    body = normalized[1:] or [[""] * max_cols]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join(["---"] * max_cols) + " |",
+    ]
+    lines.extend("| " + " | ".join(row) + " |" for row in body)
+    return "\n".join(lines)
+
+
+def _is_embedded_detail_table(rows: list[list[str]]) -> bool:
+    text = _table_text(rows)
+    if not rows or REQUIREMENT_CODE.search(text):
+        return False
+    if re.search(r"요구\s*사항\s*명칭|요구\s*사항\s*분류|정\s*의", text):
+        return False
+    return bool(re.search(r"\b구분\b|장비\s*수량|세부\s*요구\s*사항|수량|합계", text))
+
+
 def _is_label_cell(value: str) -> bool:
     return bool(
         re.fullmatch(
@@ -335,13 +398,17 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
         with pdfplumber.open(file_path) as pdf:
             for page_no, page in enumerate(pdf.pages, start=1):
                 try:
-                    tables = page.extract_tables() or []
+                    tables = page.find_tables() or []
                 except Exception:
-                    continue
+                    tables = []
+                if not tables:
+                    try:
+                        tables = page.extract_tables() or []
+                    except Exception:
+                        continue
                 for table in tables:
-                    rows = [[_clean(str(cell or "")) for cell in raw_row] for raw_row in (table or [])]
-                    row_texts = [" ".join(cell for cell in row if cell) for row in rows]
-                    table_text = "\n".join(row_texts)
+                    rows = _table_rows(table)
+                    table_text = _table_text(rows)
                     if not re.search(r"요구\s*사항\s*명칭|세부\s*내용|요구\s*사항\s*상세\s*설명", table_text):
                         continue
                     code_match = REQUIREMENT_CODE.search(table_text)
@@ -358,6 +425,7 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
                     raw_category = ""
                     definition = ""
                     detail_parts: list[str] = []
+                    embedded_tables: list[str] = []
 
                     for row in rows:
                         row_text = " ".join(cell for cell in row if cell)
@@ -399,9 +467,27 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
                             if values:
                                 detail_parts.append(" ".join(values))
 
+                    table_bbox = getattr(table, "bbox", None)
+                    if table_bbox:
+                        for candidate in tables:
+                            if candidate is table:
+                                continue
+                            candidate_bbox = getattr(candidate, "bbox", None)
+                            if not candidate_bbox or not _bbox_inside(candidate_bbox, table_bbox):
+                                continue
+                            candidate_rows = _table_rows(candidate)
+                            if not _is_embedded_detail_table(candidate_rows):
+                                continue
+                            markdown = _table_to_markdown(candidate_rows)
+                            if markdown and markdown not in embedded_tables:
+                                embedded_tables.append(markdown)
+
                     title = _strip_field_labels(title)
                     definition = _strip_field_labels(definition)
                     detail = _clean(" ".join(dict.fromkeys(_strip_field_labels(part) for part in detail_parts if part)))
+                    if embedded_tables:
+                        table_section = "\n\n#### 원문 표 요약\n\n" + "\n\n".join(embedded_tables)
+                        detail = (detail + table_section).strip() if detail else table_section.strip()
 
                     if not title and not definition and not detail:
                         continue
@@ -764,17 +850,31 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
     if not requirements:
         return "원문에서 요구사항 후보를 추출하지 못했습니다. PDF 텍스트 추출 결과를 확인하세요."
 
-    lines = ["원문의 요구사항 상세표에서 추출한 요구사항입니다. 문서의 요구사항고유번호, 명칭, 분류, 정의, 세부내용 기준으로 정리했습니다."]
+    lines = [
+        "원문의 요구사항 상세표에서 추출한 요구사항입니다. "
+        "텍스트는 요약하고, 원문 안의 표는 표 형태로 별도 보존했습니다."
+    ]
     categories: dict[str, list[dict]] = {}
     for requirement in requirements:
         categories.setdefault(requirement["requirement_category"], []).append(requirement)
 
     for category, items in categories.items():
-        lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)} ({category})", "| ID | 요구사항 명칭 | 정의 | 세부내용 |", "|---|---|---|---|"])
+        lines.extend(["", f"### {CATEGORY_NAMES.get(category, category)} ({category})"])
         for item in items:
             definition = _analysis_cell_text(item["requirement_definition"] or "", summarize_over=600, max_points=4)
-            detail = _analysis_cell_text(item["requirement_text"] or "", summarize_over=1200, max_points=10)
-            lines.append(f"| {item['requirement_code']} | {item['requirement_name']} | {definition or '-'} | {detail or '-'} |")
+            detail = _requirement_detail_markdown(item["requirement_text"] or "")
+            lines.extend(
+                [
+                    "",
+                    f"#### {item['requirement_code']} · {item['requirement_name']}",
+                    "",
+                    f"- **정의:** {definition or '-'}",
+                    "",
+                    "**세부내용**",
+                    "",
+                    detail or "-",
+                ]
+            )
     return "\n".join(lines)
 
 
