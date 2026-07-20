@@ -18,6 +18,18 @@ RESULT_OPERATION_BY_TYPE = {
     "외자": "getScsbidListSttusFrgcpt",
 }
 
+OPENING_RESULT_OPERATION_BY_TYPE = {
+    "서비스": "getOpengResultListInfoServc",
+    "용역": "getOpengResultListInfoServc",
+    "물품": "getOpengResultListInfoThng",
+    "공사": "getOpengResultListInfoCnstwk",
+    "외자": "getOpengResultListInfoFrgcpt",
+}
+
+OPENING_COMPLETED_OPERATION = "getOpengResultListInfoOpengCompt"
+OPENING_FAILING_OPERATION = "getOpengResultListInfoFailing"
+OPENING_REBID_OPERATION = "getOpengResultListInfoRebid"
+
 
 def _date_param(value: date | None, suffix: str) -> str | None:
     if value is None:
@@ -90,6 +102,216 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
         "winner_business_no": _first_text(item, "bizrno", "bsnmRegistNo", "entrpsBizrno"),
         "detail_url": _first_text(item, "bidNtceDtlUrl", "bidNtceUrl", "link"),
         "raw": item,
+    }
+
+
+def _result_api_key() -> str:
+    return (
+        settings.nara_result_api_key
+        or os.getenv("NARA_RESULT_API_KEY", "")
+        or settings.nara_api_key
+        or os.getenv("PUBLIC_DATA_API_KEY", "")
+    )
+
+
+def _pick_int(value: str) -> int | None:
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    if not digits:
+        return None
+    try:
+        return int(digits)
+    except ValueError:
+        return None
+
+
+def _normalize_result_reason(participant: dict[str, Any], winner_name: str | None) -> str:
+    status = participant.get("result_status") or ""
+    note = participant.get("note") or ""
+    rank_text = participant.get("rank") or ""
+    company_name = participant.get("company_name") or ""
+    winner_name = _text(winner_name)
+
+    if status:
+        return status
+    if winner_name and company_name and winner_name == company_name:
+        return "낙찰/선정"
+    for keyword in ("무효", "실격", "부적격", "취소", "제외", "포기"):
+        if keyword in note:
+            return note
+    rank_no = _pick_int(rank_text)
+    if rank_no == 1:
+        return "1순위 또는 낙찰 후보"
+    if rank_no and rank_no > 1:
+        return f"{rank_no}순위로 낙찰자보다 후순위"
+    if note:
+        return note
+    return "공식 응답에 탈락 사유 없음 - 순위/투찰률/비고 확인 필요"
+
+
+def normalize_opening_participant(item: dict[str, Any], winner_name: str | None = None) -> dict[str, Any]:
+    company_name = _first_text(
+        item,
+        "prcbdrNm",
+        "bidEntrpsNm",
+        "opengEntrpsNm",
+        "entrpsNm",
+        "sucsfbidEntrpsNm",
+        "opengCorpNm",
+        "corpNm",
+    )
+    amount = _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt", "opengAmt")
+    rank = _first_text(item, "opengRank", "rank", "bidRank", "bidOpenRank", "opengOrder")
+    note = _first_text(item, "rmrk", "rmark", "bidNtceCn", "opengRsn", "failRsn", "failingRsn", "etc")
+    result_status = _first_text(item, "sucsfbidYn", "fnlSucsfYn", "opengRsltNm", "bidRsltNm", "bidResultNm")
+    participant = {
+        "rank": rank,
+        "company_name": company_name,
+        "business_no": _first_text(
+            item,
+            "prcbdrBizno",
+            "prcbdrBizrno",
+            "bizrno",
+            "bsnmRegistNo",
+            "entrpsBizrno",
+            "opengEntrpsBizrno",
+        ),
+        "ceo_name": _first_text(item, "rprsntvNm", "ceoNm", "rpstNm"),
+        "bid_amount": amount,
+        "bid_rate": _first_text(item, "bidRate", "bidprcRate", "sucsfbidRate", "scsbidRate", "tndrRate"),
+        "bid_datetime": _first_text(item, "bidDt", "bidDate", "bidInputDt", "tndrDt", "opengDt"),
+        "result_status": result_status,
+        "note": note,
+        "raw": item,
+    }
+    participant["loss_reason"] = _normalize_result_reason(participant, winner_name)
+    return participant
+
+
+def _detail_params(api_key: str, bid_notice_no: str, bid_notice_ord: str | None, page_no: int, rows: int) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "serviceKey": api_key,
+        "pageNo": page_no,
+        "numOfRows": rows,
+        "type": "json",
+        "inqryDiv": "2",
+        "bidNtceNo": bid_notice_no,
+    }
+    if bid_notice_ord:
+        params["bidNtceOrd"] = bid_notice_ord
+    return params
+
+
+def _fetch_detail_items(
+    api_key: str,
+    operation: str,
+    bid_notice_no: str,
+    bid_notice_ord: str | None = None,
+    *,
+    rows: int = 100,
+) -> dict[str, Any]:
+    url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
+    response = httpx.get(
+        url,
+        params=_detail_params(api_key, bid_notice_no, bid_notice_ord, 1, rows),
+        timeout=settings.nara_api_timeout_seconds,
+    )
+    if response.status_code == 403:
+        raise PermissionError(
+            "나라장터 낙찰정보서비스 API 권한이 없습니다. "
+            "공공데이터포털에서 조달청_나라장터 낙찰정보서비스 활용신청 후 승인된 인증키를 "
+            "backend/.env의 NARA_RESULT_API_KEY에 설정하세요."
+        )
+    response.raise_for_status()
+    payload = response.json()
+    header = payload.get("response", {}).get("header", {})
+    if header.get("resultCode") not in (None, "00"):
+        raise ValueError(str(header.get("resultMsg") or header.get("resultCode")))
+    body = payload.get("response", {}).get("body", {})
+    return {
+        "total_count": int(body.get("totalCount") or 0),
+        "items": body.get("items") or [],
+    }
+
+
+def _dedupe_participants(participants: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    unique: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for participant in participants:
+        key = (
+            participant.get("company_name") or "",
+            participant.get("business_no") or "",
+            participant.get("bid_amount") or "",
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(participant)
+    return unique
+
+
+def get_bid_opening_details(
+    *,
+    bid_notice_no: str,
+    bid_notice_ord: str | None = None,
+    business_type: str | None = None,
+    winner_name: str | None = None,
+) -> dict[str, Any]:
+    api_key = _result_api_key()
+    if not api_key:
+        raise ValueError("NARA_RESULT_API_KEY 또는 NARA_API_KEY를 backend/.env에 설정하세요.")
+    if not _text(bid_notice_no):
+        raise ValueError("입찰공고번호가 필요합니다.")
+
+    errors: list[str] = []
+    completed_items: list[dict[str, Any]] = []
+    opening_items: list[dict[str, Any]] = []
+    failing_items: list[dict[str, Any]] = []
+    rebid_items: list[dict[str, Any]] = []
+
+    for label, operation, target in [
+        ("개찰완료", OPENING_COMPLETED_OPERATION, completed_items),
+        ("유찰", OPENING_FAILING_OPERATION, failing_items),
+        ("재입찰", OPENING_REBID_OPERATION, rebid_items),
+    ]:
+        try:
+            target.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
+        except Exception as exc:
+            errors.append(f"{label} 조회 실패: {exc}")
+
+    operation = OPENING_RESULT_OPERATION_BY_TYPE.get(business_type or "")
+    if operation:
+        try:
+            opening_items.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
+        except Exception as exc:
+            errors.append(f"개찰결과 조회 실패: {exc}")
+
+    raw_participant_items = completed_items or opening_items
+    participants = _dedupe_participants(
+        [
+            normalize_opening_participant(item, winner_name=winner_name)
+            for item in raw_participant_items
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
+        ]
+    )
+
+    failure_reasons = [
+        _first_text(item, "failingRsn", "failRsn", "opengRsn", "rmrk", "rmark")
+        for item in failing_items
+    ]
+    rebid_reasons = [
+        _first_text(item, "rbidRsn", "rebidRsn", "opengRsn", "rmrk", "rmark")
+        for item in rebid_items
+    ]
+
+    return {
+        "bid_notice_no": bid_notice_no,
+        "bid_notice_ord": bid_notice_ord,
+        "participant_count": len(participants),
+        "participants": participants,
+        "failure_reasons": [reason for reason in dict.fromkeys(failure_reasons) if reason],
+        "rebid_reasons": [reason for reason in dict.fromkeys(rebid_reasons) if reason],
+        "errors": list(dict.fromkeys(errors)),
     }
 
 

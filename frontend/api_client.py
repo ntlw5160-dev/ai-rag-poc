@@ -176,6 +176,16 @@ class APIClient:
         clean_params = {key: value for key, value in params.items() if value not in (None, "")}
         return self._request("GET", "/bids/results", params=clean_params, headers=self._headers(), timeout=120)
 
+    def get_bid_result_opening(self, bid_notice_no: str, **params) -> dict:
+        clean_params = {key: value for key, value in params.items() if value not in (None, "")}
+        return self._request(
+            "GET",
+            f"/bids/results/{bid_notice_no}/opening",
+            params=clean_params,
+            headers=self._headers(),
+            timeout=120,
+        )
+
     def register_bid_rfp(self, payload: dict) -> dict:
         return self._request("POST", "/bids/register-rfp", json=payload, headers=self._headers(), timeout=120)
 

@@ -174,3 +174,67 @@ st.dataframe(detail_rows, use_container_width=True, hide_index=True)
 
 if selected_item.get("detail_url"):
     st.link_button("나라장터 상세 열기", selected_item["detail_url"], use_container_width=True)
+
+st.divider()
+st.subheader("참여업체 및 개찰 상세")
+st.caption(
+    "나라장터 낙찰정보서비스의 개찰완료/유찰/재입찰 응답을 기준으로 표시합니다. "
+    "탈락 사유는 공식 비고·유찰사유가 있으면 그대로 표시하고, 없으면 순위/낙찰업체 비교 기준으로 추정합니다."
+)
+
+opening_cache_key = f"bid_opening_detail:{selected_item.get('result_id')}"
+if opening_cache_key not in st.session_state:
+    with st.spinner("참여업체와 개찰 상세를 조회하는 중입니다..."):
+        try:
+            st.session_state[opening_cache_key] = api.get_bid_result_opening(
+                selected_item.get("bid_notice_no") or "",
+                bid_notice_ord=selected_item.get("bid_notice_ord"),
+                business_type=selected_item.get("business_type"),
+                winner_name=selected_item.get("winner_name"),
+            )
+        except Exception as exc:
+            st.session_state[opening_cache_key] = {
+                "participants": [],
+                "failure_reasons": [],
+                "rebid_reasons": [],
+                "errors": [str(exc)],
+            }
+
+opening_detail = st.session_state.get(opening_cache_key) or {}
+for message in opening_detail.get("errors") or []:
+    st.warning(message)
+
+participants = opening_detail.get("participants") or []
+detail_cols = st.columns(3)
+detail_cols[0].metric("조회된 참여업체", f"{opening_detail.get('participant_count') or len(participants):,}")
+detail_cols[1].metric("유찰 사유", f"{len(opening_detail.get('failure_reasons') or []):,}")
+detail_cols[2].metric("재입찰 사유", f"{len(opening_detail.get('rebid_reasons') or []):,}")
+
+if participants:
+    participant_rows = []
+    for participant in participants:
+        participant_rows.append(
+            {
+                "순위": participant.get("rank") or "-",
+                "업체명": participant.get("company_name") or "-",
+                "사업자번호": participant.get("business_no") or "-",
+                "대표자": participant.get("ceo_name") or "-",
+                "투찰금액": _amount(participant.get("bid_amount")) or "-",
+                "투찰률": participant.get("bid_rate") or "-",
+                "투찰일시": participant.get("bid_datetime") or "-",
+                "상태/추정사유": participant.get("loss_reason") or "-",
+                "비고": participant.get("note") or "-",
+            }
+        )
+    st.dataframe(participant_rows, use_container_width=True, hide_index=True)
+else:
+    st.info("이 공고의 업체별 개찰완료 정보가 응답에 포함되지 않았습니다. 공고번호/업무구분 또는 API 제공 범위를 확인하세요.")
+
+reason_rows = []
+for reason in opening_detail.get("failure_reasons") or []:
+    reason_rows.append({"구분": "유찰", "사유": reason})
+for reason in opening_detail.get("rebid_reasons") or []:
+    reason_rows.append({"구분": "재입찰", "사유": reason})
+if reason_rows:
+    st.markdown("##### 유찰/재입찰 사유")
+    st.dataframe(reason_rows, use_container_width=True, hide_index=True)

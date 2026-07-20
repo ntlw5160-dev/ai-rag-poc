@@ -7,10 +7,16 @@ from sqlalchemy.orm import Session
 from app.auth import CurrentUser
 from app.database import get_db
 from app.models import Document, DocumentType, Project
-from app.schemas import BidResultSearchResponse, BidRfpRegisterRequest, BidRfpRegisterResponse, BidSearchResponse
+from app.schemas import (
+    BidOpeningDetailResponse,
+    BidResultSearchResponse,
+    BidRfpRegisterRequest,
+    BidRfpRegisterResponse,
+    BidSearchResponse,
+)
 from app.services.file_storage import delete_file, save_pdf_bytes
 from app.services.nara_bid_service import BID_OPERATION_BY_TYPE, search_bid_notices
-from app.services.nara_result_service import RESULT_OPERATION_BY_TYPE, search_bid_results
+from app.services.nara_result_service import RESULT_OPERATION_BY_TYPE, get_bid_opening_details, search_bid_results
 
 router = APIRouter(prefix="/bids", tags=["bids"])
 
@@ -82,6 +88,25 @@ def search_results(
             business_type=business_type,
             page_no=page_no,
             num_of_rows=num_of_rows,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/results/{bid_notice_no}/opening", response_model=BidOpeningDetailResponse)
+def get_result_opening_details(
+    bid_notice_no: str,
+    _: CurrentUser,
+    bid_notice_ord: str | None = Query(None),
+    business_type: str | None = Query(None),
+    winner_name: str | None = Query(None),
+):
+    try:
+        return get_bid_opening_details(
+            bid_notice_no=bid_notice_no,
+            bid_notice_ord=bid_notice_ord,
+            business_type=business_type,
+            winner_name=winner_name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

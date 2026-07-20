@@ -468,6 +468,30 @@ class BidResultSearchResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+class BidResultParticipantOut(BaseModel):
+    rank: str | None = None
+    company_name: str | None = None
+    business_no: str | None = None
+    ceo_name: str | None = None
+    bid_amount: str | None = None
+    bid_rate: str | None = None
+    bid_datetime: str | None = None
+    result_status: str | None = None
+    loss_reason: str | None = None
+    note: str | None = None
+    raw: dict = Field(default_factory=dict)
+
+
+class BidOpeningDetailResponse(BaseModel):
+    bid_notice_no: str
+    bid_notice_ord: str | None = None
+    participant_count: int = 0
+    participants: list[BidResultParticipantOut] = Field(default_factory=list)
+    failure_reasons: list[str] = Field(default_factory=list)
+    rebid_reasons: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
 class BidRfpRegisterRequest(BaseModel):
     project_name: str
     project_description: str | None = None
