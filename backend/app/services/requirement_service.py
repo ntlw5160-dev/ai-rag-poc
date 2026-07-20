@@ -30,6 +30,15 @@ REQUIREMENT_CODE = re.compile(
     r"(?P<code>\b[A-Z]{2,5}\s*-\s*\d{2,4}\b)",
     re.IGNORECASE,
 )
+FALSE_REQUIREMENT_PREFIXES = {
+    "AES",
+    "ARIA",
+    "DES",
+    "RSA",
+    "SHA",
+    "SSL",
+    "TLS",
+}
 PAGE_MARKER = re.compile(r"\[\[PAGE:(\d+)\]\]")
 _FIELD_BOUNDARY = (
     r"(?=(?:요구\s*사항\s*)?(?:고유\s*번호|식별\s*번호|분류|명칭|명|이름|정의|상세\s*설명|세부\s*내용|"
@@ -174,6 +183,10 @@ def _category_from_code(code: str) -> str:
     return code.split("-", 1)[0].strip().upper()[:20]
 
 
+def _is_false_requirement_prefix(code_or_category: str) -> bool:
+    return _category_from_code(code_or_category) in FALSE_REQUIREMENT_PREFIXES
+
+
 def _normalize_category(raw_category: str, code: str) -> str:
     """Store the code prefix as the category so summary counts match the RFP table.
 
@@ -183,6 +196,22 @@ def _normalize_category(raw_category: str, code: str) -> str:
     """
     fallback = _category_from_code(code)
     return fallback
+
+
+def _looks_like_requirement_summary_row(row_text: str) -> bool:
+    """Accept only real requirement-summary rows, not arbitrary acronyms.
+
+    Summary tables use rows like "Equipment Composition Requirement (ECR)" or
+    "...요구사항(ECR)".  Technical terms such as AES can also appear in
+    parentheses elsewhere in the RFP, so the row must explicitly look like a
+    requirement category row.
+    """
+    normalized = _clean(row_text)
+    return bool(
+        re.search(r"\bRequirement\b", normalized, re.IGNORECASE)
+        or "\uc694\uad6c\uc0ac\ud56d" in normalized
+        or re.search(r"\uc694\s*\uad6c\s*\uc0ac\s*\ud56d", normalized)
+    )
 
 
 def _extract_requirement_summary_rows_from_tables(file_path: str) -> list[dict]:
@@ -211,7 +240,11 @@ def _extract_requirement_summary_rows_from_tables(file_path: str) -> list[dict]:
                         match = re.search(r"\(\s*(?P<korean>[^()\-\d]{1,40})\s*-\s*(?P<code>[A-Z]{2,5})\s*\)", row_text)
                         if not match:
                             continue
+                        if not _looks_like_requirement_summary_row(row_text):
+                            continue
                         code = match.group("code").upper()
+                        if _is_false_requirement_prefix(code):
+                            continue
                         if code in seen:
                             continue
                         count = None
@@ -271,9 +304,14 @@ def _extract_requirement_summary_rows_from_text(pages: list[tuple[int, str]]) ->
         headers = list(header_pattern.finditer(window))
         for index, match in enumerate(headers):
             code = match.group("code").upper()
+            if _is_false_requirement_prefix(code):
+                continue
             if code in seen:
                 continue
             end = headers[index + 1].start() if index + 1 < len(headers) else len(window)
+            row_context = window[max(0, match.start() - 120) : min(len(window), end)]
+            if not _looks_like_requirement_summary_row(row_context):
+                continue
             segment = window[match.end() : end]
             if index + 1 == len(headers):
                 total_match = re.search(r"합\s*계", segment)
@@ -573,7 +611,7 @@ def _extract_requirement_detail_rows_from_tables(file_path: str, allowed_codes: 
 
 
 def _allowed_summary_codes(summary_rows: list[dict]) -> set[str]:
-    return {row["code"] for row in summary_rows if row.get("code")}
+    return {row["code"] for row in summary_rows if row.get("code") and not _is_false_requirement_prefix(row["code"])}
 
 
 def _filter_to_summary_categories(requirements: list[dict], summary_rows: list[dict]) -> list[dict]:
@@ -584,6 +622,7 @@ def _filter_to_summary_categories(requirements: list[dict], summary_rows: list[d
         item
         for item in requirements
         if _category_from_code(item.get("requirement_code", "")) in allowed
+        and not _is_false_requirement_prefix(item.get("requirement_code", ""))
     ]
 
 
@@ -620,6 +659,8 @@ def _backfill_summary_placeholders(requirements: list[dict], summary_rows: list[
     output = list(requirements)
     for row in summary_rows:
         category = row["code"]
+        if _is_false_requirement_prefix(category):
+            continue
         missing = max(0, int(row["count"]) - by_category.get(category, 0))
         if missing <= 0:
             continue
@@ -933,16 +974,12 @@ def build_requirement_markdown(requirements: list[dict]) -> str:
 
 def _requirement_detail_html(text: str) -> str:
     body, tables = _split_text_and_markdown_tables(text or "")
-    body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
-    parts: list[str] = []
-    if body_summary:
-        parts.append(f"<div>{html.escape(body_summary)}</div>")
     if tables:
-        table_html = tables.replace("#### ?먮Ц ???붿빟", "", 1).strip()
-        if table_html:
-            parts.append('<div class="embedded-table-label">원문 표 요약</div>')
-            parts.append(table_html)
-    return "".join(parts) or "-"
+        table_html = re.sub(r"^\s*####\s*(?:원문\s*표\s*요약|\?먮Ц\s*\?{2,}\s*\?붿빟)\s*", "", tables).strip()
+        return table_html or "-"
+
+    body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
+    return f"<div>{html.escape(body_summary)}</div>" if body_summary else "-"
 
 
 def build_requirement_markdown(requirements: list[dict]) -> str:
