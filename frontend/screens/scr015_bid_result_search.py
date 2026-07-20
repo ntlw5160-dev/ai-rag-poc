@@ -174,6 +174,3 @@ st.dataframe(detail_rows, use_container_width=True, hide_index=True)
 
 if selected_item.get("detail_url"):
     st.link_button("나라장터 상세 열기", selected_item["detail_url"], use_container_width=True)
-
-with st.expander("원본 응답 데이터"):
-    st.json(selected_item.get("raw") or {})
