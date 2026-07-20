@@ -139,6 +139,7 @@ def init_session():
         "analysis_auto_open_pending": False,
         "dashboard_notice": None,
         "bid_search_status": None,
+        "bid_result_search_status": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:

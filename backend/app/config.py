@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     use_mock_llm: bool = False
     nara_api_key: str = ""
     nara_api_base_url: str = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService"
+    nara_result_api_base_url: str = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
     nara_api_timeout_seconds: int = 15
     nara_api_max_scan_pages: int = 30
     nara_api_parallel_workers: int = 8

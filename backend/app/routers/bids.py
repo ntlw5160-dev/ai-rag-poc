@@ -7,9 +7,10 @@ from sqlalchemy.orm import Session
 from app.auth import CurrentUser
 from app.database import get_db
 from app.models import Document, DocumentType, Project
-from app.schemas import BidRfpRegisterRequest, BidRfpRegisterResponse, BidSearchResponse
+from app.schemas import BidResultSearchResponse, BidRfpRegisterRequest, BidRfpRegisterResponse, BidSearchResponse
 from app.services.file_storage import delete_file, save_pdf_bytes
 from app.services.nara_bid_service import BID_OPERATION_BY_TYPE, search_bid_notices
+from app.services.nara_result_service import RESULT_OPERATION_BY_TYPE, search_bid_results
 
 router = APIRouter(prefix="/bids", tags=["bids"])
 
@@ -52,6 +53,33 @@ def search_bids(
             end_date=end_date,
             business_type=business_type,
             notice_type=notice_type,
+            page_no=page_no,
+            num_of_rows=num_of_rows,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/results", response_model=BidResultSearchResponse)
+def search_results(
+    _: CurrentUser,
+    keyword: str | None = Query(None, description="공고명/공고번호/낙찰업체 검색어"),
+    demand_org_name: str | None = Query(None, description="수요기관명"),
+    start_date: date | None = Query(None, description="개찰/낙찰 조회 시작일"),
+    end_date: date | None = Query(None, description="개찰/낙찰 조회 종료일"),
+    business_type: str = Query("전체", description="전체/서비스/물품/공사/외자"),
+    page_no: int = Query(1, ge=1),
+    num_of_rows: int = Query(10, ge=1, le=100),
+):
+    if business_type != "전체" and business_type not in RESULT_OPERATION_BY_TYPE:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="업무구분이 올바르지 않습니다.")
+    try:
+        return search_bid_results(
+            keyword=keyword,
+            demand_org_name=demand_org_name,
+            start_date=start_date,
+            end_date=end_date,
+            business_type=business_type,
             page_no=page_no,
             num_of_rows=num_of_rows,
         )

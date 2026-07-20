@@ -435,6 +435,39 @@ class BidSearchResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+class BidResultOut(BaseModel):
+    result_id: str
+    business_type: str
+    bid_notice_no: str | None = None
+    bid_notice_ord: str | None = None
+    notice_name: str | None = None
+    demand_org_name: str | None = None
+    notice_org_name: str | None = None
+    open_date: str | None = None
+    award_date: str | None = None
+    contract_method: str | None = None
+    award_method: str | None = None
+    bid_method: str | None = None
+    estimated_price: str | None = None
+    budget_amount: str | None = None
+    award_amount: str | None = None
+    award_rate: str | None = None
+    winner_name: str | None = None
+    winner_ceo_name: str | None = None
+    winner_business_no: str | None = None
+    detail_url: str | None = None
+    raw: dict = Field(default_factory=dict)
+
+
+class BidResultSearchResponse(BaseModel):
+    page_no: int
+    num_of_rows: int
+    api_total_count: int
+    filtered_count: int
+    items: list[BidResultOut]
+    errors: list[str] = Field(default_factory=list)
+
+
 class BidRfpRegisterRequest(BaseModel):
     project_name: str
     project_description: str | None = None
