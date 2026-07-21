@@ -10,13 +10,18 @@ import httpx
 
 from app.config import settings
 
+# 입찰결과 조회 화면은 나라장터의 "개찰결과분류조회"와 맞춘다.
+# 즉 최종 낙찰 목록(getScsbidListSttus*)이 아니라 개찰결과 목록(getOpengResultListInfo*)을 조회한다.
 RESULT_OPERATION_BY_TYPE = {
     "전체": "",
-    "서비스": "getScsbidListSttusServc",
-    "물품": "getScsbidListSttusThng",
-    "공사": "getScsbidListSttusCnstwk",
-    "외자": "getScsbidListSttusFrgcpt",
+    "서비스": "getOpengResultListInfoServcPPSSrch",
+    "용역": "getOpengResultListInfoServcPPSSrch",
+    "물품": "getOpengResultListInfoThngPPSSrch",
+    "공사": "getOpengResultListInfoCnstwkPPSSrch",
+    "외자": "getOpengResultListInfoFrgcptPPSSrch",
 }
+
+RESULT_SEARCH_TYPES = ["서비스", "물품", "공사", "외자"]
 
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
@@ -49,6 +54,20 @@ def _first_text(item: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _items_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    items = payload.get("response", {}).get("body", {}).get("items") or []
+    if isinstance(items, dict):
+        item = items.get("item")
+        if isinstance(item, list):
+            return item
+        if isinstance(item, dict):
+            return [item]
+        return []
+    if isinstance(items, list):
+        return items
+    return []
+
+
 def _date_windows(start_date: date | None, end_date: date | None, *, max_days: int = 31) -> list[tuple[date | None, date | None]]:
     if start_date is None or end_date is None or start_date > end_date:
         return [(start_date, end_date)]
@@ -64,18 +83,20 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
     notice_no = _first_text(item, "bidNtceNo", "bidNo")
-    notice_ord = _first_text(item, "bidNtceOrd", "bidOrd") or "000"
+    notice_ord = _first_text(item, "bidNtceOrd", "bidOrd", "bidNtceOdr") or "000"
     notice_name = _first_text(item, "bidNtceNm", "bidNm", "bsnsNm")
     open_date = _first_text(item, "opengDt", "opengDate", "bidOpengDt", "rlOpengDt")
     award_date = _first_text(item, "sucsfbidDate", "scsbidDt", "fnlSucsfDate", "cntrctCnclsDt")
     winner_name = _first_text(item, "prcbdrNm", "sucsfbidEntrpsNm", "bidwinnrNm", "entrpsNm")
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
+    result_status = _first_text(item, "opengRsltDivNm", "opengResultDivNm", "bidResultNm", "bidRsltNm", "bidPrcsStatNm", "progrsDivCdNm")
     result_id = ":".join(
         [
             business_type,
             notice_no or "-",
             notice_ord or "-",
             open_date or award_date or "-",
+            result_status or "-",
             winner_name or "-",
             award_amount or "-",
         ]
@@ -90,10 +111,11 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
         "notice_org_name": _first_text(item, "ntceInsttNm", "rgstTyNm", "orderInsttNm"),
         "open_date": open_date,
         "award_date": award_date,
+        "result_status": result_status,
         "contract_method": _first_text(item, "cntrctCnclsMthdNm", "cntrctMthdNm"),
         "award_method": _first_text(item, "sucsfbidMthdNm", "scsbidMthdNm"),
         "bid_method": _first_text(item, "bidMethdNm", "bidMthdNm"),
-        "estimated_price": _first_text(item, "presmptPrce", "bssamt", "rsrvtnPrce"),
+        "estimated_price": _first_text(item, "presmptPrce", "bssamt", "rsrvtnPrce", "rsrvtnPrceRngBgnRate"),
         "budget_amount": _first_text(item, "asignBdgtAmt", "bdgtAmt"),
         "award_amount": award_amount,
         "award_rate": _first_text(item, "sucsfbidRate", "scsbidRate", "bidRate"),
@@ -145,7 +167,7 @@ def _normalize_result_reason(participant: dict[str, Any], winner_name: str | Non
         return f"{rank_no}순위로 낙찰자보다 후순위"
     if note:
         return note
-    return "공식 응답에 탈락 사유 없음 - 순위/투찰률/비고 확인 필요"
+    return "공식 응답에 탈락 사유 없음 - 순위/비고 확인 필요"
 
 
 def normalize_opening_participant(item: dict[str, Any], winner_name: str | None = None) -> dict[str, Any]:
@@ -229,7 +251,7 @@ def _fetch_detail_items(
     body = payload.get("response", {}).get("body", {})
     return {
         "total_count": int(body.get("totalCount") or 0),
-        "items": body.get("items") or [],
+        "items": _items_from_payload(payload),
     }
 
 
@@ -334,16 +356,26 @@ def _matches_filter(result: dict[str, Any], keyword: str | None, demand_org_name
 
 
 def _sort_result_key(result: dict[str, Any]) -> str:
-    return result.get("award_date") or result.get("open_date") or ""
+    return result.get("open_date") or result.get("award_date") or ""
 
 
-def _base_params(api_key: str, start_date: date | None, end_date: date | None, page_no: int, rows: int) -> dict[str, Any]:
+def _base_params(
+    api_key: str,
+    start_date: date | None,
+    end_date: date | None,
+    page_no: int,
+    rows: int,
+    *,
+    keyword: str | None = None,
+    demand_org_name: str | None = None,
+) -> dict[str, Any]:
     params: dict[str, Any] = {
         "serviceKey": api_key,
         "pageNo": page_no,
         "numOfRows": rows,
         "type": "json",
-        "inqryDiv": "1",
+        # 1: 공고일, 2: 개찰일, 3: 입찰공고번호로 쓰이는 서비스라 날짜검색은 개찰일 기준으로 맞춘다.
+        "inqryDiv": "2",
     }
     begin = _date_param(start_date, "0000")
     end = _date_param(end_date, "2359")
@@ -351,6 +383,10 @@ def _base_params(api_key: str, start_date: date | None, end_date: date | None, p
         params["inqryBgnDt"] = begin
     if end:
         params["inqryEndDt"] = end
+    if _text(keyword):
+        params["bidNtceNm"] = _text(keyword)
+    if _text(demand_org_name):
+        params["dminsttNm"] = _text(demand_org_name)
     return params
 
 
@@ -362,11 +398,21 @@ def _fetch_result_page(
     rows: int,
     start_date: date | None,
     end_date: date | None,
+    keyword: str | None,
+    demand_org_name: str | None,
 ) -> dict[str, Any]:
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
     response = httpx.get(
         url,
-        params=_base_params(api_key, start_date, end_date, page_no, rows),
+        params=_base_params(
+            api_key,
+            start_date,
+            end_date,
+            page_no,
+            rows,
+            keyword=keyword,
+            demand_org_name=demand_org_name,
+        ),
         timeout=settings.nara_api_timeout_seconds,
     )
     if response.status_code == 403:
@@ -385,7 +431,7 @@ def _fetch_result_page(
         "item_type": item_type,
         "page_no": page_no,
         "total_count": int(body.get("totalCount") or 0),
-        "items": body.get("items") or [],
+        "items": _items_from_payload(payload),
     }
 
 
@@ -418,16 +464,11 @@ def search_bid_results(
     page_no: int = 1,
     num_of_rows: int = 10,
 ) -> dict[str, Any]:
-    api_key = (
-        settings.nara_result_api_key
-        or os.getenv("NARA_RESULT_API_KEY", "")
-        or settings.nara_api_key
-        or os.getenv("PUBLIC_DATA_API_KEY", "")
-    )
+    api_key = _result_api_key()
     if not api_key:
         raise ValueError("NARA_RESULT_API_KEY 또는 NARA_API_KEY를 backend/.env에 설정하세요.")
 
-    selected_types = [key for key in RESULT_OPERATION_BY_TYPE if key != "전체"] if not business_type or business_type == "전체" else [business_type]
+    selected_types = RESULT_SEARCH_TYPES if not business_type or business_type == "전체" else [business_type]
     api_rows = 100
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
     max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
@@ -445,12 +486,18 @@ def search_bid_results(
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_map = {
-            executor.submit(_fetch_result_page, api_key, item_type, operation, api_page, api_rows, window_start, window_end): (
+            executor.submit(
+                _fetch_result_page,
+                api_key,
                 item_type,
+                operation,
                 api_page,
+                api_rows,
                 window_start,
                 window_end,
-            )
+                keyword,
+                demand_org_name,
+            ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in first_page_jobs
         }
         remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
@@ -470,12 +517,18 @@ def search_bid_results(
                 errors.append(f"{item_type} {range_label}: {exc}")
 
         future_map = {
-            executor.submit(_fetch_result_page, api_key, item_type, operation, api_page, api_rows, window_start, window_end): (
+            executor.submit(
+                _fetch_result_page,
+                api_key,
                 item_type,
+                operation,
                 api_page,
+                api_rows,
                 window_start,
                 window_end,
-            )
+                keyword,
+                demand_org_name,
+            ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in remaining_jobs
         }
         for future in as_completed(future_map):

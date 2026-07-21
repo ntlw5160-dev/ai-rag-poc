@@ -445,6 +445,7 @@ class BidResultOut(BaseModel):
     notice_org_name: str | None = None
     open_date: str | None = None
     award_date: str | None = None
+    result_status: str | None = None
     contract_method: str | None = None
     award_method: str | None = None
     bid_method: str | None = None

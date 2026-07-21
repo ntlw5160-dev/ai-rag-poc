@@ -30,16 +30,27 @@ def _safe(value: str | None) -> str:
     return str(value or "").strip()
 
 
+def _date_text_input(label: str, value: date, key: str) -> date:
+    raw = st.text_input(label, value=value.strftime("%Y/%m/%d"), placeholder="YYYY/MM/DD", key=key)
+    normalized = raw.strip().replace(".", "/").replace("-", "/")
+    try:
+        year, month, day = [int(part) for part in normalized.split("/")]
+        return date(year, month, day)
+    except Exception:
+        st.warning(f"{label}은 YYYY/MM/DD 형식으로 입력하세요. 예: 2026/07/21")
+        return value
+
+
 with st.form("bid_result_search_form"):
     col1, col2 = st.columns(2)
     with col1:
         keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰업체명을 입력하세요")
-        start_date = st.date_input("조회 시작일", value=date.today() - timedelta(days=30))
+        start_date = _date_text_input("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
         business_type = st.selectbox("업무구분", business_types, index=0)
         page_no = st.number_input("페이지 번호", min_value=1, value=1, step=1)
     with col2:
         demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
-        end_date = st.date_input("조회 종료일", value=date.today())
+        end_date = _date_text_input("조회 종료일", date.today(), "bid_result_search_end_date")
         num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=20, step=5)
         st.write("")
     submitted = st.form_submit_button("결과 조회", type="primary", use_container_width=True)
@@ -101,6 +112,7 @@ for item in items:
             "공고기관": item.get("notice_org_name"),
             "개찰일시": item.get("open_date"),
             "낙찰일자": item.get("award_date"),
+            "진행상태": item.get("result_status"),
             "업무구분": item.get("business_type"),
             "낙찰업체": item.get("winner_name"),
             "낙찰금액": _amount(item.get("award_amount")),
@@ -161,6 +173,7 @@ detail_rows = [
     {"항목": "입찰방식", "내용": selected_item.get("bid_method")},
     {"항목": "개찰일시", "내용": selected_item.get("open_date")},
     {"항목": "낙찰일자", "내용": selected_item.get("award_date")},
+    {"항목": "진행상태", "내용": selected_item.get("result_status")},
     {"항목": "예정가격", "내용": _amount(selected_item.get("estimated_price"))},
     {"항목": "예산금액", "내용": _amount(selected_item.get("budget_amount"))},
     {"항목": "낙찰금액", "내용": _amount(selected_item.get("award_amount"))},
