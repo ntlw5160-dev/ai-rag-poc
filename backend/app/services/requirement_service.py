@@ -989,7 +989,7 @@ def _plain_text_from_html(value: str) -> str:
 
 
 def _token_set(value: str) -> set[str]:
-    return set(re.findall(r"[A-Za-z0-9가-힣]{2,}", _clean(value).lower()))
+    return set(re.findall(r"[A-Za-z0-9\uac00-\ud7a3]{2,}", _clean(value).lower()))
 
 
 def _is_table_duplicate_text(text: str, table_text: str) -> bool:
@@ -1022,12 +1022,69 @@ def _non_duplicate_detail_body_html(body: str, table_html: str) -> str:
     return "<ul>" + "".join(f"<li>{html.escape(part)}</li>" for part in kept) + "</ul>"
 
 
+def _extract_flat_quantity_table(body: str) -> tuple[str, str]:
+    """Restore flattened quantity tables embedded in a requirement detail cell.
+
+    pdfplumber sometimes extracts an inner table like
+    "구분 / 순번 / 분류 / 수량 / 비고" as one long text run.  Keep the outer
+    requirement table layout, but render that run back as a table in 세부내용.
+    """
+    header_pattern = (
+        r"(?:\ub3c4\uc785\s*\ub300\uc0c1\s*\uc218\ub7c9\s*)?"
+        r"\uad6c\ubd84\s*\uc21c\ubc88\s*\ubd84\ub958\s*\uc218\ub7c9\s*\ube44\uace0"
+    )
+    match = re.search(
+        header_pattern + r"\s*(?P<table>.*?)(?=\uacf5\ud1b5\s*\uc801\uc6a9\s*\uc694\uad6c\s*\uc0ac\ud56d|※|$)",
+        body,
+        flags=re.DOTALL,
+    )
+    if not match:
+        return body, ""
+
+    segment = _clean(match.group("table"))
+    row_pattern = re.compile(
+        r"(?P<seq>\d{1,3})\s+"
+        r"(?P<name>.+?)\s+"
+        r"(?P<count>\d{1,5})\s+"
+        r"(?P<ref>[A-Z]{2,5}-\d{3,4}(?:-\d+)?)"
+    )
+    rows: list[list[str]] = [["순번", "분류", "수량", "비고"]]
+    for row_match in row_pattern.finditer(segment):
+        name = _clean(row_match.group("name"))
+        if not name:
+            continue
+        rows.append(
+            [
+                row_match.group("seq"),
+                name,
+                row_match.group("count"),
+                row_match.group("ref"),
+            ]
+        )
+    if len(rows) <= 1:
+        return body, ""
+
+    total_match = re.search(r"\ud569\uacc4\s*(?P<total>\d{1,6})", segment)
+    if total_match:
+        rows.append(["", "합계", total_match.group("total"), ""])
+
+    restored_table = _table_to_html(rows)
+    remaining = (body[: match.start()] + " " + body[match.end() :]).strip()
+    return remaining, restored_table
+
+
 def _requirement_detail_html(text: str) -> str:
     body, tables = _split_text_and_markdown_tables(text or "")
+    body, flat_table_html = _extract_flat_quantity_table(body)
     if tables:
         table_html = re.sub(r"^\s*####\s*(?:원문\s*표\s*요약|\?먮Ц\s*\?{2,}\s*\?붿빟)\s*", "", tables).strip()
-        body_html = _non_duplicate_detail_body_html(body, table_html)
-        return "".join(part for part in (body_html, table_html) if part) or "-"
+        combined_table_html = flat_table_html + table_html
+        body_html = _non_duplicate_detail_body_html(body, combined_table_html)
+        return "".join(part for part in (body_html, flat_table_html, table_html) if part) or "-"
+
+    if flat_table_html:
+        body_html = _non_duplicate_detail_body_html(body, flat_table_html)
+        return "".join(part for part in (body_html, flat_table_html) if part) or "-"
 
     body_summary = _analysis_cell_text(body, summarize_over=1200, max_points=10)
     return f"<div>{html.escape(body_summary)}</div>" if body_summary else "-"

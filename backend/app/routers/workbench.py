@@ -12,6 +12,18 @@ router = APIRouter(prefix="/rfp-workbench", tags=["rfp-workbench"])
 
 VALID_REVIEW_STATUSES = {"UNREVIEWED", "REVIEWING", "RESPONDED", "CONFIRMED", "EXCLUDED"}
 VALID_RISK_LEVELS = {"NONE", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
+FALSE_REQUIREMENT_PREFIXES = {"AES", "ARIA", "DES", "RSA", "SHA", "SSL", "TLS"}
+
+
+def _requirement_prefix(value: str | None) -> str:
+    return str(value or "").upper().split("-", 1)[0].strip()
+
+
+def _is_false_requirement(item: RfpRequirement) -> bool:
+    return (
+        _requirement_prefix(item.requirement_code) in FALSE_REQUIREMENT_PREFIXES
+        or _requirement_prefix(item.requirement_category) in FALSE_REQUIREMENT_PREFIXES
+    )
 
 
 def _requirement_out(item: RfpRequirement) -> dict:
@@ -87,6 +99,7 @@ def get_workbench(analysis_version_id: int, _: CurrentUser, db: Session = Depend
         .order_by(RfpRequirement.requirement_category, RfpRequirement.requirement_code)
         .all()
     )
+    requirements = [item for item in requirements if not _is_false_requirement(item)]
     checklist_items = (
         db.query(BidChecklistItem)
         .filter(BidChecklistItem.analysis_version_id == analysis_version_id)
