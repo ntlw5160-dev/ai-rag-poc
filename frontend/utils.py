@@ -1,4 +1,6 @@
 import base64
+import calendar
+from datetime import date
 import json
 import re
 
@@ -196,6 +198,71 @@ def show_api_error(exc: Exception):
         st.error(exc.args[0])
     else:
         st.error(str(exc))
+
+
+def korean_date_picker(label: str, value: date, key: str) -> date:
+    """A click-based date picker with Korean month and weekday labels.
+
+    Streamlit's built-in date_input can render the popup calendar in English
+    depending on the frontend locale. This widget keeps selection clickable
+    while rendering the calendar labels ourselves.
+    """
+    value_key = f"{key}_value"
+    month_key = f"{key}_month"
+    if value_key not in st.session_state:
+        st.session_state[value_key] = value
+    if month_key not in st.session_state:
+        st.session_state[month_key] = date(value.year, value.month, 1)
+
+    selected: date = st.session_state[value_key]
+    visible_month: date = st.session_state[month_key]
+    st.caption(label)
+
+    if hasattr(st, "popover"):
+        picker_context = st.popover(f"{selected.strftime('%Y/%m/%d')} 선택", use_container_width=True)
+    else:
+        picker_context = st.expander(f"{selected.strftime('%Y/%m/%d')} 선택")
+
+    with picker_context:
+        nav_cols = st.columns([1, 3, 1])
+        if nav_cols[0].button("‹", key=f"{key}_prev_month", use_container_width=True):
+            prev_month = visible_month.month - 1
+            prev_year = visible_month.year
+            if prev_month == 0:
+                prev_year -= 1
+                prev_month = 12
+            st.session_state[month_key] = date(prev_year, prev_month, 1)
+            st.rerun()
+        nav_cols[1].markdown(
+            f"<div style='text-align:center;font-weight:700;padding-top:0.35rem'>{visible_month.year}년 {visible_month.month}월</div>",
+            unsafe_allow_html=True,
+        )
+        if nav_cols[2].button("›", key=f"{key}_next_month", use_container_width=True):
+            next_month = visible_month.month + 1
+            next_year = visible_month.year
+            if next_month == 13:
+                next_year += 1
+                next_month = 1
+            st.session_state[month_key] = date(next_year, next_month, 1)
+            st.rerun()
+
+        for column, weekday in zip(st.columns(7), ["월", "화", "수", "목", "금", "토", "일"]):
+            column.markdown(f"<div style='text-align:center;font-weight:700;color:#64748b'>{weekday}</div>", unsafe_allow_html=True)
+
+        for week in calendar.Calendar(firstweekday=0).monthdatescalendar(visible_month.year, visible_month.month):
+            day_cols = st.columns(7)
+            for column, day in zip(day_cols, week):
+                if day.month != visible_month.month:
+                    column.markdown("&nbsp;", unsafe_allow_html=True)
+                    continue
+                is_selected = day == selected
+                label_text = f"{day.day}일" if is_selected else str(day.day)
+                if column.button(label_text, key=f"{key}_{day.isoformat()}", use_container_width=True):
+                    st.session_state[value_key] = day
+                    st.session_state[month_key] = date(day.year, day.month, 1)
+                    st.rerun()
+
+    return st.session_state[value_key]
 
 
 def strip_legacy_analysis_html(result_html: str) -> str:

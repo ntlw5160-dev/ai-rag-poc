@@ -7,7 +7,7 @@ import streamlit as st
 
 from api_client import api
 from ui import hero
-from utils import init_session, require_login, show_api_error
+from utils import init_session, korean_date_picker, require_login, show_api_error
 
 init_session()
 require_login()
@@ -41,19 +41,18 @@ def _date_text_input(label: str, value: date, key: str) -> date:
         return value
 
 
-with st.form("bid_result_search_form"):
-    col1, col2 = st.columns(2)
-    with col1:
-        keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰업체명을 입력하세요")
-        start_date = _date_text_input("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
-        business_type = st.selectbox("업무구분", business_types, index=0)
-        page_no = st.number_input("페이지 번호", min_value=1, value=1, step=1)
-    with col2:
-        demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
-        end_date = _date_text_input("조회 종료일", date.today(), "bid_result_search_end_date")
-        num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=20, step=5)
-        st.write("")
-    submitted = st.form_submit_button("결과 조회", type="primary", use_container_width=True)
+col1, col2 = st.columns(2)
+with col1:
+    keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰업체명을 입력하세요")
+    start_date = korean_date_picker("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
+    business_type = st.selectbox("업무구분", business_types, index=0)
+    page_no = st.number_input("페이지 번호", min_value=1, value=1, step=1)
+with col2:
+    demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
+    end_date = korean_date_picker("조회 종료일", date.today(), "bid_result_search_end_date")
+    num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=20, step=5)
+    st.write("")
+submitted = st.button("결과 조회", type="primary", use_container_width=True)
 
 if submitted:
     started_at = time.perf_counter()

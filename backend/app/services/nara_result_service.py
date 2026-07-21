@@ -454,6 +454,62 @@ def _collect_matching_results(
     return matches
 
 
+def _is_success_result(result: dict[str, Any]) -> bool:
+    status = _text(result.get("result_status"))
+    if not status:
+        return True
+    return any(keyword in status for keyword in ("개찰완료", "낙찰", "선정"))
+
+
+def _pick_award_participant(participants: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not participants:
+        return None
+    for participant in participants:
+        status = _text(participant.get("result_status")) + " " + _text(participant.get("loss_reason"))
+        if any(keyword in status for keyword in ("낙찰", "선정", "1순위", "Y")):
+            return participant
+    ranked = sorted(
+        participants,
+        key=lambda row: _pick_int(row.get("rank") or "") or 999999,
+    )
+    return ranked[0] if ranked else participants[0]
+
+
+def _enrich_award_summary(api_key: str, result: dict[str, Any]) -> None:
+    if result.get("winner_name") and result.get("award_amount") and result.get("award_rate"):
+        return
+    if not result.get("bid_notice_no") or not _is_success_result(result):
+        return
+
+    try:
+        completed_items = _fetch_detail_items(
+            api_key,
+            OPENING_COMPLETED_OPERATION,
+            result["bid_notice_no"],
+            result.get("bid_notice_ord"),
+        ).get("items") or []
+    except Exception:
+        return
+
+    participants = _dedupe_participants(
+        [
+            normalize_opening_participant(item, winner_name=result.get("winner_name"))
+            for item in completed_items
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
+        ]
+    )
+    winner = _pick_award_participant(participants)
+    if not winner:
+        return
+
+    result["winner_name"] = result.get("winner_name") or winner.get("company_name")
+    result["winner_ceo_name"] = result.get("winner_ceo_name") or winner.get("ceo_name")
+    result["winner_business_no"] = result.get("winner_business_no") or winner.get("business_no")
+    result["award_amount"] = result.get("award_amount") or winner.get("bid_amount")
+    result["award_rate"] = result.get("award_rate") or winner.get("bid_rate")
+
+
 def search_bid_results(
     *,
     keyword: str | None = None,
@@ -544,12 +600,15 @@ def search_bid_results(
     all_matches.sort(key=_sort_result_key, reverse=True)
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
+    page_items = all_matches[start:end]
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        list(executor.map(lambda item: _enrich_award_summary(api_key, item), page_items))
 
     return {
         "page_no": page_no,
         "num_of_rows": num_of_rows,
         "api_total_count": api_total_count,
         "filtered_count": len(all_matches),
-        "items": all_matches[start:end],
+        "items": page_items,
         "errors": errors,
     }
