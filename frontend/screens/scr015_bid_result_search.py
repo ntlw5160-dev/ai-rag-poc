@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import math
 import time
 
 import site_setup  # noqa: F401
@@ -15,6 +16,9 @@ require_login()
 hero("입찰결과 조회", "나라장터 낙찰/개찰 결과를 검색하고 낙찰업체, 낙찰금액, 낙찰률을 확인합니다.")
 
 business_types = ["전체", "서비스", "물품", "공사", "외자"]
+
+if "bid_result_search_page_no" not in st.session_state:
+    st.session_state.bid_result_search_page_no = 1
 
 
 def _amount(value: str | None) -> str:
@@ -46,15 +50,15 @@ with col1:
     keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰업체명을 입력하세요")
     start_date = korean_date_picker("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
     business_type = st.selectbox("업무구분", business_types, index=0)
-    page_no = st.number_input("페이지 번호", min_value=1, value=1, step=1)
+    num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=100, step=10)
 with col2:
     demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
     end_date = korean_date_picker("조회 종료일", date.today(), "bid_result_search_end_date")
-    num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=20, step=5)
     st.write("")
 submitted = st.button("결과 조회", type="primary", use_container_width=True)
 
-if submitted:
+
+def run_bid_result_search(target_page_no: int) -> None:
     started_at = time.perf_counter()
     status_box = st.empty()
     status_box.info("조회중 · 경과 0초")
@@ -65,9 +69,10 @@ if submitted:
             start_date=start_date.isoformat(),
             end_date=end_date.isoformat(),
             business_type=business_type,
-            page_no=int(page_no),
+            page_no=int(target_page_no),
             num_of_rows=int(num_of_rows),
         )
+        st.session_state.bid_result_search_page_no = int(target_page_no)
         st.session_state.selected_bid_result_id = None
         elapsed = int(time.perf_counter() - started_at)
         st.session_state.bid_result_search_status = {"status": "COMPLETED", "elapsed_seconds": elapsed}
@@ -77,6 +82,10 @@ if submitted:
         st.session_state.bid_result_search_status = {"status": "FAILED", "elapsed_seconds": elapsed}
         status_box.error(f"조회실패 · 경과 {elapsed}초")
         show_api_error(exc)
+
+
+if submitted:
+    run_bid_result_search(1)
 
 search_status = st.session_state.get("bid_result_search_status")
 if search_status:
@@ -100,6 +109,27 @@ st.caption(
 if not items:
     st.warning("조회 결과가 없습니다. 기간, 업무구분, 키워드를 조정하세요.")
     st.stop()
+
+filtered_count = int(result.get("filtered_count") or 0)
+current_page = int(result.get("page_no") or st.session_state.get("bid_result_search_page_no") or 1)
+page_size = int(result.get("num_of_rows") or num_of_rows or 100)
+total_pages = max(1, math.ceil(filtered_count / page_size)) if filtered_count else 1
+start_index = ((current_page - 1) * page_size) + 1 if filtered_count else 0
+end_index = min(current_page * page_size, filtered_count)
+
+pager_cols = st.columns([1, 2, 1])
+if pager_cols[0].button("← 이전 페이지", disabled=current_page <= 1, use_container_width=True, key="bid_result_prev_page"):
+    run_bid_result_search(current_page - 1)
+    st.rerun()
+pager_cols[1].markdown(
+    f"<div style='text-align:center;padding-top:0.45rem;color:#475569'>"
+    f"{start_index:,}–{end_index:,} / {filtered_count:,}건 · {current_page:,} / {total_pages:,} 페이지"
+    f"</div>",
+    unsafe_allow_html=True,
+)
+if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_pages, use_container_width=True, key="bid_result_next_page"):
+    run_bid_result_search(current_page + 1)
+    st.rerun()
 
 rows = []
 for item in items:
