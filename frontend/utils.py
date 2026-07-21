@@ -1,5 +1,4 @@
 import base64
-import calendar
 from datetime import date
 import json
 import re
@@ -201,85 +200,16 @@ def show_api_error(exc: Exception):
 
 
 def korean_date_picker(label: str, value: date, key: str) -> date:
-    """Month/year selectors plus a clickable Korean calendar grid."""
-    value_key = f"{key}_value"
-    month_key = f"{key}_visible_month"
-    if value_key not in st.session_state:
-        st.session_state[value_key] = value
-    if month_key not in st.session_state:
-        st.session_state[month_key] = date(value.year, value.month, 1)
+    """Use Streamlit's native date picker UI with a Korean-friendly date format.
 
-    selected: date = st.session_state[value_key]
-    visible_month: date = st.session_state[month_key]
-    today = date.today()
-    years = list(range(today.year - 10, today.year + 6))
-    if visible_month.year not in years:
-        years.append(visible_month.year)
-        years.sort()
-
-    st.caption(label)
-    nav_left, month_col, year_col, nav_right = st.columns([0.35, 1, 1, 0.35])
-    if nav_left.button("\u25c0", key=f"{key}_prev_month", use_container_width=True):
-        prev_month = visible_month.month - 1
-        prev_year = visible_month.year
-        if prev_month == 0:
-            prev_year -= 1
-            prev_month = 12
-        st.session_state[month_key] = date(prev_year, prev_month, 1)
-        st.rerun()
-
-    picked_month = month_col.selectbox(
-        "\uc6d4",
-        list(range(1, 13)),
-        index=visible_month.month - 1,
-        format_func=lambda month: f"{month}\uc6d4",
-        key=f"{key}_month",
-        label_visibility="collapsed",
-    )
-
-    picked_year = year_col.selectbox(
-        "\ub144\ub3c4",
-        years,
-        index=years.index(visible_month.year),
-        format_func=lambda year: f"{year}",
-        key=f"{key}_year",
-        label_visibility="collapsed",
-    )
-
-    if nav_right.button("\u25b6", key=f"{key}_next_month", use_container_width=True):
-        next_month = visible_month.month + 1
-        next_year = visible_month.year
-        if next_month == 13:
-            next_year += 1
-            next_month = 1
-        st.session_state[month_key] = date(next_year, next_month, 1)
-        st.rerun()
-
-    new_visible_month = date(picked_year, picked_month, 1)
-    if new_visible_month != visible_month:
-        st.session_state[month_key] = new_visible_month
-        visible_month = new_visible_month
-
-    for column, weekday in zip(st.columns(7), ["\uc77c", "\uc6d4", "\ud654", "\uc218", "\ubaa9", "\uae08", "\ud1a0"]):
-        column.markdown(
-            f"<div style='text-align:center;font-weight:700;color:#334155;font-size:0.86rem'>{weekday}</div>",
-            unsafe_allow_html=True,
-        )
-
-    for week in calendar.Calendar(firstweekday=6).monthdatescalendar(visible_month.year, visible_month.month):
-        day_cols = st.columns(7)
-        for column, day in zip(day_cols, week):
-            if day.month != visible_month.month:
-                column.markdown("&nbsp;", unsafe_allow_html=True)
-                continue
-            is_selected = day == selected
-            label_text = f"\u25cf {day.day}" if is_selected else str(day.day)
-            if column.button(label_text, key=f"{key}_{day.isoformat()}", use_container_width=True):
-                st.session_state[value_key] = day
-                st.session_state[month_key] = date(day.year, day.month, 1)
-                st.rerun()
-
-    return st.session_state[value_key]
+    Streamlit does not expose a public locale option for the popup calendar
+    labels, so this keeps the original compact date-input UI instead of drawing
+    a separate always-open calendar.
+    """
+    picked = st.date_input(label, value=value, format="YYYY/MM/DD", key=key)
+    if isinstance(picked, date):
+        return picked
+    return value
 
 
 def strip_legacy_analysis_html(result_html: str) -> str:
