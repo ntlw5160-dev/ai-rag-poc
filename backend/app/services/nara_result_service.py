@@ -68,6 +68,26 @@ def _items_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _raise_nara_http_error(response: httpx.Response, *, service_label: str) -> None:
+    if response.status_code == 403:
+        raise PermissionError(
+            "나라장터 낙찰정보서비스 API 권한이 없습니다. "
+            "공공데이터포털에서 조달청_나라장터 낙찰정보서비스 활용신청 후 승인된 인증키를 "
+            "backend/.env의 NARA_RESULT_API_KEY에 설정하세요."
+        )
+    if response.status_code == 429:
+        raise RuntimeError(
+            f"{service_label} API 호출량이 많아 일시 제한되었습니다. "
+            "잠시 후 다시 조회하거나 기간/업무구분을 좁혀주세요."
+        )
+    if response.status_code >= 500:
+        raise RuntimeError(
+            f"{service_label} API 서버가 일시적으로 불안정합니다({response.status_code}). "
+            "잠시 후 다시 조회해주세요."
+        )
+    response.raise_for_status()
+
+
 def _date_windows(start_date: date | None, end_date: date | None, *, max_days: int = 31) -> list[tuple[date | None, date | None]]:
     if start_date is None or end_date is None or start_date > end_date:
         return [(start_date, end_date)]
@@ -237,13 +257,7 @@ def _fetch_detail_items(
         params=_detail_params(api_key, bid_notice_no, bid_notice_ord, 1, rows),
         timeout=settings.nara_api_timeout_seconds,
     )
-    if response.status_code == 403:
-        raise PermissionError(
-            "나라장터 낙찰정보서비스 API 권한이 없습니다. "
-            "공공데이터포털에서 조달청_나라장터 낙찰정보서비스 활용신청 후 승인된 인증키를 "
-            "backend/.env의 NARA_RESULT_API_KEY에 설정하세요."
-        )
-    response.raise_for_status()
+    _raise_nara_http_error(response, service_label="나라장터 상세조회")
     payload = response.json()
     header = payload.get("response", {}).get("header", {})
     if header.get("resultCode") not in (None, "00"):
@@ -290,22 +304,27 @@ def get_bid_opening_details(
     failing_items: list[dict[str, Any]] = []
     rebid_items: list[dict[str, Any]] = []
 
-    for label, operation, target in [
-        ("개찰완료", OPENING_COMPLETED_OPERATION, completed_items),
-        ("유찰", OPENING_FAILING_OPERATION, failing_items),
-        ("재입찰", OPENING_REBID_OPERATION, rebid_items),
-    ]:
-        try:
-            target.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
-        except Exception as exc:
-            errors.append(f"{label} 조회 실패: {exc}")
+    try:
+        completed_items.extend(_fetch_detail_items(api_key, OPENING_COMPLETED_OPERATION, bid_notice_no, bid_notice_ord).get("items") or [])
+    except Exception as exc:
+        errors.append(f"개찰완료 조회 실패: {exc}")
 
     operation = OPENING_RESULT_OPERATION_BY_TYPE.get(business_type or "")
-    if operation:
+    if operation and not completed_items:
         try:
             opening_items.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
         except Exception as exc:
             errors.append(f"개찰결과 조회 실패: {exc}")
+
+    if not completed_items and not opening_items:
+        for label, operation, target in [
+            ("유찰", OPENING_FAILING_OPERATION, failing_items),
+            ("재입찰", OPENING_REBID_OPERATION, rebid_items),
+        ]:
+            try:
+                target.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
+            except Exception as exc:
+                errors.append(f"{label} 조회 실패: {exc}")
 
     raw_participant_items = completed_items or opening_items
     participants = _dedupe_participants(
@@ -498,13 +517,7 @@ def _fetch_result_page(
         ),
         timeout=settings.nara_api_timeout_seconds,
     )
-    if response.status_code == 403:
-        raise PermissionError(
-            "나라장터 낙찰정보서비스 API 권한이 없습니다. "
-            "공공데이터포털에서 '조달청_나라장터 낙찰정보서비스' 활용신청 후 "
-            "승인된 서비스키를 backend/.env의 NARA_RESULT_API_KEY에 설정하세요."
-        )
-    response.raise_for_status()
+    _raise_nara_http_error(response, service_label="나라장터 입찰결과")
     payload = response.json()
     header = payload.get("response", {}).get("header", {})
     if header.get("resultCode") not in (None, "00"):
