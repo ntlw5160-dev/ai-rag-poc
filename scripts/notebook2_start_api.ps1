@@ -21,7 +21,10 @@ if (-not (Test-Path ".venv")) {
 }
 
 & .\.venv\Scripts\Activate.ps1
-pip install -q -r requirements.txt
+# Start package installation through python.exe instead of pip.exe.
+# Some Windows application-control policies block generated console wrapper
+# executables such as pip.exe and uvicorn.exe.
+& .\.venv\Scripts\python.exe -m pip install -q -r requirements.txt
 
 Write-Host "Ollama 준비 명령:"
 Write-Host "  ollama pull qwen3:8b"
