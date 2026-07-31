@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     nara_api_timeout_seconds: int = 15
     nara_api_max_scan_pages: int = 30
     nara_api_parallel_workers: int = 8
+    nara_result_participant_search_limit: int = 1000
 
     @field_validator("use_mock_llm", mode="before")
     @classmethod

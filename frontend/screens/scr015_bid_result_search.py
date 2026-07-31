@@ -47,7 +47,7 @@ def _date_text_input(label: str, value: date, key: str) -> date:
 
 col1, col2 = st.columns(2)
 with col1:
-    keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰업체명을 입력하세요")
+    keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰/참여업체명을 입력하세요")
     start_date = korean_date_picker("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
     business_type = st.selectbox("업무구분", business_types, index=0)
     num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=100, step=10)
@@ -132,23 +132,26 @@ if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_p
     st.rerun()
 
 rows = []
+has_matched_company = any(item.get("matched_company_name") for item in items)
 for item in items:
-    rows.append(
-        {
-            "입찰공고번호": item.get("bid_notice_no"),
-            "공고명": item.get("notice_name"),
-            "수요기관": item.get("demand_org_name"),
-            "공고기관": item.get("notice_org_name"),
-            "개찰일시": item.get("open_date"),
-            "낙찰일자": item.get("award_date"),
-            "진행상태": item.get("result_status"),
-            "업무구분": item.get("business_type"),
-            "낙찰업체": item.get("winner_name"),
-            "낙찰금액": _amount(item.get("award_amount")),
-            "낙찰률": item.get("award_rate"),
-            "상세 링크": item.get("detail_url"),
-        }
-    )
+    row = {
+        "입찰공고번호": item.get("bid_notice_no"),
+        "공고명": item.get("notice_name"),
+        "수요기관": item.get("demand_org_name"),
+        "공고기관": item.get("notice_org_name"),
+        "개찰일시": item.get("open_date"),
+        "낙찰일자": item.get("award_date"),
+        "진행상태": item.get("result_status"),
+        "업무구분": item.get("business_type"),
+        "낙찰업체": item.get("winner_name"),
+        "낙찰금액": _amount(item.get("award_amount")),
+        "낙찰률": item.get("award_rate"),
+        "상세 링크": item.get("detail_url"),
+    }
+    if has_matched_company:
+        row["검색매칭업체"] = item.get("matched_company_name") or ""
+        row["매칭업체상태"] = item.get("matched_company_status") or ""
+    rows.append(row)
 
 st.caption("표에서 공고번호, 공고명, 수요기관 등 어느 셀이든 클릭하면 해당 결과의 상세조회가 아래에 표시됩니다.")
 table_event = st.dataframe(
@@ -211,6 +214,18 @@ detail_rows = [
     {"항목": "대표자", "내용": selected_item.get("winner_ceo_name")},
     {"항목": "사업자번호", "내용": selected_item.get("winner_business_no")},
 ]
+if selected_item.get("matched_company_name"):
+    detail_rows.extend(
+        [
+            {"항목": "검색매칭업체", "내용": selected_item.get("matched_company_name")},
+            {"항목": "매칭업체 사업자번호", "내용": selected_item.get("matched_company_business_no")},
+            {"항목": "매칭업체 순위", "내용": selected_item.get("matched_company_rank")},
+            {"항목": "매칭업체 투찰금액", "내용": _amount(selected_item.get("matched_company_bid_amount"))},
+            {"항목": "매칭업체 투찰률", "내용": selected_item.get("matched_company_bid_rate")},
+            {"항목": "매칭업체 상태", "내용": selected_item.get("matched_company_status")},
+            {"항목": "매칭업체 비고", "내용": selected_item.get("matched_company_note")},
+        ]
+    )
 detail_rows = [{"항목": row["항목"], "내용": _safe(row.get("내용")) or "-"} for row in detail_rows]
 st.dataframe(detail_rows, use_container_width=True, hide_index=True)
 

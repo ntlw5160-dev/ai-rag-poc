@@ -355,6 +355,89 @@ def _matches_filter(result: dict[str, Any], keyword: str | None, demand_org_name
     return True
 
 
+def _matches_demand_filter(result: dict[str, Any], demand_org_name: str | None) -> bool:
+    demand_org_name = _text(demand_org_name).lower()
+    if not demand_org_name:
+        return True
+    return demand_org_name in (result.get("demand_org_name") or "").lower()
+
+
+def _matches_participant_keyword(participant: dict[str, Any], keyword: str) -> bool:
+    keyword = _text(keyword).lower()
+    if not keyword:
+        return False
+    searchable = " ".join(
+        [
+            participant.get("company_name") or "",
+            participant.get("business_no") or "",
+            participant.get("ceo_name") or "",
+            participant.get("result_status") or "",
+            participant.get("loss_reason") or "",
+            participant.get("note") or "",
+        ]
+    ).lower()
+    return keyword in searchable
+
+
+def _attach_participant_keyword_match(api_key: str, result: dict[str, Any], keyword: str) -> bool:
+    if not _text(keyword) or not result.get("bid_notice_no"):
+        return False
+
+    raw_participant_items: list[dict[str, Any]] = []
+    try:
+        raw_participant_items.extend(
+            _fetch_detail_items(
+                api_key,
+                OPENING_COMPLETED_OPERATION,
+                result["bid_notice_no"],
+                result.get("bid_notice_ord"),
+            ).get("items")
+            or []
+        )
+    except Exception:
+        raw_participant_items = []
+
+    if not raw_participant_items:
+        operation = OPENING_RESULT_OPERATION_BY_TYPE.get(result.get("business_type") or "")
+        if operation:
+            try:
+                raw_participant_items.extend(
+                    _fetch_detail_items(
+                        api_key,
+                        operation,
+                        result["bid_notice_no"],
+                        result.get("bid_notice_ord"),
+                    ).get("items")
+                    or []
+                )
+            except Exception:
+                raw_participant_items = []
+
+    participants = _dedupe_participants(
+        [
+            normalize_opening_participant(item, winner_name=result.get("winner_name"))
+            for item in raw_participant_items
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
+        ]
+    )
+
+    for participant in participants:
+        if not _matches_participant_keyword(participant, keyword):
+            continue
+
+        result["matched_company_name"] = participant.get("company_name")
+        result["matched_company_business_no"] = participant.get("business_no")
+        result["matched_company_bid_amount"] = participant.get("bid_amount")
+        result["matched_company_bid_rate"] = participant.get("bid_rate")
+        result["matched_company_status"] = participant.get("loss_reason") or participant.get("result_status")
+        result["matched_company_rank"] = participant.get("rank")
+        result["matched_company_note"] = participant.get("note")
+        return True
+
+    return False
+
+
 def _sort_result_key(result: dict[str, Any]) -> str:
     return result.get("open_date") or result.get("award_date") or ""
 
@@ -439,18 +522,51 @@ def _collect_matching_results(
     pages: list[dict[str, Any]],
     keyword: str | None,
     demand_org_name: str | None,
+    api_key: str | None = None,
+    errors: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
     seen_result_ids: set[str] = set()
+    participant_candidates: list[dict[str, Any]] = []
+    normalized_keyword = _text(keyword)
     for page in pages:
         item_type = page["item_type"]
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
             if result["result_id"] in seen_result_ids:
                 continue
+            if not _matches_demand_filter(result, demand_org_name):
+                continue
             if _matches_filter(result, keyword, demand_org_name):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
+            elif normalized_keyword and api_key:
+                participant_candidates.append(result)
+
+    if normalized_keyword and api_key and participant_candidates:
+        limit = max(int(settings.nara_result_participant_search_limit or 0), 0)
+        scan_targets = participant_candidates if limit <= 0 else participant_candidates[:limit]
+        if limit > 0 and len(participant_candidates) > limit and errors is not None:
+            errors.append(
+                "참여업체명 상세 검색 후보가 많아 "
+                f"상위 {limit:,}건까지만 개찰 상세를 확인했습니다. "
+                "기간/업무구분을 좁히면 더 정확하게 조회됩니다."
+            )
+
+        max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_map = {
+                executor.submit(_attach_participant_keyword_match, api_key, result, normalized_keyword): result
+                for result in scan_targets
+            }
+            for future in as_completed(future_map):
+                result = future_map[future]
+                try:
+                    if future.result() and result["result_id"] not in seen_result_ids:
+                        seen_result_ids.add(result["result_id"])
+                        matches.append(result)
+                except Exception:
+                    continue
     return matches
 
 
@@ -551,7 +667,7 @@ def search_bid_results(
                 api_rows,
                 window_start,
                 window_end,
-                keyword,
+                None,
                 demand_org_name,
             ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in first_page_jobs
@@ -582,7 +698,7 @@ def search_bid_results(
                 api_rows,
                 window_start,
                 window_end,
-                keyword,
+                None,
                 demand_org_name,
             ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in remaining_jobs
@@ -595,7 +711,8 @@ def search_bid_results(
                 range_label = f"{window_start or '-'}~{window_end or '-'}"
                 errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
 
-    all_matches = _collect_matching_results(fetched_pages, keyword, demand_org_name)
+    errors = list(dict.fromkeys(errors))
+    all_matches = _collect_matching_results(fetched_pages, keyword, demand_org_name, api_key=api_key, errors=errors)
     errors = list(dict.fromkeys(errors))
     all_matches.sort(key=_sort_result_key, reverse=True)
     start = (page_no - 1) * num_of_rows

@@ -456,6 +456,13 @@ class BidResultOut(BaseModel):
     winner_name: str | None = None
     winner_ceo_name: str | None = None
     winner_business_no: str | None = None
+    matched_company_name: str | None = None
+    matched_company_business_no: str | None = None
+    matched_company_bid_amount: str | None = None
+    matched_company_bid_rate: str | None = None
+    matched_company_status: str | None = None
+    matched_company_rank: str | None = None
+    matched_company_note: str | None = None
     detail_url: str | None = None
     raw: dict = Field(default_factory=dict)
 
