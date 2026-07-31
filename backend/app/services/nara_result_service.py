@@ -667,7 +667,7 @@ def search_bid_results(
                 api_rows,
                 window_start,
                 window_end,
-                None,
+                keyword,
                 demand_org_name,
             ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in first_page_jobs
@@ -698,7 +698,7 @@ def search_bid_results(
                 api_rows,
                 window_start,
                 window_end,
-                None,
+                keyword,
                 demand_org_name,
             ): (item_type, api_page, window_start, window_end)
             for item_type, operation, api_page, window_start, window_end in remaining_jobs
