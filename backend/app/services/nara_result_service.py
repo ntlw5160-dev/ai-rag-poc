@@ -115,7 +115,15 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     notice_name = _first_text(item, "bidNtceNm", "bidNm", "bsnsNm")
     open_date = _first_text(item, "opengDt", "opengDate", "bidOpengDt", "rlOpengDt")
     award_date = _first_text(item, "sucsfbidDate", "scsbidDt", "fnlSucsfDate", "cntrctCnclsDt")
-    winner_name = _first_text(item, "prcbdrNm", "sucsfbidEntrpsNm", "bidwinnrNm", "entrpsNm")
+    winner_name = _first_text(
+        item,
+        "prcbdrNm",
+        "sucsfbidEntrpsNm",
+        "fnlSucsfEntrpsNm",
+        "fnlSucsfCorpNm",
+        "bidwinnrNm",
+        "entrpsNm",
+    )
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
     result_status = _first_text(item, "opengRsltDivNm", "opengResultDivNm", "bidResultNm", "bidRsltNm", "bidPrcsStatNm", "progrsDivCdNm")
     result_id = ":".join(
@@ -494,7 +502,7 @@ def _base_params(
         params["inqryBgnDt"] = begin
     if end:
         params["inqryEndDt"] = end
-    if _text(keyword) and keyword_field:
+    if _text(keyword) and keyword_field and not keyword_field.startswith("__"):
         params[keyword_field] = _text(keyword)
     if _text(demand_org_name):
         params["dminsttNm"] = _text(demand_org_name)
@@ -506,11 +514,13 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
-        ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("winner-local", "__local_winner__", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label == "winner-local":
+        return min(total_pages, min(max_scan_pages, 5))
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
     return min(total_pages, max_scan_pages)
