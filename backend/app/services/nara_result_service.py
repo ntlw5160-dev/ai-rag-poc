@@ -119,8 +119,8 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
-    if search_label.startswith("company-"):
-        return _date_windows(start_date, end_date)
+    if search_label != "all":
+        return [(start_date, end_date)]
     return _date_windows(start_date, end_date)
 
 
