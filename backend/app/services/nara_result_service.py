@@ -689,7 +689,7 @@ def search_bid_results(
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
     keyword_specs = _keyword_search_specs(keyword)
-    date_windows = [(start_date, end_date)] if _text(keyword) else _date_windows(start_date, end_date)
+    date_windows = _date_windows(start_date, end_date)
 
     first_page_jobs = [
         (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
