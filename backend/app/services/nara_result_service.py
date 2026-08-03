@@ -514,13 +514,14 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
-        ("winner-local", "__local_winner__", SUCCESS_BID_OPERATION_BY_TYPE),
+        # 낙찰업체명은 공공데이터 API가 제공하는 검색 조건으로만 조회한다.
+        # 업체명 전체 스캔을 실시간으로 수행하면 기간×업무구분×페이지 수만큼
+        # 호출이 폭증해 120초 타임아웃이 발생한다.
+        ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label == "winner-local":
-        return min(total_pages, max_scan_pages)
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
     return min(total_pages, max_scan_pages)
