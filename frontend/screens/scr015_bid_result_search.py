@@ -97,18 +97,23 @@ if not result:
     st.info("검색 조건을 입력한 뒤 나라장터 입찰결과를 조회하세요.")
     st.stop()
 
-if result.get("errors"):
-    for message in result["errors"]:
-        st.warning(message)
-
 items = result.get("items") or []
 st.caption(
     f"API 전체 {result.get('api_total_count', 0):,}건 중 현재 조회 범위에서 {result.get('filtered_count', 0):,}건이 검색되었습니다."
 )
 
 if not items:
+    if result.get("errors"):
+        for message in result["errors"]:
+            st.warning(message)
     st.warning("조회 결과가 없습니다. 기간, 업무구분, 키워드를 조정하세요.")
     st.stop()
+
+if result.get("errors"):
+    with st.expander("일부 API 조회 경고", expanded=False):
+        st.caption("조회 결과는 표시했습니다. 아래 메시지는 일부 기간/업무구분 API가 일시적으로 응답하지 않은 내역입니다.")
+        for message in result["errors"]:
+            st.warning(message)
 
 filtered_count = int(result.get("filtered_count") or 0)
 current_page = int(result.get("page_no") or st.session_state.get("bid_result_search_page_no") or 1)
