@@ -40,6 +40,25 @@ COMPANY_SEARCH_FIELDS = (
     ("company-participant", "prcbdrNm"),
 )
 
+RESULT_COMPANY_SEARCH_FIELDS = (
+    ("result-company-success-bidder", "sucsfbidEntrpsNm"),
+    ("result-company-final-winner", "fnlSucsfEntrpsNm"),
+    ("result-company-participant", "prcbdrNm"),
+    ("result-company-opening-bidder", "opengEntrpsNm"),
+)
+
+RAW_COMPANY_NAME_FIELDS = (
+    "prcbdrNm",
+    "opengEntrpsNm",
+    "sucsfbidEntrpsNm",
+    "sucsfbidCorpNm",
+    "fnlSucsfEntrpsNm",
+    "fnlSucsfCorpNm",
+    "bidEntrpsNm",
+    "entrpsNm",
+    "corpNm",
+)
+
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
     "용역": "getOpengResultListInfoServc",
@@ -401,6 +420,7 @@ def _matches_filter(result: dict[str, Any], keyword: str | None, demand_org_name
                 result.get("notice_name") or "",
                 result.get("bid_notice_no") or "",
                 result.get("winner_name") or "",
+                result.get("matched_company_name") or "",
             ]
         ).lower()
         if keyword not in searchable:
@@ -415,6 +435,17 @@ def _raw_item_matches_keyword(item: dict[str, Any], keyword: str | None) -> bool
     if not keyword:
         return False
     return keyword in " ".join(_text(value) for value in item.values()).lower()
+
+
+def _raw_company_name_match(item: dict[str, Any], keyword: str | None) -> str:
+    keyword = _text(keyword).lower()
+    if not keyword:
+        return ""
+    for field in RAW_COMPANY_NAME_FIELDS:
+        value = _text(item.get(field))
+        if value and keyword in value.lower():
+            return value
+    return ""
 
 
 def _matches_demand_filter(result: dict[str, Any], demand_org_name: str | None) -> bool:
@@ -540,6 +571,9 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
     if not _text(keyword):
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
     company_specs = [
+        (label, field, RESULT_OPERATION_BY_TYPE)
+        for label, field in RESULT_COMPANY_SEARCH_FIELDS
+    ] + [
         (label, field, SUCCESS_BID_OPERATION_BY_TYPE)
         for label, field in COMPANY_SEARCH_FIELDS
     ]
@@ -550,7 +584,7 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label.startswith("company-"):
+    if "company-" in search_label:
         return 1
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
@@ -620,6 +654,11 @@ def _collect_matching_results(
             if not _matches_demand_filter(result, demand_org_name):
                 continue
             is_company_search = _text(keyword_field).lower() not in ("", "bidntcenm")
+            matched_company_name = _raw_company_name_match(raw_item, keyword)
+            if matched_company_name:
+                result["matched_company_name"] = matched_company_name
+                if not result.get("winner_name") or result.get("winner_name") == "-":
+                    result["winner_name"] = matched_company_name
             if _matches_filter(result, keyword, demand_org_name) or (
                 is_company_search and _raw_item_matches_keyword(raw_item, keyword)
             ):
