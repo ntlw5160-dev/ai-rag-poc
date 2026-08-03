@@ -36,21 +36,8 @@ COMPANY_SEARCH_FIELDS = (
     # 사용자가 입력한 업체명 키워드는 특정 업체명으로 하드코딩하지 않고,
     # 최종낙찰업체명/참가업체명/개찰업체명 계열 파라미터 후보에 공통 적용한다.
     ("company-success-bidder", "sucsfbidEntrpsNm"),
-    ("company-success-corp", "sucsfbidCorpNm"),
     ("company-final-winner", "fnlSucsfEntrpsNm"),
-    ("company-final-corp", "fnlSucsfCorpNm"),
-    ("company-bid-winner", "bidwinnrNm"),
-    ("company-bid-enterprise", "bidEntrpsNm"),
-    ("company-enterprise", "entrpsNm"),
     ("company-participant", "prcbdrNm"),
-    ("company-opening-bidder", "opengEntrpsNm"),
-)
-
-OPENING_COMPANY_SEARCH_FIELDS = (
-    ("opening-company-bidder", "prcbdrNm"),
-    ("opening-company-enterprise", "bidEntrpsNm"),
-    ("opening-company-opening-bidder", "opengEntrpsNm"),
-    ("opening-company-corp", "corpNm"),
 )
 
 OPENING_RESULT_OPERATION_BY_TYPE = {
@@ -555,19 +542,14 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         (label, field, SUCCESS_BID_OPERATION_BY_TYPE)
         for label, field in COMPANY_SEARCH_FIELDS
     ]
-    opening_company_specs = [
-        (label, field, RESULT_OPERATION_BY_TYPE)
-        for label, field in OPENING_COMPANY_SEARCH_FIELDS
-    ]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
         *company_specs,
-        *opening_company_specs,
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label.startswith("company-") or search_label.startswith("opening-company-"):
+    if search_label.startswith("company-"):
         return 1
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
