@@ -520,7 +520,7 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
     if search_label == "winner-local":
-        return min(total_pages, min(max_scan_pages, 5))
+        return min(total_pages, max_scan_pages)
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
     return min(total_pages, max_scan_pages)
