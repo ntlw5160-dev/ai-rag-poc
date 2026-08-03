@@ -23,6 +23,14 @@ RESULT_OPERATION_BY_TYPE = {
 
 RESULT_SEARCH_TYPES = ["서비스", "물품", "공사", "외자"]
 
+SUCCESS_BID_OPERATION_BY_TYPE = {
+    "서비스": "getScsbidListSttusServcPPSSrch",
+    "용역": "getScsbidListSttusServcPPSSrch",
+    "물품": "getScsbidListSttusThngPPSSrch",
+    "공사": "getScsbidListSttusCnstwkPPSSrch",
+    "외자": "getScsbidListSttusFrgcptPPSSrch",
+}
+
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
     "용역": "getOpengResultListInfoServc",
@@ -493,18 +501,19 @@ def _base_params(
     return params
 
 
-def _keyword_search_fields(keyword: str | None) -> list[tuple[str, str | None]]:
+def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, dict[str, str]]]:
     if not _text(keyword):
-        return [("all", None)]
+        return [("all", None, RESULT_OPERATION_BY_TYPE)]
     return [
-        ("notice", "bidNtceNm"),
-        ("winner", "prcbdrNm"),
+        ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
+        ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("winner-alt", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label == "winner":
-        return min(total_pages, 1)
+    if search_label.startswith("winner") and total_pages > max_scan_pages:
+        return 1
     return min(total_pages, max_scan_pages)
 
 
@@ -681,14 +690,14 @@ def search_bid_results(
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
     date_windows = _date_windows(start_date, end_date)
-    keyword_fields = _keyword_search_fields(keyword)
+    keyword_specs = _keyword_search_specs(keyword)
 
     first_page_jobs = [
         (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
         for item_type in selected_types
         for window_start, window_end in date_windows
-        for search_label, keyword_field in keyword_fields
-        if (operation := RESULT_OPERATION_BY_TYPE.get(item_type)) is not None
+        for search_label, keyword_field, operation_map in keyword_specs
+        if (operation := operation_map.get(item_type)) is not None
     ]
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -715,10 +724,9 @@ def search_bid_results(
                 page = future.result()
                 fetched_pages.append(page)
                 total_count = int(page.get("total_count") or 0)
-                api_total_count += total_count
-                operation = RESULT_OPERATION_BY_TYPE[item_type]
                 total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
                 scan_pages = _search_mode_max_pages(search_label, total_pages, max_scan_pages)
+                api_total_count += min(total_count, scan_pages * api_rows)
                 for next_page in range(2, scan_pages + 1):
                     remaining_jobs.append((item_type, operation, next_page, window_start, window_end, search_label, keyword_field))
             except Exception as exc:
