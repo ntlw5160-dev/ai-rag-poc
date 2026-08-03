@@ -34,9 +34,23 @@ SUCCESS_BID_OPERATION_BY_TYPE = {
 COMPANY_SEARCH_FIELDS = (
     # 공공데이터 낙찰정보서비스의 검색조건/응답명은 상세기능별로 조금씩 다르다.
     # 사용자가 입력한 업체명 키워드는 특정 업체명으로 하드코딩하지 않고,
-    # 최종낙찰업체명/참가업체명 파라미터 후보에 공통 적용한다.
+    # 최종낙찰업체명/참가업체명/개찰업체명 계열 파라미터 후보에 공통 적용한다.
+    ("company-success-bidder", "sucsfbidEntrpsNm"),
+    ("company-success-corp", "sucsfbidCorpNm"),
     ("company-final-winner", "fnlSucsfEntrpsNm"),
+    ("company-final-corp", "fnlSucsfCorpNm"),
+    ("company-bid-winner", "bidwinnrNm"),
+    ("company-bid-enterprise", "bidEntrpsNm"),
+    ("company-enterprise", "entrpsNm"),
     ("company-participant", "prcbdrNm"),
+    ("company-opening-bidder", "opengEntrpsNm"),
+)
+
+OPENING_COMPANY_SEARCH_FIELDS = (
+    ("opening-company-bidder", "prcbdrNm"),
+    ("opening-company-enterprise", "bidEntrpsNm"),
+    ("opening-company-opening-bidder", "opengEntrpsNm"),
+    ("opening-company-corp", "corpNm"),
 )
 
 OPENING_RESULT_OPERATION_BY_TYPE = {
@@ -119,7 +133,7 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
     if search_label.startswith("company-"):
-        return _date_windows(start_date, end_date, max_days=93)
+        return _date_windows(start_date, end_date)
     return _date_windows(start_date, end_date)
 
 
@@ -133,9 +147,13 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
         item,
         "prcbdrNm",
         "sucsfbidEntrpsNm",
+        "sucsfbidCorpNm",
         "fnlSucsfEntrpsNm",
         "fnlSucsfCorpNm",
         "bidwinnrNm",
+        "bidEntrpsNm",
+        "opengEntrpsNm",
+        "corpNm",
         "entrpsNm",
     )
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
@@ -361,7 +379,7 @@ def get_bid_opening_details(
         [
             normalize_opening_participant(item, winner_name=winner_name)
             for item in raw_participant_items
-            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "sucsfbidCorpNm", "corpNm")
             or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
         ]
     )
@@ -402,6 +420,13 @@ def _matches_filter(result: dict[str, Any], keyword: str | None, demand_org_name
     if demand_org_name and demand_org_name not in (result.get("demand_org_name") or "").lower():
         return False
     return True
+
+
+def _raw_item_matches_keyword(item: dict[str, Any], keyword: str | None) -> bool:
+    keyword = _text(keyword).lower()
+    if not keyword:
+        return False
+    return keyword in " ".join(_text(value) for value in item.values()).lower()
 
 
 def _matches_demand_filter(result: dict[str, Any], demand_org_name: str | None) -> bool:
@@ -466,7 +491,7 @@ def _attach_participant_keyword_match(api_key: str, result: dict[str, Any], keyw
         [
             normalize_opening_participant(item, winner_name=result.get("winner_name"))
             for item in raw_participant_items
-            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "sucsfbidCorpNm", "corpNm")
             or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
         ]
     )
@@ -530,14 +555,19 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         (label, field, SUCCESS_BID_OPERATION_BY_TYPE)
         for label, field in COMPANY_SEARCH_FIELDS
     ]
+    opening_company_specs = [
+        (label, field, RESULT_OPERATION_BY_TYPE)
+        for label, field in OPENING_COMPANY_SEARCH_FIELDS
+    ]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
         *company_specs,
+        *opening_company_specs,
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label.startswith("company-"):
+    if search_label.startswith("company-") or search_label.startswith("opening-company-"):
         return 1
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
@@ -606,7 +636,10 @@ def _collect_matching_results(
                 continue
             if not _matches_demand_filter(result, demand_org_name):
                 continue
-            if _matches_filter(result, keyword, demand_org_name):
+            is_company_search = _text(keyword_field).lower() not in ("", "bidntcenm")
+            if _matches_filter(result, keyword, demand_org_name) or (
+                is_company_search and _raw_item_matches_keyword(raw_item, keyword)
+            ):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
             elif normalized_keyword and api_key and keyword_field in (None, "bidNtceNm"):
@@ -680,7 +713,7 @@ def _enrich_award_summary(api_key: str, result: dict[str, Any]) -> None:
         [
             normalize_opening_participant(item, winner_name=result.get("winner_name"))
             for item in completed_items
-            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "corpNm")
+            if _first_text(item, "prcbdrNm", "bidEntrpsNm", "opengEntrpsNm", "entrpsNm", "sucsfbidEntrpsNm", "sucsfbidCorpNm", "corpNm")
             or _first_text(item, "bidprcAmt", "bidAmt", "tndrAmt", "sucsfbidAmt", "fnlSucsfAmt")
         ]
     )
