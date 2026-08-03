@@ -31,6 +31,14 @@ SUCCESS_BID_OPERATION_BY_TYPE = {
     "외자": "getScsbidListSttusFrgcptPPSSrch",
 }
 
+COMPANY_SEARCH_FIELDS = (
+    # 공공데이터 낙찰정보서비스의 검색조건/응답명은 상세기능별로 조금씩 다르다.
+    # 사용자가 입력한 업체명 키워드는 특정 업체명으로 하드코딩하지 않고,
+    # 최종낙찰업체명/참가업체명 파라미터 후보에 공통 적용한다.
+    ("company-final-winner", "fnlSucsfEntrpsNm"),
+    ("company-participant", "prcbdrNm"),
+)
+
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
     "용역": "getOpengResultListInfoServc",
@@ -107,6 +115,12 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
         windows.append((cursor, window_end))
         cursor = window_end + timedelta(days=1)
     return windows
+
+
+def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
+    if search_label.startswith("company-"):
+        return _date_windows(start_date, end_date, max_days=93)
+    return _date_windows(start_date, end_date)
 
 
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
@@ -512,16 +526,19 @@ def _base_params(
 def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, dict[str, str]]]:
     if not _text(keyword):
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
+    company_specs = [
+        (label, field, SUCCESS_BID_OPERATION_BY_TYPE)
+        for label, field in COMPANY_SEARCH_FIELDS
+    ]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
-        # 낙찰업체명은 공공데이터 API가 제공하는 검색 조건으로만 조회한다.
-        # 업체명 전체 스캔을 실시간으로 수행하면 기간×업무구분×페이지 수만큼
-        # 호출이 폭증해 120초 타임아웃이 발생한다.
-        ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        *company_specs,
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label.startswith("company-"):
+        return 1
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
     return min(total_pages, max_scan_pages)
@@ -700,13 +717,12 @@ def search_bid_results(
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
     keyword_specs = _keyword_search_specs(keyword)
-    date_windows = _date_windows(start_date, end_date)
 
     first_page_jobs = [
         (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
         for item_type in selected_types
-        for window_start, window_end in date_windows
         for search_label, keyword_field, operation_map in keyword_specs
+        for window_start, window_end in _date_windows_for_search(search_label, start_date, end_date)
         if (operation := operation_map.get(item_type)) is not None
     ]
 
