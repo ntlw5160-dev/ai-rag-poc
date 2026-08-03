@@ -507,7 +507,6 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
         ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
-        ("winner-alt", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
@@ -689,8 +688,8 @@ def search_bid_results(
     errors: list[str] = []
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
-    date_windows = _date_windows(start_date, end_date)
     keyword_specs = _keyword_search_specs(keyword)
+    date_windows = [(start_date, end_date)] if _text(keyword) else _date_windows(start_date, end_date)
 
     first_page_jobs = [
         (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
