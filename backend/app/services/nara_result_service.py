@@ -499,8 +499,13 @@ def _keyword_search_fields(keyword: str | None) -> list[tuple[str, str | None]]:
     return [
         ("notice", "bidNtceNm"),
         ("winner", "prcbdrNm"),
-        ("winner-company", "sucsfbidEntrpsNm"),
     ]
+
+
+def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label == "winner":
+        return min(total_pages, 1)
+    return min(total_pages, max_scan_pages)
 
 
 def _fetch_result_page(
@@ -558,6 +563,7 @@ def _collect_matching_results(
     normalized_keyword = _text(keyword)
     for page in pages:
         item_type = page["item_type"]
+        keyword_field = page.get("keyword_field")
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
             if result["result_id"] in seen_result_ids:
@@ -567,7 +573,7 @@ def _collect_matching_results(
             if _matches_filter(result, keyword, demand_org_name):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
-            elif normalized_keyword and api_key:
+            elif normalized_keyword and api_key and keyword_field in (None, "bidNtceNm"):
                 participant_candidates.append(result)
 
     if normalized_keyword and api_key and participant_candidates:
@@ -712,7 +718,8 @@ def search_bid_results(
                 api_total_count += total_count
                 operation = RESULT_OPERATION_BY_TYPE[item_type]
                 total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
-                for next_page in range(2, min(total_pages, max_scan_pages) + 1):
+                scan_pages = _search_mode_max_pages(search_label, total_pages, max_scan_pages)
+                for next_page in range(2, scan_pages + 1):
                     remaining_jobs.append((item_type, operation, next_page, window_start, window_end, search_label, keyword_field))
             except Exception as exc:
                 range_label = f"{window_start or '-'}~{window_end or '-'}"
