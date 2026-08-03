@@ -119,8 +119,9 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
-    if search_label != "all":
-        return [(start_date, end_date)]
+    # Nara result APIs can return zero rows for a wide date range even when
+    # the same keyword has matches in smaller windows. Keep the same 31-day
+    # windowing for notice-name, winner, and participant-company searches.
     return _date_windows(start_date, end_date)
 
 
