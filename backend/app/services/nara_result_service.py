@@ -469,6 +469,7 @@ def _base_params(
     rows: int,
     *,
     keyword: str | None = None,
+    keyword_field: str | None = "bidNtceNm",
     demand_org_name: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
@@ -485,11 +486,21 @@ def _base_params(
         params["inqryBgnDt"] = begin
     if end:
         params["inqryEndDt"] = end
-    if _text(keyword):
-        params["bidNtceNm"] = _text(keyword)
+    if _text(keyword) and keyword_field:
+        params[keyword_field] = _text(keyword)
     if _text(demand_org_name):
         params["dminsttNm"] = _text(demand_org_name)
     return params
+
+
+def _keyword_search_fields(keyword: str | None) -> list[tuple[str, str | None]]:
+    if not _text(keyword):
+        return [("all", None)]
+    return [
+        ("notice", "bidNtceNm"),
+        ("winner", "prcbdrNm"),
+        ("winner-company", "sucsfbidEntrpsNm"),
+    ]
 
 
 def _fetch_result_page(
@@ -501,6 +512,7 @@ def _fetch_result_page(
     start_date: date | None,
     end_date: date | None,
     keyword: str | None,
+    keyword_field: str | None,
     demand_org_name: str | None,
 ) -> dict[str, Any]:
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
@@ -513,6 +525,7 @@ def _fetch_result_page(
             page_no,
             rows,
             keyword=keyword,
+            keyword_field=keyword_field,
             demand_org_name=demand_org_name,
         ),
         timeout=settings.nara_api_timeout_seconds,
@@ -525,6 +538,7 @@ def _fetch_result_page(
     body = payload.get("response", {}).get("body", {})
     return {
         "item_type": item_type,
+        "keyword_field": keyword_field,
         "page_no": page_no,
         "total_count": int(body.get("totalCount") or 0),
         "items": _items_from_payload(payload),
@@ -661,11 +675,13 @@ def search_bid_results(
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
     date_windows = _date_windows(start_date, end_date)
+    keyword_fields = _keyword_search_fields(keyword)
 
     first_page_jobs = [
-        (item_type, operation, 1, window_start, window_end)
+        (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
         for item_type in selected_types
         for window_start, window_end in date_windows
+        for search_label, keyword_field in keyword_fields
         if (operation := RESULT_OPERATION_BY_TYPE.get(item_type)) is not None
     ]
 
@@ -681,13 +697,14 @@ def search_bid_results(
                 window_start,
                 window_end,
                 keyword,
+                keyword_field,
                 demand_org_name,
-            ): (item_type, api_page, window_start, window_end)
-            for item_type, operation, api_page, window_start, window_end in first_page_jobs
+            ): (item_type, api_page, window_start, window_end, search_label, keyword_field)
+            for item_type, operation, api_page, window_start, window_end, search_label, keyword_field in first_page_jobs
         }
-        remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
+        remaining_jobs: list[tuple[str, str, int, date | None, date | None, str, str | None]] = []
         for future in as_completed(future_map):
-            item_type, api_page, window_start, window_end = future_map[future]
+            item_type, api_page, window_start, window_end, search_label, keyword_field = future_map[future]
             try:
                 page = future.result()
                 fetched_pages.append(page)
@@ -696,10 +713,10 @@ def search_bid_results(
                 operation = RESULT_OPERATION_BY_TYPE[item_type]
                 total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
                 for next_page in range(2, min(total_pages, max_scan_pages) + 1):
-                    remaining_jobs.append((item_type, operation, next_page, window_start, window_end))
+                    remaining_jobs.append((item_type, operation, next_page, window_start, window_end, search_label, keyword_field))
             except Exception as exc:
                 range_label = f"{window_start or '-'}~{window_end or '-'}"
-                errors.append(f"{item_type} {range_label}: {exc}")
+                errors.append(f"{item_type} {range_label} {search_label}: {exc}")
 
         future_map = {
             executor.submit(
@@ -712,12 +729,13 @@ def search_bid_results(
                 window_start,
                 window_end,
                 keyword,
+                keyword_field,
                 demand_org_name,
-            ): (item_type, api_page, window_start, window_end)
-            for item_type, operation, api_page, window_start, window_end in remaining_jobs
+            ): (item_type, api_page, window_start, window_end, search_label)
+            for item_type, operation, api_page, window_start, window_end, search_label, keyword_field in remaining_jobs
         }
         for future in as_completed(future_map):
-            item_type, api_page, window_start, window_end = future_map[future]
+            item_type, api_page, window_start, window_end, search_label = future_map[future]
             try:
                 fetched_pages.append(future.result())
             except Exception as exc:
