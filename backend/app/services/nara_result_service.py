@@ -570,22 +570,22 @@ def _base_params(
 def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, dict[str, str]]]:
     if not _text(keyword):
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
-    company_specs = [
-        (label, field, RESULT_OPERATION_BY_TYPE)
-        for label, field in RESULT_COMPANY_SEARCH_FIELDS
-    ] + [
-        (label, field, SUCCESS_BID_OPERATION_BY_TYPE)
-        for label, field in COMPANY_SEARCH_FIELDS
-    ]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
-        *company_specs,
+        # The public API keyword parameters are reliable for notice names, but
+        # bidder/winner company parameters are inconsistent across operations.
+        # For company-name search, fetch result-list pages without passing the
+        # keyword and apply our own contains filter to raw bidder/winner fields.
+        ("local-company-scan", "__local_company_scan", RESULT_OPERATION_BY_TYPE),
+        ("local-success-company-scan", "__local_success_company_scan", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label in {"local-company-scan", "local-success-company-scan"}:
+        return min(total_pages, max_scan_pages)
     if "company-" in search_label:
-        return 1
+        return min(total_pages, max_scan_pages)
     if search_label.startswith("winner") and total_pages > max_scan_pages:
         return 1
     return min(total_pages, max_scan_pages)
@@ -664,13 +664,24 @@ def _collect_matching_results(
             ):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
-            elif normalized_keyword and api_key and keyword_field in (None, "bidNtceNm"):
+            elif normalized_keyword and api_key and (
+                keyword_field in (None, "bidNtceNm") or is_company_search
+            ):
                 participant_candidates.append(result)
 
     if normalized_keyword and api_key and participant_candidates:
+        unique_candidates: list[dict[str, Any]] = []
+        seen_candidate_ids: set[str] = set()
+        for candidate in sorted(participant_candidates, key=_sort_result_key, reverse=True):
+            candidate_id = candidate.get("result_id") or ""
+            if not candidate_id or candidate_id in seen_candidate_ids:
+                continue
+            seen_candidate_ids.add(candidate_id)
+            unique_candidates.append(candidate)
+
         limit = max(int(settings.nara_result_participant_search_limit or 0), 0)
-        scan_targets = participant_candidates if limit <= 0 else participant_candidates[:limit]
-        if limit > 0 and len(participant_candidates) > limit and errors is not None:
+        scan_targets = unique_candidates if limit <= 0 else unique_candidates[:limit]
+        if limit > 0 and len(unique_candidates) > limit and errors is not None:
             errors.append(
                 "참여업체명 상세 검색 후보가 많아 "
                 f"상위 {limit:,}건까지만 개찰 상세를 확인했습니다. "
