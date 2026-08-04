@@ -52,8 +52,11 @@ RAW_COMPANY_NAME_FIELDS = (
     "opengEntrpsNm",
     "sucsfbidEntrpsNm",
     "sucsfbidCorpNm",
+    "scsbidEntrpsNm",
+    "scsbidCorpNm",
     "fnlSucsfEntrpsNm",
     "fnlSucsfCorpNm",
+    "bidwinnrNm",
     "bidEntrpsNm",
     "entrpsNm",
     "corpNm",
@@ -139,9 +142,12 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
     # Nara result APIs can return zero rows for a wide date range even when
-    # the same keyword has matches in smaller windows. Keep the same 31-day
-    # windowing for notice-name, winner, and participant-company searches.
-    return _date_windows(start_date, end_date)
+    # the same notice-name keyword has matches in smaller windows. Company
+    # searches fan out across several API fields, so monthly windowing makes a
+    # one-year company lookup explode into hundreds of calls and time out.
+    if search_label in ("all", "notice"):
+        return _date_windows(start_date, end_date)
+    return [(start_date, end_date)]
 
 
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
@@ -572,22 +578,26 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         return [("all", None, RESULT_OPERATION_BY_TYPE)]
     return [
         ("notice", "bidNtceNm", RESULT_OPERATION_BY_TYPE),
-        # The public API keyword parameters are reliable for notice names, but
-        # bidder/winner company parameters are inconsistent across operations.
-        # For company-name search, fetch result-list pages without passing the
-        # keyword and apply our own contains filter to raw bidder/winner fields.
-        ("local-company-scan", "__local_company_scan", RESULT_OPERATION_BY_TYPE),
-        ("local-success-company-scan", "__local_success_company_scan", SUCCESS_BID_OPERATION_BY_TYPE),
+        # Search by the same user keyword against the API fields that can hold
+        # bidder/winner company names. Do not broad-scan every notice and then
+        # call detail APIs for each candidate: that path times out on yearly
+        # ranges and also hits public-data throttling.
+        ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("winner-corp", "sucsfbidCorpNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("scsbid-winner", "scsbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("scsbid-winner-corp", "scsbidCorpNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("final-winner", "fnlSucsfEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("final-winner-corp", "fnlSucsfCorpNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("bid-winner", "bidwinnrNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("success-participant", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
+        ("opening-participant", "prcbdrNm", RESULT_OPERATION_BY_TYPE),
+        ("opening-company", "opengEntrpsNm", RESULT_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
-    if search_label in {"local-company-scan", "local-success-company-scan"}:
-        return min(total_pages, max_scan_pages)
-    if "company-" in search_label:
-        return min(total_pages, max_scan_pages)
-    if search_label.startswith("winner") and total_pages > max_scan_pages:
-        return 1
+    if search_label not in ("all", "notice"):
+        return min(total_pages, 2)
     return min(total_pages, max_scan_pages)
 
 
@@ -642,8 +652,6 @@ def _collect_matching_results(
 ) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
     seen_result_ids: set[str] = set()
-    participant_candidates: list[dict[str, Any]] = []
-    normalized_keyword = _text(keyword)
     for page in pages:
         item_type = page["item_type"]
         keyword_field = page.get("keyword_field")
@@ -653,55 +661,19 @@ def _collect_matching_results(
                 continue
             if not _matches_demand_filter(result, demand_org_name):
                 continue
+
             is_company_search = _text(keyword_field).lower() not in ("", "bidntcenm")
             matched_company_name = _raw_company_name_match(raw_item, keyword)
             if matched_company_name:
                 result["matched_company_name"] = matched_company_name
                 if not result.get("winner_name") or result.get("winner_name") == "-":
                     result["winner_name"] = matched_company_name
+
             if _matches_filter(result, keyword, demand_org_name) or (
                 is_company_search and _raw_item_matches_keyword(raw_item, keyword)
             ):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
-            elif normalized_keyword and api_key and (
-                keyword_field in (None, "bidNtceNm") or is_company_search
-            ):
-                participant_candidates.append(result)
-
-    if normalized_keyword and api_key and participant_candidates:
-        unique_candidates: list[dict[str, Any]] = []
-        seen_candidate_ids: set[str] = set()
-        for candidate in sorted(participant_candidates, key=_sort_result_key, reverse=True):
-            candidate_id = candidate.get("result_id") or ""
-            if not candidate_id or candidate_id in seen_candidate_ids:
-                continue
-            seen_candidate_ids.add(candidate_id)
-            unique_candidates.append(candidate)
-
-        limit = max(int(settings.nara_result_participant_search_limit or 0), 0)
-        scan_targets = unique_candidates if limit <= 0 else unique_candidates[:limit]
-        if limit > 0 and len(unique_candidates) > limit and errors is not None:
-            errors.append(
-                "참여업체명 상세 검색 후보가 많아 "
-                f"상위 {limit:,}건까지만 개찰 상세를 확인했습니다. "
-                "기간/업무구분을 좁히면 더 정확하게 조회됩니다."
-            )
-
-        max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_map = {
-                executor.submit(_attach_participant_keyword_match, api_key, result, normalized_keyword): result
-                for result in scan_targets
-            }
-            for future in as_completed(future_map):
-                result = future_map[future]
-                try:
-                    if future.result() and result["result_id"] not in seen_result_ids:
-                        seen_result_ids.add(result["result_id"])
-                        matches.append(result)
-                except Exception:
-                    continue
     return matches
 
 
