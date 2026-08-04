@@ -141,13 +141,11 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
-    # Nara result APIs can return zero rows for a wide date range even when
-    # the same notice-name keyword has matches in smaller windows. Company
-    # searches fan out across several API fields, so monthly windowing makes a
-    # one-year company lookup explode into hundreds of calls and time out.
-    if search_label in ("all", "notice"):
-        return _date_windows(start_date, end_date)
-    return [(start_date, end_date)]
+    # Nara result APIs can miss rows when a long date range and a keyword are
+    # combined. Split every search mode into monthly windows so company-name
+    # searches can find awards where the company name is present in winner or
+    # participant fields even when the notice title does not contain it.
+    return _date_windows(start_date, end_date)
 
 
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
@@ -443,7 +441,12 @@ def _raw_item_matches_keyword(item: dict[str, Any], keyword: str | None) -> bool
     return keyword in " ".join(_text(value) for value in item.values()).lower()
 
 
-def _raw_company_name_match(item: dict[str, Any], keyword: str | None) -> str:
+def _raw_company_name_match(
+    item: dict[str, Any],
+    keyword: str | None,
+    *,
+    fallback_any_value: bool = False,
+) -> str:
     keyword = _text(keyword).lower()
     if not keyword:
         return ""
@@ -451,6 +454,11 @@ def _raw_company_name_match(item: dict[str, Any], keyword: str | None) -> str:
         value = _text(item.get(field))
         if value and keyword in value.lower():
             return value
+    if fallback_any_value:
+        for value in item.values():
+            value = _text(value)
+            if value and keyword in value.lower():
+                return value
     return ""
 
 
@@ -592,10 +600,19 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
         ("success-participant", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
         ("opening-participant", "prcbdrNm", RESULT_OPERATION_BY_TYPE),
         ("opening-company", "opengEntrpsNm", RESULT_OPERATION_BY_TYPE),
+        # Some Nara result endpoints do not reliably apply company-name query
+        # parameters for long ranges. This fallback intentionally sends no
+        # keyword parameter, then filters the returned raw winner/company fields
+        # on our server. That is what lets "굿모닝아이텍" match a notice whose
+        # title does not contain that company name.
+        ("opening-company-fallback", "__raw_company__", RESULT_OPERATION_BY_TYPE),
+        ("success-company-fallback", "__raw_company__", SUCCESS_BID_OPERATION_BY_TYPE),
     ]
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label.endswith("-fallback"):
+        return min(total_pages, max_scan_pages)
     if search_label not in ("all", "notice"):
         return min(total_pages, 2)
     return min(total_pages, max_scan_pages)
@@ -663,7 +680,11 @@ def _collect_matching_results(
                 continue
 
             is_company_search = _text(keyword_field).lower() not in ("", "bidntcenm")
-            matched_company_name = _raw_company_name_match(raw_item, keyword)
+            matched_company_name = _raw_company_name_match(
+                raw_item,
+                keyword,
+                fallback_any_value=is_company_search,
+            )
             if matched_company_name:
                 result["matched_company_name"] = matched_company_name
                 if not result.get("winner_name") or result.get("winner_name") == "-":
