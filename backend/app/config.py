@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     nara_result_api_base_url: str = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
     nara_api_timeout_seconds: int = 60
     nara_api_max_scan_pages: int = 30
+    nara_api_company_scan_pages: int = 3
     nara_api_parallel_workers: int = 8
     nara_result_participant_search_limit: int = 1000
 
