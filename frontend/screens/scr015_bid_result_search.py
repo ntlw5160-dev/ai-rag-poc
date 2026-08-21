@@ -127,7 +127,7 @@ if pager_cols[0].button("← 이전 페이지", disabled=current_page <= 1, use_
     run_bid_result_search(current_page - 1)
     st.rerun()
 pager_cols[1].markdown(
-    f"<div style='text-align:center;padding-top:0.45rem;color:#475569'>"
+                f"<div style='text-align:center;padding-top:0.45rem;color:#68736d'>"
     f"{start_index:,}–{end_index:,} / {filtered_count:,}건 · {current_page:,} / {total_pages:,} 페이지"
     f"</div>",
     unsafe_allow_html=True,
