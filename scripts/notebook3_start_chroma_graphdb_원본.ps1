@@ -30,9 +30,5 @@ if (-not $Chroma) { throw "Chroma CLI was not found. Install chromadb in Noteboo
 New-Item -ItemType Directory -Path $DataPath -Force | Out-Null
 Write-Host "Starting GraphDB V2 ChromaDB: http://10.11.11.13:8003"
 Write-Host "Data path: $DataPath"
-
-# Chroma CLI 경로 출력 코드 추가
-Write-Host "Chroma CLI: $Chroma"
-
 & $Chroma run --host 0.0.0.0 --port 8003 --path $DataPath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
