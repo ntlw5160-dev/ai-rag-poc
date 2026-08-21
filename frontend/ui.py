@@ -10,44 +10,46 @@ def apply_global_style() -> None:
         """
 <style>
 :root {
-  --app-bg: #f6f7fb;
+  --app-bg: #f7f6f0;
   --surface: #ffffff;
-  --surface-soft: #f9fafb;
-  --border: #e5e7eb;
-  --text: #111827;
-  --muted: #6b7280;
-  --primary: #2563eb;
-  --primary-dark: #1d4ed8;
-  --accent: #0f766e;
+  --surface-soft: #fbfaf5;
+  --border: #ddd8c8;
+  --text: #17211d;
+  --muted: #68736d;
+  --primary: #0b5d4b;
+  --primary-dark: #073b32;
+  --accent: #a9823b;
+  --gold: #c6a15b;
+  --gold-light: #e2c77d;
   --warning: #b45309;
   --danger: #dc2626;
-  --shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+  --shadow: 0 18px 45px rgba(7, 59, 50, 0.09);
 }
 
 .stApp {
   background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.09), transparent 30rem),
-    linear-gradient(180deg, #f8fafc 0%, var(--app-bg) 38%, #eef2f7 100%);
+    radial-gradient(circle at top left, rgba(198, 161, 91, 0.13), transparent 30rem),
+    linear-gradient(180deg, #fbfaf5 0%, var(--app-bg) 38%, #f0eee5 100%);
   color: var(--text);
 }
 
 section[data-testid="stSidebar"] {
-  background: #0f172a;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: #073b32;
+  border-right: 1px solid rgba(198, 161, 91, 0.35);
 }
 
 section[data-testid="stSidebar"] * {
-  color: #e5e7eb;
+  color: #f5f1e6;
 }
 
 section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-  color: #cbd5e1;
+  color: #d9cfb5;
 }
 
 section[data-testid="stSidebar"] button {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+  border-color: rgba(198, 161, 91, 0.38);
+  background: rgba(198, 161, 91, 0.12);
+  color: #fffaf0;
 }
 
 .main .block-container {
@@ -112,7 +114,7 @@ div.stButton > button {
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 1px 2px rgba(7, 59, 50, 0.06);
 }
 
 div.stButton > button:hover {
@@ -128,7 +130,7 @@ input {
 }
 
 .app-hero {
-  background: linear-gradient(135deg, #0f172a 0%, #1e40af 54%, #0f766e 100%);
+  background: linear-gradient(135deg, #062f28 0%, #0b5d4b 62%, #c6a15b 100%);
   border-radius: 8px;
   padding: 1.35rem 1.5rem;
   margin-bottom: 1.25rem;
@@ -142,7 +144,7 @@ input {
 }
 
 .app-hero p {
-  color: #dbeafe;
+  color: #f3ead5;
   margin: 0;
   max-width: 760px;
 }
@@ -185,7 +187,7 @@ input {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 8px 24px rgba(7, 59, 50, 0.07);
 }
 
 .app-card strong {
@@ -205,19 +207,19 @@ input {
   align-items: center;
   gap: 1rem;
   background: #ffffff;
-  border: 1px solid #dbe4f0;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem 1.1rem;
   margin: 0.75rem 0 1rem;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.07);
+  box-shadow: 0 12px 28px rgba(7, 59, 50, 0.08);
 }
 .result-titlebar h2 {
   margin: 0.25rem 0 0;
   font-size: 1.55rem;
-  color: #07152f;
+  color: var(--primary-dark);
 }
 .breadcrumb {
-  color: #667085;
+  color: var(--muted);
   font-size: 0.82rem;
   font-weight: 700;
 }
@@ -244,15 +246,15 @@ input {
   border: 1px solid #bbf7d0;
 }
 .model-pill {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: #f8f0dd;
+  color: #76591f;
+  border: 1px solid #e2c77d;
 }
 div[data-testid="stTabs"] button {
   font-weight: 800;
 }
 div[data-testid="stTabs"] [aria-selected="true"] {
-  color: #1d4ed8;
+  color: var(--primary);
 }
 
 .quick-nav-header {
@@ -273,19 +275,19 @@ div[data-testid="stTabs"] [aria-selected="true"] {
 .quick-nav-card {
   min-height: 142px;
   border-radius: 16px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid rgba(198, 161, 91, 0.34);
   background:
-    radial-gradient(circle at top right, rgba(37, 99, 235, 0.14), transparent 10rem),
-    linear-gradient(180deg, rgba(255,255,255,0.95), rgba(248,250,252,0.95));
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.09);
+    radial-gradient(circle at top right, rgba(198, 161, 91, 0.18), transparent 10rem),
+    linear-gradient(180deg, rgba(255,255,255,0.96), rgba(247,246,240,0.96));
+  box-shadow: 0 18px 40px rgba(7, 59, 50, 0.1);
   padding: 1.1rem 1.15rem;
   margin-bottom: 0.65rem;
   transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
 .quick-nav-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(37, 99, 235, 0.42);
-  box-shadow: 0 24px 52px rgba(15, 23, 42, 0.13);
+  border-color: rgba(198, 161, 91, 0.7);
+  box-shadow: 0 24px 52px rgba(7, 59, 50, 0.15);
 }
 .quick-nav-icon {
   display: inline-flex;
@@ -294,15 +296,15 @@ div[data-testid="stTabs"] [aria-selected="true"] {
   align-items: center;
   justify-content: center;
   border-radius: 14px;
-  background: linear-gradient(135deg, #2563eb, #0f766e);
+  background: linear-gradient(135deg, #0b5d4b, #c6a15b);
   color: white;
   font-size: 1.2rem;
-  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.22);
+  box-shadow: 0 10px 22px rgba(11, 93, 75, 0.24);
 }
 .quick-nav-card strong {
   display: block;
   margin-top: 0.8rem;
-  color: #0f172a;
+  color: var(--primary-dark);
   font-size: 1.05rem;
 }
 .quick-nav-card span {
@@ -316,12 +318,12 @@ div[data-testid="stTabs"] [aria-selected="true"] {
   min-height: 3rem;
   border-radius: 14px;
   font-weight: 900;
-  background: linear-gradient(180deg, #ffffff, #f8fafc);
-  border: 1px solid rgba(37, 99, 235, 0.26);
+  background: linear-gradient(180deg, #ffffff, #fbfaf5);
+  border: 1px solid rgba(198, 161, 91, 0.48);
 }
 .quick-nav-action div.stButton > button:hover {
-  background: linear-gradient(180deg, #eff6ff, #dbeafe);
-  color: #1d4ed8;
+  background: linear-gradient(180deg, #fbf6e9, #f1e2bd);
+  color: var(--primary-dark);
 }
 </style>
         """,
