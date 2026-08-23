@@ -51,4 +51,23 @@ Invoke-RestMethod -Uri http://10.11.11.13:8003/api/v2/heartbeat -TimeoutSec 10
 
 Open `http://10.11.11.13:8502` after FastAPI, ChromaDB, and Streamlit are running.
 
+## Notebook 3 automatic pull and Streamlit restart
+
+Run the following once in an elevated PowerShell on Notebook 3. The first task
+pulls `Cursor-AI-GraphDB` every 30 seconds. The second task keeps port 8502
+running and restarts Streamlit whenever the checked-out Git commit changes.
+
+```powershell
+cd 'C:\Users\GIT\Documents\GitHub\Cursor-AI-GraphDB'
+powershell -ExecutionPolicy Bypass -File .\scripts\install_auto_pull_task.ps1 `
+  -Branch Cursor-AI-GraphDB `
+  -TaskName 'Cursor-AI GraphDB Auto Pull'
+powershell -ExecutionPolicy Bypass -File .\scripts\install_server_startup_task.ps1 `
+  -Role Notebook3GraphDB `
+  -TaskName 'Cursor-AI GraphDB Streamlit Watchdog'
+```
+
+Logs are written under `.git\runtime-logs`. The auto-pull log is
+`.git\auto-pull.log`.
+
 The existing ports `8000`, `8501`, and `8001` are not changed or stopped by these scripts.

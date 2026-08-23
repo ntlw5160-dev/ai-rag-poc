@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("Notebook2", "Notebook3")]
+    [ValidateSet("Notebook2", "Notebook3", "Notebook3GraphDB")]
     [string]$Role,
     [string]$RepoPath = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
     [string]$TaskName = ""
@@ -11,7 +11,11 @@ if (-not $TaskName) {
     $TaskName = "Cursor-AI $Role Server Startup"
 }
 
-$runnerName = if ($Role -eq "Notebook2") { "notebook2_server_watchdog.ps1" } else { "notebook3_server_watchdog.ps1" }
+$runnerName = switch ($Role) {
+    "Notebook2" { "notebook2_server_watchdog.ps1" }
+    "Notebook3" { "notebook3_server_watchdog.ps1" }
+    "Notebook3GraphDB" { "notebook3_graphdb_watchdog.ps1" }
+}
 $runnerPath = Join-Path $PSScriptRoot $runnerName
 if (-not (Test-Path -LiteralPath $runnerPath)) {
     throw "Runner script was not found: $runnerPath"
