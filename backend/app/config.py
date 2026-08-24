@@ -61,6 +61,18 @@ class Settings(BaseSettings):
     nara_api_parallel_workers: int = 8
     nara_result_participant_search_limit: int = 1000
 
+    # GraphDB V2 procurement history collection
+    data_go_kr_service_key: str = ""
+    procurement_start_month: str = "2022-01"
+    procurement_end_month: str = "2025-12"
+    procurement_target_agency_code: str = "B550928"
+    procurement_target_agency_name: str = "국민건강보험공단"
+    procurement_our_company_bizno: str = ""
+    procurement_business_types: str = "물품,공사,용역"
+    procurement_page_size: int = 100
+    procurement_max_retries: int = 3
+    procurement_parallel_workers: int = 3
+
     @field_validator("use_mock_llm", mode="before")
     @classmethod
     def parse_use_mock_llm(cls, value):
