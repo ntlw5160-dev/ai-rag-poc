@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1600" viewBox="0 0 2400 1600">
+  <defs>
+    <style>
+      .title { font: 700 38px 'Segoe UI', 'Malgun Gothic', sans-serif; fill: #0f172a; }
+      .zone-title { font: 700 24px 'Segoe UI', 'Malgun Gothic', sans-serif; fill: white; }
+      .entity-title { font: 700 17px 'Segoe UI', 'Malgun Gothic', sans-serif; fill: #0f172a; }
+      .field { font: 14px Consolas, 'Malgun Gothic', monospace; fill: #1e293b; }
+      .small { font: 13px 'Segoe UI', 'Malgun Gothic', sans-serif; fill: #334155; }
+      .note { font: 700 15px 'Segoe UI', 'Malgun Gothic', sans-serif; }
+      .rel-label { font: 700 13px Consolas, 'Malgun Gothic', monospace; paint-order: stroke; stroke: white; stroke-width: 5px; stroke-linejoin: round; }
+      .rdb-box { fill: #ffffff; stroke: #2563eb; stroke-width: 2; rx: 8; }
+      .vector-box { fill: #ffffff; stroke: #7c3aed; stroke-width: 2; rx: 8; }
+      .graph-box { fill: #ffffff; stroke: #15803d; stroke-width: 2; rx: 8; }
+      .rdb-head { fill: #dbeafe; }
+      .vector-head { fill: #ede9fe; }
+      .graph-head { fill: #dcfce7; }
+      .divider { stroke: #cbd5e1; stroke-width: 1; }
+      .rdb-line { fill: none; stroke: #2563eb; stroke-width: 2.2; }
+      .vector-line { fill: none; stroke: #7c3aed; stroke-width: 3; }
+      .graph-line { fill: none; stroke: #15803d; stroke-width: 2.5; }
+      .future-line { fill: none; stroke: #f97316; stroke-width: 3; stroke-dasharray: 10 8; }
+    </style>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#2563eb"/></marker>
+    <marker id="arrow-purple" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c3aed"/></marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#15803d"/></marker>
+    <marker id="arrow-orange" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#f97316"/></marker>
+  </defs>
+
+  <rect width="2400" height="1600" fill="#f8fafc"/>
+  <text x="1200" y="48" text-anchor="middle" class="title">Cursor-AI-GraphDB 통합 데이터 모델 ERD</text>
+
+  <!-- zones -->
+  <rect x="20" y="70" width="1320" height="1480" rx="16" fill="#eff6ff" stroke="#1d4ed8" stroke-width="3"/>
+  <rect x="20" y="70" width="1320" height="50" rx="16" fill="#1d4ed8"/>
+  <text x="680" y="104" text-anchor="middle" class="zone-title">PostgreSQL · rfp_analysis_graph · 현재 구현</text>
+
+  <rect x="1360" y="70" width="400" height="1480" rx="16" fill="#faf5ff" stroke="#7e22ce" stroke-width="3"/>
+  <rect x="1360" y="70" width="400" height="50" rx="16" fill="#7e22ce"/>
+  <text x="1560" y="104" text-anchor="middle" class="zone-title">Chroma VectorDB · :8003</text>
+
+  <rect x="1780" y="70" width="600" height="1480" rx="16" fill="#f0fdf4" stroke="#15803d" stroke-width="3"/>
+  <rect x="1780" y="70" width="600" height="50" rx="16" fill="#15803d"/>
+  <text x="2080" y="104" text-anchor="middle" class="zone-title">Neo4j Property Graph · :7474 / :7687</text>
+
+  <!-- RDB relationship lines, behind entities -->
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M350 190 H370"/><text x="355" y="180" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M670 190 H690"/><text x="675" y="180" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M990 200 H1010"/><text x="993" y="190" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1160 255 V310"/><text x="1170" y="288" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1160 455 V500"/><text x="1170" y="482" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1010 380 H735 V410 H720"/><text x="742" y="401" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1010 405 H405 V415 H390"/><text x="412" y="399" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1010 430 H735 V575 H720"/><text x="742" y="566" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1010 445 H735 V745 H720"/><text x="742" y="736" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1010 590 H990 V735 H1010"/><text x="965" y="666" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M220 495 V530"/><text x="230" y="520" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M840 275 V680"/><text x="850" y="665" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M910 815 V860"/><text x="920" y="845" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M1060 935 H1010"/><text x="1020" y="925" class="rel-label" fill="#1d4ed8">1:0..1</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M220 655 V1040 H300 V1060"/><text x="230" y="1030" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M575 1005 V1060"/><text x="585" y="1045" class="rel-label" fill="#1d4ed8">1:N</text>
+  <path class="rdb-line" marker-end="url(#arrow-blue)" d="M650 1360 H700"/><text x="662" y="1350" class="rel-label" fill="#1d4ed8">1:0..1</text>
+
+  <!-- entity helper layout: identity and analysis -->
+  <g transform="translate(50 130)"><rect width="300" height="125" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">users</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  user_id</text><text x="12" y="82" class="field">UQ  username</text><text x="12" y="106" class="field">role · status</text></g>
+  <g transform="translate(370 130)"><rect width="300" height="125" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">projects</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  project_id</text><text x="12" y="82" class="field">FK  created_by → users.user_id</text><text x="12" y="106" class="field">project_name</text></g>
+  <g transform="translate(690 130)"><rect width="300" height="145" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">documents</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  document_id</text><text x="12" y="82" class="field">FK  project_id → projects</text><text x="12" y="106" class="field">FK  uploader_id → users</text><text x="12" y="130" class="field">FK  document_type_code</text></g>
+  <g transform="translate(1010 130)"><rect width="300" height="125" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">analyses</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  analysis_id</text><text x="12" y="82" class="field">FK  document_id → documents</text><text x="12" y="106" class="field">FK  requested_by → users</text></g>
+  <g transform="translate(1010 310)"><rect width="300" height="145" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">analysis_versions</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  analysis_version_id</text><text x="12" y="82" class="field">FK  analysis_id → analyses</text><text x="12" y="106" class="field">UQ  analysis_id + version_no</text><text x="12" y="130" class="field">FK  change_type_code</text></g>
+  <g transform="translate(1010 500)"><rect width="300" height="120" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">analysis_results</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  analysis_result_id</text><text x="12" y="82" class="field">FK  analysis_version_id</text><text x="12" y="106" class="field">FK  result_type_code</text></g>
+
+  <!-- workbench -->
+  <g transform="translate(50 340)"><rect width="340" height="155" class="rdb-box"/><rect width="340" height="34" class="rdb-head"/><text x="170" y="23" text-anchor="middle" class="entity-title">rfp_requirements</text><line y1="34" x2="340" y2="34" class="divider"/><text x="12" y="58" class="field">PK  rfp_requirement_id</text><text x="12" y="82" class="field">FK  analysis_version_id</text><text x="12" y="106" class="field">UQ  version + requirement_code</text><text x="12" y="130" class="field">review_status · risk_level</text></g>
+  <g transform="translate(50 530)"><rect width="340" height="125" class="rdb-box"/><rect width="340" height="34" class="rdb-head"/><text x="170" y="23" text-anchor="middle" class="entity-title">requirement_evidences</text><line y1="34" x2="340" y2="34" class="divider"/><text x="12" y="58" class="field">PK  requirement_evidence_id</text><text x="12" y="82" class="field">FK  rfp_requirement_id</text><text x="12" y="106" class="field">page_no · excerpt</text></g>
+  <g transform="translate(420 340)"><rect width="300" height="130" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">bid_checklist_items</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  checklist_item_id</text><text x="12" y="82" class="field">FK  analysis_version_id</text><text x="12" y="106" class="field">completion_status</text></g>
+  <g transform="translate(420 510)"><rect width="300" height="130" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">rfp_issues</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  rfp_issue_id</text><text x="12" y="82" class="field">FK  analysis_version_id</text><text x="12" y="106" class="field">severity · status</text></g>
+  <g transform="translate(420 680)"><rect width="300" height="130" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">rfp_decision_items</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  decision_item_id</text><text x="12" y="82" class="field">FK  analysis_version_id</text><text x="12" y="106" class="field">section_code</text></g>
+  <g transform="translate(1010 670)"><rect width="300" height="135" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">reanalysis_requests</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  request_id</text><text x="12" y="82" class="field">FK  analysis_id → analyses</text><text x="12" y="106" class="field">FK  requested_by → users</text></g>
+
+  <!-- knowledge and proposal -->
+  <g transform="translate(760 680)"><rect width="300" height="135" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">knowledge_jobs</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  knowledge_job_id</text><text x="12" y="82" class="field">FK  document_id → documents</text><text x="12" y="106" class="field">FK  requested_by → users</text></g>
+  <g transform="translate(760 860)"><rect width="300" height="155" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">knowledge_chunks</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  chunk_id</text><text x="12" y="82" class="field">FK  knowledge_job_id</text><text x="12" y="106" class="field">FK  document_id</text><text x="12" y="130" class="field">chunk_text · metadata_json</text></g>
+  <g transform="translate(1010 860)"><rect width="300" height="155" class="rdb-box"/><rect width="300" height="34" class="rdb-head"/><text x="150" y="23" text-anchor="middle" class="entity-title">vector_embeddings</text><line y1="34" x2="300" y2="34" class="divider"/><text x="12" y="58" class="field">PK  embedding_id</text><text x="12" y="82" class="field">FK UQ  chunk_id</text><text x="12" y="106" class="field">vector_id · embedding_model</text><text x="12" y="130" class="field">embedding_json JSONB</text></g>
+  <g transform="translate(50 860)"><rect width="350" height="155" class="rdb-box"/><rect width="350" height="34" class="rdb-head"/><text x="175" y="23" text-anchor="middle" class="entity-title">project_knowledge_cards</text><line y1="34" x2="350" y2="34" class="divider"/><text x="12" y="58" class="field">PK  knowledge_card_id</text><text x="12" y="82" class="field">FK  project_id · document_id</text><text x="12" y="106" class="field">FK  knowledge_job_id</text><text x="12" y="130" class="field">summary · search_text</text></g>
+  <g transform="translate(420 860)"><rect width="310" height="145" class="rdb-box"/><rect width="310" height="34" class="rdb-head"/><text x="155" y="23" text-anchor="middle" class="entity-title">proposal_responses</text><line y1="34" x2="310" y2="34" class="divider"/><text x="12" y="58" class="field">PK  proposal_response_id</text><text x="12" y="82" class="field">FK  project_id · document_id</text><text x="12" y="106" class="field">response_code · response_text</text></g>
+  <g transform="translate(50 1060)"><rect width="680" height="160" class="rdb-box"/><rect width="680" height="34" class="rdb-head"/><text x="340" y="23" text-anchor="middle" class="entity-title">requirement_response_mappings</text><line y1="34" x2="680" y2="34" class="divider"/><text x="16" y="62" class="field">PK  mapping_id</text><text x="16" y="88" class="field">FK  project_id → projects.project_id</text><text x="350" y="62" class="field">FK  rfp_requirement_id → rfp_requirements</text><text x="350" y="88" class="field">FK  proposal_response_id → proposal_responses</text><text x="16" y="118" class="field">mapping_status · confidence_score</text></g>
+  <g transform="translate(760 1060)"><rect width="260" height="170" class="rdb-box"/><rect width="260" height="34" class="rdb-head"/><text x="130" y="23" text-anchor="middle" class="entity-title">패턴·참조</text><text x="12" y="62" class="field">strategy_patterns</text><text x="12" y="88" class="field">risk_patterns</text><text x="12" y="114" class="field">differentiation_patterns</text><text x="12" y="140" class="field">reference_projects</text></g>
+  <g transform="translate(1040 1060)"><rect width="270" height="170" class="rdb-box"/><rect width="270" height="34" class="rdb-head"/><text x="135" y="23" text-anchor="middle" class="entity-title">운영</text><text x="12" y="66" class="field">rag_search_logs</text><text x="12" y="96" class="field">system_prompts</text><text x="12" y="126" class="field">system_logs</text><text x="12" y="150" class="small">코드/감사/검색 이력</text></g>
+
+  <!-- procurement raw schema -->
+  <text x="680" y="1260" text-anchor="middle" class="entity-title" fill="#1d4ed8">procurement_graph (별도 스키마)</text>
+  <g transform="translate(50 1270)"><rect width="600" height="180" class="rdb-box"/><rect width="600" height="34" class="rdb-head"/><text x="300" y="23" text-anchor="middle" class="entity-title">collection_jobs</text><text x="14" y="62" class="field">PK  id</text><text x="14" y="88" class="field">UQ  operation_name + business_type + period + page_no</text><text x="14" y="114" class="field">period_start · period_end · page_no</text><text x="14" y="140" class="field">status · total_count · collected_count</text></g>
+  <g transform="translate(700 1270)"><rect width="600" height="180" class="rdb-box"/><rect width="600" height="34" class="rdb-head"/><text x="300" y="23" text-anchor="middle" class="entity-title">api_raw_pages</text><text x="14" y="62" class="field">PK  id</text><text x="14" y="88" class="field">FK UQ  collection_job_id → collection_jobs.id</text><text x="14" y="114" class="field">request_params JSONB · response_body JSONB</text><text x="14" y="140" class="field">response_hash · item_count · fetched_at</text></g>
+  <rect x="50" y="1470" width="1250" height="55" rx="8" fill="#fff7ed" stroke="#f59e0b"/><text x="70" y="1494" class="note" fill="#9a3412">계약·사전규격은 발주기관/수요기관 분리 수집 · 정제 시 고유키 기준 중복 제거</text>
+
+  <!-- Vector DB -->
+  <rect x="1390" y="140" width="340" height="250" class="vector-box"/><rect x="1390" y="140" width="340" height="42" class="vector-head"/>
+  <text x="1560" y="167" text-anchor="middle" class="entity-title">rfp_graph_knowledge_chunks_qwen3_v1</text><text x="1410" y="210" class="field">PK  id = knowledge_chunks.chunk_id</text><text x="1410" y="240" class="field">embedding[1024]</text><text x="1410" y="270" class="field">document_id · project_id</text><text x="1410" y="300" class="field">chunk_text · metadata</text><text x="1410" y="330" class="field">model = qwen3-embedding:0.6b</text><text x="1560" y="370" text-anchor="middle" class="note" fill="#6d28d9">유사도 검색 → RAG</text>
+  <path class="vector-line" marker-end="url(#arrow-purple)" d="M1310 930 C1360 930 1340 260 1390 260"/><text x="1320" y="620" class="rel-label" fill="#6d28d9">1:1 현재 구현</text>
+  <rect x="1390" y="440" width="340" height="140" class="vector-box" stroke-dasharray="7 5"/><rect x="1390" y="440" width="340" height="38" class="vector-head"/><text x="1560" y="466" text-anchor="middle" class="entity-title">Fallback · 현재 구현</text><text x="1410" y="510" class="field">vector_embeddings.embedding_json</text><text x="1410" y="542" class="field">JSONB 코사인 검색</text>
+  <rect x="1390" y="1130" width="340" height="250" rx="8" fill="#fff7ed" stroke="#f97316" stroke-width="2" stroke-dasharray="10 7"/><text x="1560" y="1165" text-anchor="middle" class="entity-title" fill="#c2410c">조달 청크 컬렉션 · 아직 미구현</text><text x="1410" y="1210" class="field">id</text><text x="1410" y="1240" class="field">embedding[1024]</text><text x="1410" y="1270" class="field">document_id · project_id</text><text x="1410" y="1300" class="field">chunk_text · metadata</text><text x="1410" y="1330" class="field">model</text>
+  <path class="future-line" marker-end="url(#arrow-orange)" d="M1300 1380 H1360 V1250 H1390"/><text x="1310" y="1365" class="rel-label" fill="#c2410c">정제·청킹·임베딩</text>
+
+  <!-- Neo4j graph model -->
+  <rect x="1850" y="135" width="460" height="38" rx="19" fill="#dcfce7" stroke="#15803d"/><text x="2080" y="160" text-anchor="middle" class="note" fill="#166534">서버·APOC·GDS·Constraints·Vector Index 준비</text>
+  <g transform="translate(1810 190)"><rect width="200" height="120" class="graph-box"/><rect width="200" height="34" class="graph-head"/><text x="100" y="23" text-anchor="middle" class="entity-title">Agency</text><text x="12" y="62" class="field">PK agency_code</text><text x="12" y="90" class="field">name</text></g>
+  <g transform="translate(2110 190)"><rect width="240" height="150" class="graph-box"/><rect width="240" height="34" class="graph-head"/><text x="120" y="23" text-anchor="middle" class="entity-title">BidNotice</text><text x="12" y="60" class="field">PK bid_key</text><text x="12" y="86" class="field">title · notice_date</text><text x="12" y="112" class="field">search_embedding[1024]</text></g>
+  <g transform="translate(1810 380)"><rect width="200" height="110" class="graph-box"/><rect width="200" height="34" class="graph-head"/><text x="100" y="23" text-anchor="middle" class="entity-title">Region</text><text x="12" y="62" class="field">PK region_code</text><text x="12" y="88" class="field">name</text></g>
+  <g transform="translate(1810 570)"><rect width="220" height="110" class="graph-box"/><rect width="220" height="34" class="graph-head"/><text x="110" y="23" text-anchor="middle" class="entity-title">Technology</text><text x="12" y="62" class="field">PK technology_key</text><text x="12" y="88" class="field">name</text></g>
+  <g transform="translate(2160 455)"><rect width="200" height="110" class="graph-box"/><rect width="200" height="34" class="graph-head"/><text x="100" y="23" text-anchor="middle" class="entity-title">Category</text><text x="12" y="62" class="field">PK category_code</text><text x="12" y="88" class="field">name</text></g>
+  <g transform="translate(1810 780)"><rect width="230" height="130" class="graph-box"/><rect width="230" height="34" class="graph-head"/><text x="115" y="23" text-anchor="middle" class="entity-title">Contract</text><text x="12" y="60" class="field">PK contract_key</text><text x="12" y="86" class="field">contract_date</text><text x="12" y="112" class="field">amount</text></g>
+  <g transform="translate(2140 780)"><rect width="220" height="130" class="graph-box"/><rect width="220" height="34" class="graph-head"/><text x="110" y="23" text-anchor="middle" class="entity-title">Supplier</text><text x="12" y="60" class="field">PK supplier_key</text><text x="12" y="86" class="field">name · business_no</text></g>
+
+  <!-- exact graph relationships -->
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2010 240 H2110"/><text x="2035" y="228" class="rel-label" fill="#166534">ISSUED 1:N</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M1910 310 V380"/><text x="1920" y="350" class="rel-label" fill="#166534">LOCATED_IN N:1</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2350 270 H2380 V510 H2360"/><text x="2280" y="435" class="rel-label" fill="#166534">IN_CATEGORY N:1</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2110 290 H2070 V625 H2030"/><text x="2035" y="545" class="rel-label" fill="#166534">REQUIRES_TECH N:M</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2230 340 V720 H1925 V780"/><text x="1950" y="708" class="rel-label" fill="#166534">RESULTED_IN 1:N</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2040 845 H2140"/><text x="2050" y="833" class="rel-label" fill="#166534">AWARDED_TO N:1</text>
+  <path class="graph-line" marker-end="url(#arrow-green)" d="M2250 780 V720 H2370 V360 H2290 V340" stroke-dasharray="7 5"/><text x="2240" y="700" class="rel-label" fill="#166534">PARTICIPATED_IN N:M</text>
+
+  <!-- future graph nodes -->
+  <g transform="translate(1810 1020)"><rect width="160" height="90" class="graph-box" stroke-dasharray="7 5"/><rect width="160" height="32" class="graph-head"/><text x="80" y="22" text-anchor="middle" class="entity-title">Project</text><text x="12" y="62" class="field">PK project_id</text></g>
+  <g transform="translate(1990 1020)"><rect width="180" height="90" class="graph-box" stroke-dasharray="7 5"/><rect width="180" height="32" class="graph-head"/><text x="90" y="22" text-anchor="middle" class="entity-title">Document</text><text x="12" y="62" class="field">PK document_id</text></g>
+  <g transform="translate(2190 1020)"><rect width="170" height="90" class="graph-box" stroke-dasharray="7 5"/><rect width="170" height="32" class="graph-head"/><text x="85" y="22" text-anchor="middle" class="entity-title">Chunk</text><text x="12" y="62" class="field">PK chunk_id</text></g>
+  <path class="future-line" d="M1925 910 V980 H1890 V1020"/><path class="future-line" d="M1925 980 H2080 V1020"/><path class="future-line" d="M2080 980 H2275 V1020"/>
+  <rect x="1850" y="1170" width="460" height="130" class="graph-box"/><rect x="1850" y="1170" width="460" height="34" class="graph-head"/><text x="2080" y="1193" text-anchor="middle" class="entity-title">Vector Index</text><text x="1870" y="1235" class="field">bid_notice_qwen3_embedding_v1</text><text x="1870" y="1265" class="field">BidNotice.search_embedding · 1024차원 · cosine</text>
+  <rect x="1820" y="1360" width="520" height="95" rx="8" fill="#fff7ed" stroke="#f97316" stroke-width="2"/><text x="2080" y="1395" text-anchor="middle" class="note" fill="#c2410c">RDB → Neo4j 정제/ETL · 아직 소스 미구현</text><text x="2080" y="1427" text-anchor="middle" class="small" fill="#c2410c">Vector + Cypher + GDS 하이브리드 RAG는 다음 단계</text>
+  <path class="future-line" marker-end="url(#arrow-orange)" d="M1730 1250 H1780 V1400 H1820"/>
+
+  <!-- legend -->
+  <rect x="1820" y="1475" width="520" height="55" rx="8" fill="white" stroke="#94a3b8"/><text x="1840" y="1508" class="field">PK 기본키 · FK 외래키</text><line x1="2040" y1="1503" x2="2110" y2="1503" class="rdb-line"/><text x="2120" y="1508" class="small">현재 구현</text><line x1="2220" y1="1503" x2="2280" y2="1503" class="future-line"/><text x="2290" y="1508" class="small">다음 단계</text>
+</svg>
