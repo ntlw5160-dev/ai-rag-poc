@@ -1,0 +1,545 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Callable, Iterable
+
+import httpx
+from sqlalchemy import text
+
+from app.config import settings
+from app.database import engine
+from app.services.procurement_normalization import normalized_name, stable_key
+
+
+ProgressCallback = Callable[[str], None]
+
+
+@dataclass
+class GraphSyncSummary:
+    nodes: dict[str, int] = field(default_factory=dict)
+    relationships: dict[str, int] = field(default_factory=dict)
+    embedded_bid_notices: int = 0
+
+
+def _neo_value(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_neo_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _neo_value(item) for key, item in value.items()}
+    return value
+
+
+def _chunks(rows: list[dict[str, Any]], size: int) -> Iterable[list[dict[str, Any]]]:
+    for start in range(0, len(rows), size):
+        yield rows[start : start + size]
+
+
+class ProcurementGraphSyncService:
+    def __init__(
+        self,
+        *,
+        progress: ProgressCallback | None = None,
+        batch_size: int = 500,
+    ) -> None:
+        self.progress = progress or (lambda _message: None)
+        self.batch_size = max(1, batch_size)
+
+    def sync(
+        self,
+        *,
+        include_embeddings: bool = True,
+        force_embeddings: bool = False,
+    ) -> GraphSyncSummary:
+        if not settings.neo4j_password:
+            raise ValueError("NEO4J_PASSWORD가 backend/.env에 설정되지 않았습니다.")
+        try:
+            from neo4j import GraphDatabase
+        except ImportError as exc:
+            raise RuntimeError("neo4j Python 패키지가 설치되지 않았습니다.") from exc
+
+        driver = GraphDatabase.driver(
+            settings.neo4j_uri,
+            auth=(settings.neo4j_username, settings.neo4j_password),
+        )
+        summary = GraphSyncSummary()
+        try:
+            driver.verify_connectivity()
+            with driver.session(database=settings.neo4j_database) as session:
+                self._ensure_graph_schema(session)
+                self._sync_agencies(session, summary)
+                self._sync_suppliers(session, summary)
+                self._sync_bid_notices(session, summary)
+                self._sync_contracts(session, summary)
+                self._sync_participations(session, summary)
+                self._sync_order_plans(session, summary)
+                self._sync_prespecs(session, summary)
+                if include_embeddings:
+                    summary.embedded_bid_notices = self._sync_embeddings(
+                        session,
+                        force=force_embeddings,
+                    )
+        finally:
+            driver.close()
+        return summary
+
+    @staticmethod
+    def _ensure_graph_schema(session: Any) -> None:
+        statements = (
+            "CREATE CONSTRAINT agency_code_unique IF NOT EXISTS FOR (n:Agency) REQUIRE n.agency_code IS UNIQUE",
+            "CREATE CONSTRAINT bid_key_unique IF NOT EXISTS FOR (n:BidNotice) REQUIRE n.bid_key IS UNIQUE",
+            "CREATE CONSTRAINT contract_key_unique IF NOT EXISTS FOR (n:Contract) REQUIRE n.contract_key IS UNIQUE",
+            "CREATE CONSTRAINT supplier_key_unique IF NOT EXISTS FOR (n:Supplier) REQUIRE n.supplier_key IS UNIQUE",
+            "CREATE CONSTRAINT category_code_unique IF NOT EXISTS FOR (n:Category) REQUIRE n.category_code IS UNIQUE",
+            "CREATE CONSTRAINT technology_key_unique IF NOT EXISTS FOR (n:Technology) REQUIRE n.technology_key IS UNIQUE",
+            "CREATE CONSTRAINT order_plan_key_unique IF NOT EXISTS FOR (n:OrderPlan) REQUIRE n.order_plan_key IS UNIQUE",
+            "CREATE CONSTRAINT prespec_key_unique IF NOT EXISTS FOR (n:Prespec) REQUIRE n.prespec_key IS UNIQUE",
+            "CREATE INDEX agency_name_idx IF NOT EXISTS FOR (n:Agency) ON (n.name)",
+            "CREATE INDEX supplier_name_idx IF NOT EXISTS FOR (n:Supplier) ON (n.name)",
+            "CREATE INDEX bid_notice_date_idx IF NOT EXISTS FOR (n:BidNotice) ON (n.notice_date)",
+            """
+            CREATE FULLTEXT INDEX bid_notice_fulltext_v1 IF NOT EXISTS
+            FOR (n:BidNotice) ON EACH [n.title, n.search_text]
+            """,
+            """
+            CREATE VECTOR INDEX bid_notice_qwen3_embedding_v1 IF NOT EXISTS
+            FOR (n:BidNotice) ON (n.search_embedding)
+            OPTIONS {indexConfig: {
+                `vector.dimensions`: 1024,
+                `vector.similarity_function`: 'cosine'
+            }}
+            """,
+        )
+        for statement in statements:
+            session.run(statement).consume()
+
+    @staticmethod
+    def _fetch_rows(query: str) -> list[dict[str, Any]]:
+        with engine.connect() as connection:
+            return [
+                {key: _neo_value(value) for key, value in dict(row).items()}
+                for row in connection.execute(text(query)).mappings().all()
+            ]
+
+    def _run_batches(self, session: Any, cypher: str, rows: list[dict[str, Any]]) -> None:
+        for batch in _chunks(rows, self.batch_size):
+            session.run(cypher, rows=batch).consume()
+
+    def _sync_agencies(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            "SELECT agency_key, agency_code, name, normalized_name, source_roles FROM procurement_graph.agencies"
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (a:Agency {agency_code: row.agency_key})
+            SET a.source_code=row.agency_code,
+                a.name=row.name,
+                a.normalized_name=row.normalized_name,
+                a.source_roles=row.source_roles
+            """,
+            rows,
+        )
+        summary.nodes["Agency"] = len(rows)
+        self.progress(f"Neo4j Agency: {len(rows)}개")
+
+    def _sync_suppliers(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            "SELECT supplier_key, business_no, name, normalized_name, ceo_name FROM procurement_graph.suppliers"
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (s:Supplier {supplier_key: row.supplier_key})
+            SET s.business_no=row.business_no,
+                s.name=row.name,
+                s.normalized_name=row.normalized_name,
+                s.ceo_name=row.ceo_name
+            """,
+            rows,
+        )
+        summary.nodes["Supplier"] = len(rows)
+        self.progress(f"Neo4j Supplier: {len(rows)}개")
+
+    def _sync_bid_notices(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            """
+            SELECT bid_key, bid_notice_no, bid_notice_ord, business_type, title,
+                   notice_date, close_date, notice_agency_key, demand_agency_key,
+                   category_code, category_name, budget_amount, estimated_price,
+                   search_text, technologies, detail_url
+            FROM procurement_graph.bid_notices
+            """
+        )
+        for row in rows:
+            row["category_key"] = row.get("category_code") or stable_key(
+                "category", normalized_name(row.get("category_name"))
+            )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (b:BidNotice {bid_key: row.bid_key})
+            SET b.bid_notice_no=row.bid_notice_no,
+                b.bid_notice_ord=row.bid_notice_ord,
+                b.business_type=row.business_type,
+                b.title=row.title,
+                b.notice_date=row.notice_date,
+                b.close_date=row.close_date,
+                b.budget_amount=row.budget_amount,
+                b.estimated_price=row.estimated_price,
+                b.search_text=row.search_text,
+                b.detail_url=row.detail_url
+            """,
+            rows,
+        )
+        relationship_queries = (
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.notice_agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.notice_agency_key})
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            MERGE (a)-[:ISSUED]->(b)
+            """,
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.demand_agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.demand_agency_key})
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            MERGE (a)-[:DEMANDED]->(b)
+            """,
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.category_name IS NOT NULL AND row.category_name <> ''
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            MERGE (c:Category {category_code: row.category_key})
+            SET c.source_code=row.category_code, c.name=row.category_name
+            MERGE (b)-[:IN_CATEGORY]->(c)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            UNWIND row.technologies AS technology
+            MERGE (t:Technology {technology_key: technology})
+            SET t.name=technology
+            MERGE (b)-[:REQUIRES_TECH]->(t)
+            """,
+        )
+        for query in relationship_queries:
+            self._run_batches(session, query, rows)
+        summary.nodes["BidNotice"] = len(rows)
+        summary.relationships["ISSUED/DEMANDED/IN_CATEGORY/REQUIRES_TECH"] = len(rows)
+        self.progress(f"Neo4j BidNotice: {len(rows)}개")
+
+    def _sync_contracts(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            """
+            SELECT contract_key, unified_contract_no, decision_contract_no,
+                   bid_notice_no, business_type, title, contract_date, amount,
+                   total_amount, contract_agency_key, category_code, category_name,
+                   contract_method, search_text, technologies, detail_url,
+                   source_operations
+            FROM procurement_graph.contracts
+            """
+        )
+        for row in rows:
+            row["category_key"] = row.get("category_code") or stable_key(
+                "category", normalized_name(row.get("category_name"))
+            )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (c:Contract {contract_key: row.contract_key})
+            SET c.unified_contract_no=row.unified_contract_no,
+                c.decision_contract_no=row.decision_contract_no,
+                c.bid_notice_no=row.bid_notice_no,
+                c.business_type=row.business_type,
+                c.title=row.title,
+                c.contract_date=row.contract_date,
+                c.amount=row.amount,
+                c.total_amount=row.total_amount,
+                c.contract_method=row.contract_method,
+                c.search_text=row.search_text,
+                c.source_operations=row.source_operations,
+                c.detail_url=row.detail_url
+            """,
+            rows,
+        )
+        queries = (
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.contract_agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.contract_agency_key})
+            MATCH (c:Contract {contract_key: row.contract_key})
+            MERGE (a)-[:SIGNED]->(c)
+            """,
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.bid_notice_no IS NOT NULL AND row.bid_notice_no <> ''
+            MATCH (c:Contract {contract_key: row.contract_key})
+            MATCH (b:BidNotice)
+            WHERE b.bid_notice_no = row.bid_notice_no
+               OR b.bid_notice_no + b.bid_notice_ord = row.bid_notice_no
+            MERGE (b)-[:RESULTED_IN]->(c)
+            """,
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.category_name IS NOT NULL AND row.category_name <> ''
+            MATCH (c:Contract {contract_key: row.contract_key})
+            MERGE (category:Category {category_code: row.category_key})
+            SET category.source_code=row.category_code, category.name=row.category_name
+            MERGE (c)-[:IN_CATEGORY]->(category)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (c:Contract {contract_key: row.contract_key})
+            UNWIND row.technologies AS technology
+            MERGE (t:Technology {technology_key: technology})
+            SET t.name=technology
+            MERGE (c)-[:USES_TECH]->(t)
+            """,
+        )
+        for query in queries:
+            self._run_batches(session, query, rows)
+
+        demand_rows = self._fetch_rows(
+            "SELECT contract_key, agency_key FROM procurement_graph.contract_demands"
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MATCH (a:Agency {agency_code: row.agency_key})
+            MATCH (c:Contract {contract_key: row.contract_key})
+            MERGE (a)-[:DEMANDED_CONTRACT]->(c)
+            """,
+            demand_rows,
+        )
+        supplier_rows = self._fetch_rows(
+            """
+            SELECT contract_key, supplier_key, supplier_role, joint_method, share_rate
+            FROM procurement_graph.contract_suppliers
+            """
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MATCH (c:Contract {contract_key: row.contract_key})
+            MATCH (s:Supplier {supplier_key: row.supplier_key})
+            MERGE (c)-[r:AWARDED_TO]->(s)
+            SET r.supplier_role=row.supplier_role,
+                r.joint_method=row.joint_method,
+                r.share_rate=row.share_rate
+            """,
+            supplier_rows,
+        )
+        summary.nodes["Contract"] = len(rows)
+        summary.relationships["AWARDED_TO"] = len(supplier_rows)
+        summary.relationships["DEMANDED_CONTRACT"] = len(demand_rows)
+        self.progress(f"Neo4j Contract: {len(rows)}개")
+
+    def _sync_participations(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            """
+            SELECT bid_key, supplier_key, source_kind, participation_role,
+                   bid_amount, bid_rate, result_status
+            FROM procurement_graph.bid_participations
+            """
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            MATCH (s:Supplier {supplier_key: row.supplier_key})
+            MERGE (s)-[r:PARTICIPATED_IN {
+                source_kind: row.source_kind,
+                participation_role: row.participation_role
+            }]->(b)
+            SET r.bid_amount=row.bid_amount,
+                r.bid_rate=row.bid_rate,
+                r.result_status=row.result_status
+            """,
+            rows,
+        )
+        summary.relationships["PARTICIPATED_IN"] = len(rows)
+        self.progress(f"Neo4j PARTICIPATED_IN: {len(rows)}개")
+
+    def _sync_order_plans(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            """
+            SELECT order_plan_key, business_type, agency_key, title, order_year,
+                   order_month, planned_amount, category_code, category_name,
+                   bid_notice_numbers, search_text, technologies
+            FROM procurement_graph.order_plans
+            """
+        )
+        for row in rows:
+            row["category_key"] = row.get("category_code") or stable_key(
+                "category", normalized_name(row.get("category_name"))
+            )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (p:OrderPlan {order_plan_key: row.order_plan_key})
+            SET p.business_type=row.business_type,
+                p.title=row.title,
+                p.order_year=row.order_year,
+                p.order_month=row.order_month,
+                p.planned_amount=row.planned_amount,
+                p.search_text=row.search_text
+            """,
+            rows,
+        )
+        queries = (
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.agency_key})
+            MATCH (p:OrderPlan {order_plan_key: row.order_plan_key})
+            MERGE (a)-[:PLANS]->(p)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:OrderPlan {order_plan_key: row.order_plan_key})
+            UNWIND row.bid_notice_numbers AS notice_number
+            MATCH (b:BidNotice)
+            WHERE b.bid_notice_no = notice_number
+               OR b.bid_notice_no + b.bid_notice_ord = notice_number
+            MERGE (p)-[:ANNOUNCED_AS]->(b)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:OrderPlan {order_plan_key: row.order_plan_key})
+            UNWIND row.technologies AS technology
+            MERGE (t:Technology {technology_key: technology}) SET t.name=technology
+            MERGE (p)-[:REQUIRES_TECH]->(t)
+            """,
+        )
+        for query in queries:
+            self._run_batches(session, query, rows)
+        summary.nodes["OrderPlan"] = len(rows)
+        self.progress(f"Neo4j OrderPlan: {len(rows)}개")
+
+    def _sync_prespecs(self, session: Any, summary: GraphSyncSummary) -> None:
+        rows = self._fetch_rows(
+            """
+            SELECT prespec_key, business_type, order_agency_key, demand_agency_key,
+                   title, receipt_date, budget_amount, category_code, category_name,
+                   bid_notice_numbers, search_text, technologies, source_operations
+            FROM procurement_graph.prespecs
+            """
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MERGE (p:Prespec {prespec_key: row.prespec_key})
+            SET p.business_type=row.business_type,
+                p.title=row.title,
+                p.receipt_date=row.receipt_date,
+                p.budget_amount=row.budget_amount,
+                p.source_operations=row.source_operations,
+                p.search_text=row.search_text
+            """,
+            rows,
+        )
+        queries = (
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.order_agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.order_agency_key})
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            MERGE (a)-[:PUBLISHED_PRESPEC]->(p)
+            """,
+            """
+            UNWIND $rows AS row
+            WITH row WHERE row.demand_agency_key IS NOT NULL
+            MATCH (a:Agency {agency_code: row.demand_agency_key})
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            MERGE (a)-[:DEMANDED_PRESPEC]->(p)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            UNWIND row.bid_notice_numbers AS notice_number
+            MATCH (b:BidNotice)
+            WHERE b.bid_notice_no = notice_number
+               OR b.bid_notice_no + b.bid_notice_ord = notice_number
+            MERGE (p)-[:ANNOUNCED_AS]->(b)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            UNWIND row.technologies AS technology
+            MERGE (t:Technology {technology_key: technology}) SET t.name=technology
+            MERGE (p)-[:REQUIRES_TECH]->(t)
+            """,
+        )
+        for query in queries:
+            self._run_batches(session, query, rows)
+        summary.nodes["Prespec"] = len(rows)
+        self.progress(f"Neo4j Prespec: {len(rows)}개")
+
+    def _sync_embeddings(self, session: Any, *, force: bool) -> int:
+        bid_rows = self._fetch_rows(
+            "SELECT bid_key, search_text FROM procurement_graph.bid_notices WHERE search_text <> ''"
+        )
+        if not force:
+            missing = {
+                record["bid_key"]
+                for record in session.run(
+                    "MATCH (b:BidNotice) WHERE b.search_embedding IS NULL RETURN b.bid_key AS bid_key"
+                ).data()
+            }
+            bid_rows = [row for row in bid_rows if row["bid_key"] in missing]
+        if not bid_rows:
+            self.progress("Neo4j 임베딩: 새로 생성할 공고가 없습니다.")
+            return 0
+
+        embedded = 0
+        embed_batch_size = max(1, settings.procurement_embedding_batch_size)
+        with httpx.Client(timeout=settings.ollama_embedding_timeout_seconds) as client:
+            for batch in _chunks(bid_rows, embed_batch_size):
+                response = client.post(
+                    f"{settings.ollama_base_url.rstrip('/')}/api/embed",
+                    json={
+                        "model": settings.procurement_embedding_model,
+                        "input": [row["search_text"] for row in batch],
+                    },
+                )
+                response.raise_for_status()
+                embeddings = response.json().get("embeddings") or []
+                if len(embeddings) != len(batch):
+                    raise RuntimeError("Ollama 임베딩 응답 개수가 요청 개수와 다릅니다.")
+                vector_rows: list[dict[str, Any]] = []
+                for row, embedding in zip(batch, embeddings):
+                    if len(embedding) != 1024:
+                        raise RuntimeError(
+                            f"{settings.procurement_embedding_model} 임베딩 차원이 "
+                            f"1024가 아닙니다: {len(embedding)}"
+                        )
+                    vector_rows.append({"bid_key": row["bid_key"], "embedding": embedding})
+                session.run(
+                    """
+                    UNWIND $rows AS row
+                    MATCH (b:BidNotice {bid_key: row.bid_key})
+                    SET b.search_embedding=row.embedding,
+                        b.embedding_model=$model
+                    """,
+                    rows=vector_rows,
+                    model=settings.procurement_embedding_model,
+                ).consume()
+                embedded += len(vector_rows)
+                self.progress(f"Neo4j 임베딩: {embedded}/{len(bid_rows)}개")
+        return embedded

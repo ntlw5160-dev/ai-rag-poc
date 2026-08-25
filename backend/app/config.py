@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     procurement_page_size: int = 100
     procurement_max_retries: int = 3
     procurement_parallel_workers: int = 3
+    procurement_embedding_model: str = "qwen3-embedding:0.6b"
+    procurement_embedding_batch_size: int = 16
+
+    # Neo4j Community Server on Notebook 4
+    neo4j_uri: str = "bolt://10.11.11.14:7687"
+    neo4j_username: str = "neo4j"
+    neo4j_password: str = ""
+    neo4j_database: str = "neo4j"
 
     @field_validator("use_mock_llm", mode="before")
     @classmethod

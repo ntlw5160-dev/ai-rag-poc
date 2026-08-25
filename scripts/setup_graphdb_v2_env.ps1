@@ -77,6 +77,11 @@ $values = [ordered]@{
     CHROMA_DATA_PATH         = $chromaPath
     FASTAPI_PORT             = "8002"
     STREAMLIT_PORT           = "8502"
+    NEO4J_URI                = "bolt://10.11.11.14:7687"
+    NEO4J_USERNAME           = "neo4j"
+    NEO4J_DATABASE           = "neo4j"
+    PROCUREMENT_EMBEDDING_MODEL = "qwen3-embedding:0.6b"
+    PROCUREMENT_EMBEDDING_BATCH_SIZE = "16"
 }
 
 foreach ($item in $values.GetEnumerator()) {
