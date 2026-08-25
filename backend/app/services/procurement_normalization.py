@@ -153,6 +153,13 @@ def parse_bid_notice_numbers(value: Any) -> list[str]:
     return list(dict.fromkeys(number.strip() for number in numbers if number.strip()))
 
 
+def split_contract_bid_notice_number(value: Any) -> tuple[str, str]:
+    raw = text_value(value)
+    if len(raw) >= 13 and raw[-2:].isdigit():
+        return raw[:-2], raw[-2:]
+    return raw, ""
+
+
 def decimal_value(value: Any) -> Decimal | None:
     raw = text_value(value).replace(",", "")
     if not raw:

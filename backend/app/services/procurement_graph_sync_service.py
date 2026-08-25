@@ -10,7 +10,11 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine
-from app.services.procurement_normalization import normalized_name, stable_key
+from app.services.procurement_normalization import (
+    normalized_name,
+    split_contract_bid_notice_number,
+    stable_key,
+)
 
 
 ProgressCallback = Callable[[str], None]
@@ -253,6 +257,9 @@ class ProcurementGraphSyncService:
             row["category_key"] = row.get("category_code") or stable_key(
                 "category", normalized_name(row.get("category_name"))
             )
+            base_no, notice_ord = split_contract_bid_notice_number(row.get("bid_notice_no"))
+            row["bid_notice_base_no"] = base_no
+            row["bid_notice_ord_from_contract"] = notice_ord
         self._run_batches(
             session,
             """
@@ -288,6 +295,12 @@ class ProcurementGraphSyncService:
             MATCH (b:BidNotice)
             WHERE b.bid_notice_no = row.bid_notice_no
                OR b.bid_notice_no + b.bid_notice_ord = row.bid_notice_no
+               OR (
+                   row.bid_notice_ord_from_contract <> ''
+                   AND b.bid_notice_no = row.bid_notice_base_no
+                   AND right('00' + coalesce(b.bid_notice_ord, ''), 2)
+                       = row.bid_notice_ord_from_contract
+               )
             MERGE (b)-[:RESULTED_IN]->(c)
             """,
             """

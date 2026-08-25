@@ -9,6 +9,7 @@ from app.services.procurement_normalization import (
     parse_bid_notice_numbers,
     parse_bracket_records,
     parse_opening_company,
+    split_contract_bid_notice_number,
     supplier_identity,
 )
 
@@ -41,6 +42,10 @@ class ProcurementNormalizationTests(unittest.TestCase):
 
     def test_deduplicates_bid_notice_numbers(self) -> None:
         self.assertEqual(parse_bid_notice_numbers("A001, A002 A001"), ["A001", "A002"])
+
+    def test_splits_contract_bid_notice_number_and_order(self) -> None:
+        self.assertEqual(split_contract_bid_notice_number("2022090877200"), ("20220908772", "00"))
+        self.assertEqual(split_contract_bid_notice_number("20220908772"), ("20220908772", ""))
 
 
 if __name__ == "__main__":
