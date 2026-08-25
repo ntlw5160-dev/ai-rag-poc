@@ -298,12 +298,13 @@ class ProcurementApiClient:
         params: dict[str, Any],
     ) -> ProcurementPage:
         request_params = {
-            "serviceKey": self.service_key,
             "pageNo": 1,
             "numOfRows": self.page_size,
             "type": "json",
             **params,
         }
+        if not any(key.lower() == "servicekey" for key in request_params):
+            request_params["serviceKey"] = self.service_key
         payload: dict[str, Any] | None = None
         last_error_message = "알 수 없는 통신 오류"
         for attempt in range(1, self.max_retries + 1):
@@ -322,9 +323,15 @@ class ProcurementApiClient:
                 break
             except httpx.HTTPStatusError as exc:
                 last_error_message = f"HTTP {exc.response.status_code}"
-                if attempt >= self.max_retries:
+                status_code = exc.response.status_code
+                if attempt >= self.max_retries or (400 <= status_code < 500 and status_code != 429):
                     break
-                time.sleep(min(2 ** (attempt - 1), 8))
+                retry_after = exc.response.headers.get("Retry-After")
+                try:
+                    delay = float(retry_after) if retry_after else 5 * (2 ** (attempt - 1))
+                except ValueError:
+                    delay = 5 * (2 ** (attempt - 1))
+                time.sleep(min(delay, 60))
             except httpx.HTTPError as exc:
                 last_error_message = type(exc).__name__
                 if attempt >= self.max_retries:

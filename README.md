@@ -120,7 +120,7 @@ git checkout Cursor-AI
 ## 나라장터 관계분석 데이터 보강
 
 2022~2025년 기본 수집과 정규화가 끝난 뒤 노트북 2에서 실행합니다. 전체 투찰업체,
-조달업체 기본정보·업종·공급품목을 이어받기 방식으로 수집하고 Neo4j 경쟁·협력 관계까지 갱신합니다.
+수주·추적업체의 기본정보·업종·공급품목을 이어받기 방식으로 수집하고 Neo4j 경쟁·협력 관계까지 갱신합니다.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\enrich_procurement_graph.ps1

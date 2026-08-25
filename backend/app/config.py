@@ -68,12 +68,17 @@ class Settings(BaseSettings):
     procurement_target_agency_code: str = "B550928"
     procurement_target_agency_name: str = "국민건강보험공단"
     procurement_our_company_bizno: str = ""
+    procurement_tracked_supplier_names: str = (
+        "굿모닝아이텍(주),나무기술,타임게이트,오픈베이스,"
+        "(주)글로벌텔레콤,씨엠티정보통신(주)"
+    )
     procurement_business_types: str = "물품,공사,용역"
     procurement_page_size: int = 100
     procurement_max_retries: int = 3
     procurement_parallel_workers: int = 3
-    procurement_enrichment_workers: int = 3
+    procurement_enrichment_workers: int = 1
     procurement_enrichment_page_size: int = 100
+    procurement_enrichment_request_interval_seconds: float = 0.35
     procurement_user_info_base_url: str = "https://apis.data.go.kr/1230000/ao/UsrInfoService02"
     procurement_embedding_model: str = "qwen3-embedding:0.6b"
     procurement_embedding_batch_size: int = 16

@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import threading
+import time
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -21,6 +22,7 @@ from app.services.procurement_normalization import (
     first_text,
     int_value,
     parse_api_datetime,
+    normalized_name,
     supplier_identity,
 )
 
@@ -73,6 +75,8 @@ class ProcurementEnrichmentService:
         self.workers = max(1, workers or settings.procurement_enrichment_workers)
         self.progress = progress or (lambda _message: None)
         self._progress_lock = threading.Lock()
+        self._request_lock = threading.Lock()
+        self._last_request_at = 0.0
         self._processed_targets = 0
 
     @staticmethod
@@ -90,6 +94,7 @@ class ProcurementEnrichmentService:
         include_profiles: bool = True,
         force: bool = False,
         limit: int | None = None,
+        all_supplier_profiles: bool = False,
     ) -> EnrichmentSummary:
         self.ensure_storage()
         summary = EnrichmentSummary()
@@ -105,7 +110,10 @@ class ProcurementEnrichmentService:
             )
 
         if include_profiles:
-            supplier_targets = self._supplier_targets(limit)
+            supplier_targets = self._supplier_targets(
+                limit,
+                include_all=all_supplier_profiles,
+            )
             summary.profile_targets = len(supplier_targets)
             self.progress(f"업체정보 보강 대상: {len(supplier_targets)}개 업체")
             self._run_targets(
@@ -172,19 +180,46 @@ class ProcurementEnrichmentService:
             return [dict(row) for row in connection.execute(text(sql), params).mappings().all()]
 
     @staticmethod
-    def _supplier_targets(limit: int | None) -> list[dict[str, Any]]:
+    def _supplier_targets(
+        limit: int | None,
+        *,
+        include_all: bool,
+    ) -> list[dict[str, Any]]:
         sql = """
-            SELECT supplier_key, business_no
-            FROM procurement_graph.suppliers
-            WHERE business_no IS NOT NULL AND business_no <> ''
-            ORDER BY supplier_key
+            SELECT s.supplier_key, s.business_no, s.normalized_name,
+                   EXISTS(
+                       SELECT 1
+                       FROM procurement_graph.contract_suppliers cs
+                       WHERE cs.supplier_key=s.supplier_key
+                   ) AS is_awarded_supplier
+            FROM procurement_graph.suppliers s
+            WHERE s.business_no IS NOT NULL AND s.business_no <> ''
+            ORDER BY s.supplier_key
         """
-        params: dict[str, Any] = {}
-        if limit:
-            sql += " LIMIT :limit"
-            params["limit"] = max(1, limit)
         with engine.connect() as connection:
-            return [dict(row) for row in connection.execute(text(sql), params).mappings().all()]
+            rows = [dict(row) for row in connection.execute(text(sql)).mappings().all()]
+
+        if not include_all:
+            tracked_names = {
+                normalized_name(name)
+                for name in settings.procurement_tracked_supplier_names.split(",")
+                if name.strip()
+            }
+            our_company_bizno = "".join(
+                character
+                for character in settings.procurement_our_company_bizno
+                if character.isdigit()
+            )
+            rows = [
+                row
+                for row in rows
+                if row["is_awarded_supplier"]
+                or row["business_no"] == our_company_bizno
+                or row["normalized_name"] in tracked_names
+            ]
+        if limit:
+            rows = rows[: max(1, limit)]
+        return rows
 
     @staticmethod
     def _agency_targets(limit: int | None) -> list[dict[str, Any]]:
@@ -229,6 +264,9 @@ class ProcurementEnrichmentService:
             params: dict[str, Any] = {"bizno": target["business_no"]}
             if operation_name == "getPrcrmntCorpBasicInfo02":
                 params["inqryDiv"] = "3"
+            else:
+                params["inqryDiv"] = "1"
+            params["ServiceKey"] = self.api_client.service_key
             result = self._collect_paged_target(
                 target_type="supplier",
                 target_key=target["supplier_key"],
@@ -257,6 +295,7 @@ class ProcurementEnrichmentService:
             operation_name=operation_name,
             endpoint_url=endpoint,
             params={
+                "ServiceKey": self.api_client.service_key,
                 "inqryDiv": "1",
                 "inqryBgnDt": "200001010000",
                 "inqryEndDt": datetime.now().strftime("%Y%m%d%H%M"),
@@ -332,6 +371,7 @@ class ProcurementEnrichmentService:
         if status == "completed" and not force:
             return _PageResult("skipped", int(total_count or 0), 0)
         try:
+            self._wait_for_request_slot()
             page = self.api_client.fetch_endpoint_page(
                 endpoint_url=endpoint_url,
                 api_name="procurement_enrichment",
@@ -343,6 +383,16 @@ class ProcurementEnrichmentService:
         except Exception as exc:
             self._mark_failed(job_id, f"{type(exc).__name__}: {exc}")
             return _PageResult("failed", 0, 0)
+
+    def _wait_for_request_slot(self) -> None:
+        interval = max(0.0, settings.procurement_enrichment_request_interval_seconds)
+        if interval <= 0:
+            return
+        with self._request_lock:
+            elapsed = time.monotonic() - self._last_request_at
+            if elapsed < interval:
+                time.sleep(interval - elapsed)
+            self._last_request_at = time.monotonic()
 
     @staticmethod
     def _claim_job(

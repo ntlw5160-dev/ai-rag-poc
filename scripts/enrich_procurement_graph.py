@@ -24,6 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--participants-only", action="store_true")
     mode.add_argument("--profiles-only", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--all-supplier-profiles",
+        action="store_true",
+        help="모든 참가업체의 사용자정보를 보강합니다. 기본값은 수주·추적 업체만 보강합니다.",
+    )
     parser.add_argument("--limit", type=int)
     parser.add_argument(
         "--workers",
@@ -53,6 +58,7 @@ def main() -> int:
                 include_profiles=include_profiles,
                 force=args.force,
                 limit=args.limit,
+                all_supplier_profiles=args.all_supplier_profiles,
             )
         print("조달 데이터 보강 완료")
         print(f"- 투찰업체 대상: {summary.participant_targets}개 공고")
