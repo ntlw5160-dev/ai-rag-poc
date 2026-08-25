@@ -73,6 +73,9 @@ class ProcurementGraphSyncService:
         )
         summary = GraphSyncSummary()
         try:
+            from app.services.procurement_enrichment_service import ProcurementEnrichmentService
+
+            ProcurementEnrichmentService.ensure_storage()
             driver.verify_connectivity()
             with driver.session(database=settings.neo4j_database) as session:
                 self._ensure_graph_schema(session)
@@ -81,6 +84,7 @@ class ProcurementGraphSyncService:
                 self._sync_bid_notices(session, summary)
                 self._sync_contracts(session, summary)
                 self._sync_participations(session, summary)
+                self._rebuild_supplier_relationships(session, summary)
                 self._sync_order_plans(session, summary)
                 self._sync_prespecs(session, summary)
                 if include_embeddings:
@@ -136,7 +140,18 @@ class ProcurementGraphSyncService:
 
     def _sync_agencies(self, session: Any, summary: GraphSyncSummary) -> None:
         rows = self._fetch_rows(
-            "SELECT agency_key, agency_code, name, normalized_name, source_roles FROM procurement_graph.agencies"
+            """
+            SELECT a.agency_key, a.agency_code, a.name, a.normalized_name, a.source_roles,
+                   p.business_no, p.corporation_registration_no, p.abbreviation_name,
+                   p.english_name, p.jurisdiction_name, p.institution_type_large,
+                   p.institution_type_middle, p.institution_type_small,
+                   p.business_condition_name, p.industry_name, p.region_code,
+                   p.region_name, p.postal_code, p.address, p.detail_address,
+                   p.phone, p.fax, p.homepage, p.top_level_agency_code,
+                   p.top_level_agency_name
+            FROM procurement_graph.agencies a
+            LEFT JOIN procurement_graph.agency_profiles p ON p.agency_key=a.agency_key
+            """
         )
         self._run_batches(
             session,
@@ -146,7 +161,43 @@ class ProcurementGraphSyncService:
             SET a.source_code=row.agency_code,
                 a.name=row.name,
                 a.normalized_name=row.normalized_name,
-                a.source_roles=row.source_roles
+                a.source_roles=row.source_roles,
+                a.business_no=row.business_no,
+                a.corporation_registration_no=row.corporation_registration_no,
+                a.abbreviation_name=row.abbreviation_name,
+                a.english_name=row.english_name,
+                a.jurisdiction_name=row.jurisdiction_name,
+                a.institution_type_large=row.institution_type_large,
+                a.institution_type_middle=row.institution_type_middle,
+                a.institution_type_small=row.institution_type_small,
+                a.business_condition_name=row.business_condition_name,
+                a.industry_name=row.industry_name,
+                a.region_code=row.region_code,
+                a.region_name=row.region_name,
+                a.postal_code=row.postal_code,
+                a.address=row.address,
+                a.detail_address=row.detail_address,
+                a.phone=row.phone,
+                a.fax=row.fax,
+                a.homepage=row.homepage,
+                a.top_level_agency_code=row.top_level_agency_code,
+                a.top_level_agency_name=row.top_level_agency_name
+            """,
+            rows,
+        )
+        self._run_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            WITH row
+            WHERE row.top_level_agency_code IS NOT NULL
+              AND row.top_level_agency_code <> ''
+              AND row.top_level_agency_code <> row.agency_key
+            MATCH (a:Agency {agency_code: row.agency_key})
+            MERGE (parent:Agency {agency_code: row.top_level_agency_code})
+            ON CREATE SET parent.name=row.top_level_agency_name,
+                          parent.normalized_name=row.top_level_agency_name
+            MERGE (a)-[:BELONGS_TO]->(parent)
             """,
             rows,
         )
@@ -155,7 +206,29 @@ class ProcurementGraphSyncService:
 
     def _sync_suppliers(self, session: Any, summary: GraphSyncSummary) -> None:
         rows = self._fetch_rows(
-            "SELECT supplier_key, business_no, name, normalized_name, ceo_name FROM procurement_graph.suppliers"
+            """
+            SELECT s.supplier_key, s.business_no, s.name, s.normalized_name, s.ceo_name,
+                   p.english_name, p.opening_date, p.region_code, p.region_name,
+                   p.postal_code, p.address, p.detail_address, p.phone, p.fax,
+                   p.country_name, p.homepage, p.manufacturer_division_name,
+                   p.employee_count, p.business_division_names,
+                   p.head_office_division_name, p.registered_at, p.changed_at,
+                   ARRAY(
+                       SELECT COALESCE(i.industry_name, i.industry_code)
+                       FROM procurement_graph.supplier_industries i
+                       WHERE i.supplier_key=s.supplier_key
+                       ORDER BY i.is_representative DESC, i.industry_name
+                   ) AS industries,
+                   ARRAY(
+                       SELECT COALESCE(pr.product_name, pr.product_code)
+                       FROM procurement_graph.supplier_products pr
+                       WHERE pr.supplier_key=s.supplier_key
+                       ORDER BY pr.is_representative DESC, pr.product_name
+                   ) AS supplied_products
+            FROM procurement_graph.suppliers s
+            LEFT JOIN procurement_graph.supplier_profiles p
+              ON p.supplier_key=s.supplier_key
+            """
         )
         self._run_batches(
             session,
@@ -165,7 +238,26 @@ class ProcurementGraphSyncService:
             SET s.business_no=row.business_no,
                 s.name=row.name,
                 s.normalized_name=row.normalized_name,
-                s.ceo_name=row.ceo_name
+                s.ceo_name=row.ceo_name,
+                s.english_name=row.english_name,
+                s.opening_date=row.opening_date,
+                s.region_code=row.region_code,
+                s.region_name=row.region_name,
+                s.postal_code=row.postal_code,
+                s.address=row.address,
+                s.detail_address=row.detail_address,
+                s.phone=row.phone,
+                s.fax=row.fax,
+                s.country_name=row.country_name,
+                s.homepage=row.homepage,
+                s.manufacturer_division_name=row.manufacturer_division_name,
+                s.employee_count=row.employee_count,
+                s.business_division_names=row.business_division_names,
+                s.head_office_division_name=row.head_office_division_name,
+                s.registered_at=row.registered_at,
+                s.changed_at=row.changed_at,
+                s.industries=row.industries,
+                s.supplied_products=row.supplied_products
             """,
             rows,
         )
@@ -364,7 +456,10 @@ class ProcurementGraphSyncService:
         rows = self._fetch_rows(
             """
             SELECT bid_key, supplier_key, source_kind, participation_role,
-                   bid_amount, bid_rate, result_status
+                   bid_amount, bid_rate, result_status, bid_rank, bid_datetime,
+                   price_score, technology_score, technology_raw_score,
+                   total_score,
+                   CASE WHEN participation_role='winner' THEN TRUE ELSE is_winner END AS is_winner
             FROM procurement_graph.bid_participations
             """
         )
@@ -380,12 +475,67 @@ class ProcurementGraphSyncService:
             }]->(b)
             SET r.bid_amount=row.bid_amount,
                 r.bid_rate=row.bid_rate,
-                r.result_status=row.result_status
+                r.result_status=row.result_status,
+                r.bid_rank=row.bid_rank,
+                r.bid_datetime=row.bid_datetime,
+                r.price_score=row.price_score,
+                r.technology_score=row.technology_score,
+                r.technology_raw_score=row.technology_raw_score,
+                r.total_score=row.total_score,
+                r.is_winner=row.is_winner
             """,
             rows,
         )
         summary.relationships["PARTICIPATED_IN"] = len(rows)
         self.progress(f"Neo4j PARTICIPATED_IN: {len(rows)}개")
+
+    def _rebuild_supplier_relationships(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+    ) -> None:
+        session.run("MATCH ()-[r:COMPETED_WITH]->() DELETE r").consume()
+        session.run(
+            """
+            MATCH (left:Supplier)-[:PARTICIPATED_IN]->(bid:BidNotice)
+                  <-[:PARTICIPATED_IN]-(right:Supplier)
+            WHERE left.supplier_key < right.supplier_key
+            WITH left, right, count(DISTINCT bid) AS competition_count,
+                 min(bid.notice_date) AS first_competed_at,
+                 max(bid.notice_date) AS last_competed_at
+            MERGE (left)-[r:COMPETED_WITH]->(right)
+            SET r.competition_count=competition_count,
+                r.first_competed_at=first_competed_at,
+                r.last_competed_at=last_competed_at
+            """
+        ).consume()
+        competition_count = session.run(
+            "MATCH ()-[r:COMPETED_WITH]->() RETURN count(r) AS count"
+        ).single()["count"]
+
+        session.run("MATCH ()-[r:COOPERATED_WITH]->() DELETE r").consume()
+        session.run(
+            """
+            MATCH (left:Supplier)<-[:AWARDED_TO]-(contract:Contract)
+                  -[:AWARDED_TO]->(right:Supplier)
+            WHERE left.supplier_key < right.supplier_key
+            WITH left, right, count(DISTINCT contract) AS cooperation_count,
+                 min(contract.contract_date) AS first_cooperated_at,
+                 max(contract.contract_date) AS last_cooperated_at
+            MERGE (left)-[r:COOPERATED_WITH]->(right)
+            SET r.cooperation_count=cooperation_count,
+                r.first_cooperated_at=first_cooperated_at,
+                r.last_cooperated_at=last_cooperated_at
+            """
+        ).consume()
+        cooperation_count = session.run(
+            "MATCH ()-[r:COOPERATED_WITH]->() RETURN count(r) AS count"
+        ).single()["count"]
+        summary.relationships["COMPETED_WITH"] = int(competition_count)
+        summary.relationships["COOPERATED_WITH"] = int(cooperation_count)
+        self.progress(
+            f"Neo4j 업체관계: 경쟁 {competition_count}개, 협력 {cooperation_count}개"
+        )
 
     def _sync_order_plans(self, session: Any, summary: GraphSyncSummary) -> None:
         rows = self._fetch_rows(

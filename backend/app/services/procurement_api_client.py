@@ -282,11 +282,33 @@ class ProcurementApiClient:
             **operation.static_params,
         }
 
+        return self.fetch_endpoint_page(
+            endpoint_url=operation.endpoint_url,
+            api_name=operation.api_name,
+            operation_name=operation.job_operation_name,
+            params=params,
+        )
+
+    def fetch_endpoint_page(
+        self,
+        *,
+        endpoint_url: str,
+        api_name: str,
+        operation_name: str,
+        params: dict[str, Any],
+    ) -> ProcurementPage:
+        request_params = {
+            "serviceKey": self.service_key,
+            "pageNo": 1,
+            "numOfRows": self.page_size,
+            "type": "json",
+            **params,
+        }
         payload: dict[str, Any] | None = None
         last_error_message = "알 수 없는 통신 오류"
         for attempt in range(1, self.max_retries + 1):
             try:
-                response = self._client.get(operation.endpoint_url, params=params)
+                response = self._client.get(endpoint_url, params=request_params)
                 if response.status_code == 429 or response.status_code >= 500:
                     raise httpx.HTTPStatusError(
                         f"일시적인 HTTP 오류: {response.status_code}",
@@ -316,7 +338,7 @@ class ProcurementApiClient:
 
         if payload is None:
             raise ProcurementApiError(
-                f"{operation.api_name}/{operation.job_operation_name} 요청 실패: "
+                f"{api_name}/{operation_name} 요청 실패: "
                 f"{last_error_message}"
             )
 
@@ -326,7 +348,7 @@ class ProcurementApiClient:
         if result_code != "00":
             message = header.get("resultMsg") or result_code
             raise ProcurementApiError(
-                f"{operation.api_name}/{operation.job_operation_name} API 오류: {message}"
+                f"{api_name}/{operation_name} API 오류: {message}"
             )
 
         body = response_root.get("body") or {}
@@ -335,8 +357,8 @@ class ProcurementApiClient:
         except (TypeError, ValueError):
             total_count = 0
 
-        safe_params = _safe_params(params)
-        safe_params["endpoint"] = operation.endpoint_url
+        safe_params = _safe_params(request_params)
+        safe_params["endpoint"] = endpoint_url
         return ProcurementPage(
             payload=payload,
             request_params=safe_params,

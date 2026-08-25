@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     procurement_page_size: int = 100
     procurement_max_retries: int = 3
     procurement_parallel_workers: int = 3
+    procurement_enrichment_workers: int = 3
+    procurement_enrichment_page_size: int = 100
+    procurement_user_info_base_url: str = "https://apis.data.go.kr/1230000/ao/UsrInfoService02"
     procurement_embedding_model: str = "qwen3-embedding:0.6b"
     procurement_embedding_batch_size: int = 16
 

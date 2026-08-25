@@ -117,6 +117,17 @@ git checkout Cursor-AI
 5. 분석 결과가 PostgreSQL에 버전별로 저장됩니다.
 6. 사용자는 Streamlit에서 결과를 확인하고 수정/재분석할 수 있습니다.
 
+## 나라장터 관계분석 데이터 보강
+
+2022~2025년 기본 수집과 정규화가 끝난 뒤 노트북 2에서 실행합니다. 전체 투찰업체,
+조달업체 기본정보·업종·공급품목을 이어받기 방식으로 수집하고 Neo4j 경쟁·협력 관계까지 갱신합니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\enrich_procurement_graph.ps1
+```
+
+중단해도 같은 명령을 다시 실행하면 완료된 API 페이지는 건너뜁니다.
+
 ## RFP 분석 2.0
 
 분석 결과는 기존의 6개 요약 탭과 함께 다음 데이터를 별도로 저장합니다.
