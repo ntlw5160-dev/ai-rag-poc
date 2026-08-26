@@ -14,6 +14,7 @@ from app.procurement_analysis_schemas import (
 from app.services.procurement_gds_service import ProcurementGdsError, ProcurementGdsService
 from app.services.procurement_graph_client import ProcurementGraphClient, ProcurementGraphError
 from app.services.procurement_hybrid_search_service import ProcurementHybridSearchService
+from app.services.procurement_normalization import normalized_name
 
 
 class ProcurementAnalysisError(RuntimeError):
@@ -158,8 +159,18 @@ class ProcurementQuestionAnalysisService:
 
     def analyze(self, request: ProcurementAnalysisRequest) -> ProcurementAnalysisResponse:
         question_type = classify_question(request.question, request.question_type)
-        agency_name = request.agency_name or settings.procurement_target_agency_name
-        supplier_name = request.supplier_name or self._default_supplier_name()
+        agency_name = request.agency_name
+        if not agency_name and question_type in {
+            ProcurementQuestionType.AGENCY_RELATIONSHIP,
+            ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+        }:
+            agency_name = self._resolve_entity_name("Agency", request.question)
+        agency_name = agency_name or settings.procurement_target_agency_name
+
+        supplier_name = request.supplier_name
+        if not supplier_name and question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
+            supplier_name = self._resolve_entity_name("Supplier", request.question)
+        supplier_name = supplier_name or self._default_supplier_name()
         warnings: list[str] = []
         similar_bids: list[dict[str, Any]] = []
         search_metadata: dict[str, Any] = {}
@@ -259,6 +270,29 @@ class ProcurementQuestionAnalysisService:
     def _default_supplier_name() -> str:
         names = [name.strip() for name in settings.procurement_tracked_supplier_names.split(",")]
         return names[0] if names else "굿모닝아이텍(주)"
+
+    def _resolve_entity_name(self, label: str, question: str) -> str | None:
+        if label not in {"Agency", "Supplier"}:
+            raise ValueError(f"지원하지 않는 엔터티 라벨입니다: {label}")
+        rows = self.graph.run(
+            f"""
+            MATCH (entity:{label})
+            WHERE entity.name IS NOT NULL
+              AND size(coalesce(entity.normalized_name, '')) >= 3
+              AND (
+                  toLower($question) CONTAINS toLower(entity.name)
+                  OR $normalized_question CONTAINS toLower(entity.normalized_name)
+              )
+            RETURN entity.name AS matched_name
+            ORDER BY size(coalesce(entity.normalized_name, entity.name)) DESC
+            LIMIT 1
+            """,
+            {
+                "question": question,
+                "normalized_question": normalized_name(question),
+            },
+        )
+        return str(rows[0]["matched_name"]) if rows and rows[0].get("matched_name") else None
 
     @staticmethod
     def _base_params(request: ProcurementAnalysisRequest) -> dict[str, Any]:

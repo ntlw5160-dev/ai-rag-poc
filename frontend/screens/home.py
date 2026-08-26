@@ -9,22 +9,26 @@ from utils import init_session, is_logged_in
 init_session()
 
 hero(
-    "RFP 분석 시스템",
-    "RFP PDF를 업로드하고 qwen3 기반 분석 결과를 버전별로 관리하는 PoC입니다.",
+    "AI 기반 제안·공공조달 분석 시스템",
+    "RFP 분석과 공공조달 관계분석을 하나의 화면에서 사용하는 통합 PoC입니다.",
 )
 
 card_grid(
     [
-        ("문서 업로드", "노트북 3 화면 서버에서 RFP 및 참고문서를 프로젝트 단위로 등록합니다."),
-        ("qwen3 분석", "노트북 2 FastAPI가 Ollama qwen3:8b를 호출해 항목별 분석을 수행합니다."),
-        ("결과 관리", "분석 결과를 HTML로 확인하고 수정/재분석 이력을 버전으로 저장합니다."),
-        ("3대 노트북 구성", "노트북 1 개발, 노트북 2 AI/RAG API, 노트북 3 DB/화면 서버로 분리합니다."),
+        ("RFP 분석", "RFP와 참고문서를 프로젝트 단위로 등록하고 분석 결과와 버전을 관리합니다."),
+        ("공공조달 관계분석", "자유 질문으로 기관·업체·사업 관계와 경쟁구도를 분석합니다."),
+        ("나라장터 조회", "입찰공고와 입찰결과를 검색하고 상세 데이터를 확인합니다."),
+        ("통합 결과 관리", "분석 근거, 관계 그래프, 순위, 이력과 보고서를 한 화면에서 확인합니다."),
     ]
 )
 
 if is_logged_in():
-    st.success(f"{st.session_state.name}님, 로그인되어 있습니다. 왼쪽 메뉴에서 대시보드로 이동하세요.")
-    st.page_link(P.SCR005_MAIN, label="대시보드 열기", icon=":material/dashboard:")
+    st.success(f"{st.session_state.name}님, 로그인되어 있습니다. 왼쪽 메뉴에서 분석 업무를 선택하세요.")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.page_link(P.SCR005_MAIN, label="RFP 분석 열기", icon=":material/description:")
+    with c2:
+        st.page_link(P.SCR018_PROCUREMENT_ANALYSIS, label="공공조달 관계분석 열기", icon=":material/hub:")
 else:
     st.info("시작하려면 로그인하거나 사용자 등록을 진행하세요.")
     c1, c2 = st.columns(2)

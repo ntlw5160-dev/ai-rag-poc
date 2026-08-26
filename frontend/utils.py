@@ -141,6 +141,8 @@ def init_session():
         "dashboard_notice": None,
         "bid_search_status": None,
         "bid_result_search_status": None,
+        "selected_procurement_analysis_run_id": None,
+        "procurement_analysis_elapsed_seconds": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:

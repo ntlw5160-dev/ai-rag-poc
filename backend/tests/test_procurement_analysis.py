@@ -171,6 +171,32 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertTrue(any(node.label == "Agency" for node in response.graph_nodes))
         self.assertEqual(response.evidence[0].source_id, "20230001:000")
 
+    def test_resolves_agency_name_from_free_question(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                self.query = query
+                self.parameters = parameters
+                return [{"matched_name": "국민건강보험공단"}]
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        matched = service._resolve_entity_name(
+            "Agency",
+            "국민건강보험공단이 발주한 사업을 분석해줘",
+        )
+
+        self.assertEqual(matched, "국민건강보험공단")
+        self.assertIn("MATCH (entity:Agency)", graph.query)
+        self.assertEqual(
+            graph.parameters["normalized_question"],
+            "국민건강보험공단이발주한사업을분석해줘",
+        )
+
+    def test_rejects_unsupported_entity_label(self) -> None:
+        service = ProcurementQuestionAnalysisService(object())
+        with self.assertRaises(ValueError):
+            service._resolve_entity_name("BidNotice", "질문")
+
     def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:
         class FakeGraph:
             queries: list[str] = []
