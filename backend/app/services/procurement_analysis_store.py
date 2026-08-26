@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from html import escape
+import re
 from typing import Any
 
 from sqlalchemy import desc, func, select
@@ -8,6 +9,39 @@ from sqlalchemy.orm import Session
 
 from app.models import ProcurementAnalysisRun
 from app.procurement_analysis_schemas import ProcurementAnalysisResponse
+
+
+METRIC_LABELS = {
+    "bid_count": "전체 공고 수",
+    "agency_key": "기관 코드",
+    "it_bid_count": "IT 공고 수",
+    "repeat_award_suppliers": "반복 수주업체 수",
+    "similar_bid_count": "유사 공고 수",
+    "supplier_count": "업체 수",
+    "maintenance_bid_count": "유지보수 공고 수",
+}
+
+SOURCE_TYPE_LABELS = {
+    "BidNotice": "입찰공고",
+    "Contract": "계약",
+    "Supplier": "업체",
+    "Agency": "기관",
+    "OrderPlan": "발주계획",
+    "Prespec": "사전규격",
+    "Category": "사업 분류",
+    "Technology": "기술 분야",
+}
+
+
+def _display_answer(answer: Any) -> str:
+    text = str(answer or "")
+    text = re.sub(
+        r"`\s*final_score\s*[:=]\s*([^`]+)`",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", text, flags=re.IGNORECASE)
 
 
 class ProcurementAnalysisStore:
@@ -82,7 +116,11 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 
     metric_table = table(
         ["지표", "값"],
-        [[key, value] for key, value in metrics.items() if isinstance(value, (str, int, float, bool))],
+        [
+            [METRIC_LABELS.get(key, key.replace("_", " ")), value]
+            for key, value in metrics.items()
+            if isinstance(value, (str, int, float, bool))
+        ],
     )
     def project_titles(item: dict[str, Any]) -> str:
         detail = item.get("metrics") or {}
@@ -126,8 +164,17 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 
     other_agency_table = other_agency_html(metrics.get("other_agency_business") or [])
     evidence_table = table(
-        ["출처", "제목", "설명", "점수"],
-        [[item.get("source_id"), item.get("title"), item.get("description"), item.get("score")] for item in evidence],
+        ["출처", "식별자", "제목", "설명", "점수"],
+        [
+            [
+                SOURCE_TYPE_LABELS.get(item.get("source_type"), item.get("source_type") or "-"),
+                item.get("source_id"),
+                item.get("title"),
+                item.get("description"),
+                item.get("score"),
+            ]
+            for item in evidence
+        ],
     )
     similar_table = table(
         ["공고번호", "사업명", "기관", "업무", "IT 분야", "종합 유사도"],
@@ -153,7 +200,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 </head><body><h1>공공조달 관계분석 보고서</h1>
 <p class="meta">분석 ID #{row.analysis_run_id} · {escape(str(row.created_at))}</p>
 <h2>질문</h2><p>{escape(row.question)}</p>
-<h2>분석 요약</h2><div class="answer">{escape(str(result.get('answer') or ''))}</div>
+<h2>분석 요약</h2><div class="answer">{escape(_display_answer(result.get('answer')))}</div>
 <h2>핵심 지표</h2>{metric_table}<h2>순위</h2>{ranking_table}
 <h2>반복 수주업체의 다른 공공기관 수행사업</h2>{other_agency_table}
 <h2>근거 데이터</h2>{evidence_table}<h2>입력 질문과 유사한 사업</h2>{similar_table}

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 
 from app.config import settings
@@ -980,10 +981,18 @@ class ProcurementQuestionAnalysisService:
             "primary_scope의 rankings만 질문 대상 기관의 수주 순위로 사용하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
             "두 범위의 건수를 합치거나 서로 바꾸어 설명하지 마세요. "
+            "final_score 같은 내부 영문 필드명은 답변에 표시하지 말고 점수 값만 표시하세요. "
             "결론, 핵심 근거, 주의사항 순서의 간결한 한국어 보고서로 작성하세요.\n\n"
             f"질문: {question}\n분석 데이터: {json.dumps(context, ensure_ascii=False, default=str)[:24000]}"
         )
-        return generate_with_ollama(
+        answer = generate_with_ollama(
             prompt,
             system="당신은 공공조달 데이터 분석가입니다. 제공된 근거 밖의 내용을 만들지 않습니다.",
         )
+        answer = re.sub(
+            r"`\s*final_score\s*[:=]\s*([^`]+)`",
+            r"\1",
+            answer,
+            flags=re.IGNORECASE,
+        )
+        return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", answer, flags=re.IGNORECASE)

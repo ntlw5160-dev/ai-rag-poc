@@ -1,5 +1,7 @@
 import site_setup  # noqa: F401
 
+import re
+
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -8,6 +10,50 @@ from navigation import P
 from procurement_ui import filter_relationship_graph, relationship_graph_html
 from ui import hero
 from utils import init_session, require_login, show_api_error
+
+
+METRIC_LABELS = {
+    "bid_count": "전체 공고 수",
+    "agency_key": "기관 코드",
+    "it_bid_count": "IT 공고 수",
+    "repeat_award_suppliers": "반복 수주업체 수",
+    "similar_bid_count": "유사 공고 수",
+    "supplier_count": "업체 수",
+    "maintenance_bid_count": "유지보수 공고 수",
+}
+
+SOURCE_TYPE_LABELS = {
+    "BidNotice": "입찰공고",
+    "Contract": "계약",
+    "Supplier": "업체",
+    "Agency": "기관",
+    "OrderPlan": "발주계획",
+    "Prespec": "사전규격",
+    "Category": "사업 분류",
+    "Technology": "기술 분야",
+}
+
+
+def _metric_label(key: str) -> str:
+    return METRIC_LABELS.get(key, key.replace("_", " "))
+
+
+def _source_type_label(source_type: str | None) -> str:
+    if not source_type:
+        return "-"
+    return SOURCE_TYPE_LABELS.get(source_type, source_type)
+
+
+def _display_answer(answer: str | None) -> str:
+    """Hide internal score field names from new and previously saved analyses."""
+    text = answer or "분석 요약이 없습니다."
+    text = re.sub(
+        r"`\s*final_score\s*[:=]\s*([^`]+)`",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", text, flags=re.IGNORECASE)
 
 
 def _project_text(metrics: dict, *, limit: int = 6) -> str:
@@ -125,7 +171,7 @@ def _render_similar_and_rankings(
                     "IT 분야": " · ".join(item.get("it_categories") or []),
                     "Vector": item.get("vector_score"),
                     "키워드": item.get("lexical_score"),
-                    "Reranker": item.get("reranker_score"),
+                    "재정렬 점수": item.get("reranker_score"),
                     "종합 유사도": item.get("final_score"),
                 }
                 for item in similar
@@ -192,16 +238,17 @@ metric_items.append(("Reranker", "적용" if search_metadata.get("reranker_used"
 if metric_items:
     columns = st.columns(len(metric_items))
     for column, (key, value) in zip(columns, metric_items):
-        column.metric(str(key), value)
+        label = "유사도 재정렬" if key == "Reranker" else _metric_label(str(key))
+        column.metric(label, value)
 
 summary_tab, evidence_tab, graph_tab, ranking_tab, report_tab = st.tabs(
     ["분석 요약", "근거 데이터", "관계 그래프", "유사사업·경쟁업체", "보고서"]
 )
 with summary_tab:
-    st.markdown(result.get("answer") or "분석 요약이 없습니다.")
+    st.markdown(_display_answer(result.get("answer")))
     if search_metadata:
         st.caption(
-            "검색 후보 · Vector {vector}건 · 키워드 {lexical}건 · Reranker {reranker}".format(
+                "검색 후보 · 벡터 {vector}건 · 키워드 {lexical}건 · 유사도 재정렬 {reranker}".format(
                 vector=search_metadata.get("vector_candidates", 0),
                 lexical=search_metadata.get("lexical_candidates", 0),
                 reranker="적용" if search_metadata.get("reranker_used") else "미적용",
@@ -217,7 +264,7 @@ with evidence_tab:
         st.dataframe(
             [
                 {
-                    "출처": item.get("source_type"),
+                    "출처": _source_type_label(item.get("source_type")),
                     "식별자": item.get("source_id"),
                     "제목": item.get("title"),
                     "설명": item.get("description"),
