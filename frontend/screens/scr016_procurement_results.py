@@ -9,6 +9,116 @@ from procurement_ui import relationship_graph_html
 from ui import hero
 from utils import init_session, require_login, show_api_error
 
+
+def _project_text(metrics: dict, *, limit: int = 6) -> str:
+    projects = metrics.get("projects") or []
+    titles = [str(item.get("title")) for item in projects if item and item.get("title")]
+    if not titles:
+        titles = [str(title) for title in (metrics.get("project_titles") or []) if title]
+    titles = list(dict.fromkeys(titles))
+    if not titles:
+        return "-"
+    suffix = f" 외 {len(titles) - limit}건" if len(titles) > limit else ""
+    return " · ".join(titles[:limit]) + suffix
+
+
+def _ranking_rows(question_type: str, rankings: list[dict], *, category_mode: bool = False) -> tuple[str, list[dict]]:
+    rows: list[dict] = []
+    if category_mode or question_type in {"competition_landscape", "market_ecosystem"}:
+        for item in rankings:
+            detail = item.get("metrics") or {}
+            rows.append(
+                {
+                    "순위": item.get("rank"),
+                    "업체": item.get("name"),
+                    "참여 건수": detail.get("participation_count", 0),
+                    "수주 건수": detail.get("win_count", 0),
+                    "참여 사업": _project_text(detail),
+                }
+            )
+        return "경쟁업체 순위", rows
+    if question_type == "agency_relationship":
+        for item in rankings:
+            detail = item.get("metrics") or {}
+            rows.append(
+                {
+                    "순위": item.get("rank"),
+                    "업체": item.get("name"),
+                    "수주 건수": detail.get("award_count", 0),
+                    "수주 사업": _project_text(detail),
+                }
+            )
+        return "반복 수주업체 순위", rows
+    if question_type == "supplier_expansion":
+        for item in rankings:
+            detail = item.get("metrics") or {}
+            rows.append(
+                {
+                    "순위": item.get("rank"),
+                    "기관": item.get("name"),
+                    "활동연도 수": len(detail.get("active_years") or []),
+                    "관련 사업": _project_text(detail),
+                }
+            )
+        return "주요 거래기관 순위", rows
+    if question_type == "maintenance_relationship":
+        for item in rankings:
+            detail = item.get("metrics") or {}
+            rows.append(
+                {
+                    "순위": item.get("rank"),
+                    "업체": item.get("name"),
+                    "수주 건수": detail.get("win_count", 0),
+                    "참여 건수": detail.get("participation_count", 0),
+                    "관련 사업": _project_text(detail),
+                }
+            )
+        return "유지보수 사업자 순위", rows
+    return "주요 분석 대상 순위", [
+        {"순위": item.get("rank"), "대상": item.get("name"), "관련 사업": _project_text(item.get("metrics") or {})}
+        for item in rankings
+    ]
+
+
+def _render_similar_and_rankings(
+    question_type: str,
+    rankings: list[dict],
+    similar: list[dict],
+    question: str,
+    *,
+    category_mode: bool = False,
+) -> None:
+    heading, rows = _ranking_rows(question_type, rankings, category_mode=category_mode)
+    st.markdown(f"#### {heading}")
+    if rows:
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+    else:
+        st.info("해당 조건의 업체 순위가 없습니다.")
+
+    st.markdown("#### 입력 질문과 유사한 사업")
+    st.caption(f"아래 사업은 입력한 질문 전체를 검색 기준으로 찾았습니다: “{question}”")
+    if similar:
+        st.dataframe(
+            [
+                {
+                    "공고번호": item.get("bid_notice_no"),
+                    "사업명": item.get("title"),
+                    "기관": item.get("agency_name"),
+                    "업무": item.get("business_type"),
+                    "Vector": item.get("vector_score"),
+                    "키워드": item.get("lexical_score"),
+                    "Reranker": item.get("reranker_score"),
+                    "종합 유사도": item.get("final_score"),
+                }
+                for item in similar
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("유사 사업 검색 결과가 없습니다.")
+
+
 init_session()
 require_login()
 
@@ -105,42 +215,34 @@ with evidence_tab:
 
 with graph_tab:
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
-    st.caption(f"노드 {len(nodes)}개 · 관계 {len(edges)}개 (화면에는 최대 노드 45개, 관계 100개 표시)")
-    components.html(relationship_graph_html(nodes, edges), height=610, scrolling=True)
+    st.caption(
+        f"전체 노드 {len(nodes)}개 · 관계 {len(edges)}개 · 화면에는 유형별 연결도가 높은 핵심 노드 최대 60개를 표시합니다."
+    )
+    components.html(relationship_graph_html(nodes, edges), height=810, scrolling=False)
 
 with ranking_tab:
     rankings = result.get("rankings") or []
     similar = result.get("similar_bids") or []
-    st.markdown("#### 경쟁·협력 및 주요 업체 순위")
-    if rankings:
-        st.dataframe(
-            [
-                {"순위": item.get("rank"), "업체": item.get("name"), "점수": item.get("score"), "세부 지표": item.get("metrics")}
-                for item in rankings
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.info("해당 분석 유형의 업체 순위가 없습니다.")
-    st.markdown("#### 유사 사업")
-    if similar:
-        st.dataframe(
-            [
-                {
-                    "공고번호": item.get("bid_notice_no"),
-                    "사업명": item.get("title"),
-                    "기관": item.get("agency_name"),
-                    "업무": item.get("business_type"),
-                    "최종점수": item.get("final_score"),
-                }
-                for item in similar
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.info("유사 사업 검색 결과가 없습니다.")
+    question_type = str(result.get("question_type") or "")
+    question = str(result.get("question") or "")
+    business_type_results = result.get("business_type_results") or {}
+    tab_names = ["전체"] + [name for name in ("용역", "물품", "공사") if name in business_type_results]
+    category_tabs = st.tabs(tab_names)
+    with category_tabs[0]:
+        _render_similar_and_rankings(question_type, rankings, similar, question)
+    for tab, business_type in zip(category_tabs[1:], tab_names[1:]):
+        with tab:
+            type_result = business_type_results.get(business_type) or {}
+            st.caption(f"{business_type} 사업만 대상으로 다시 검색하고 경쟁업체 순위를 산정한 결과입니다.")
+            _render_similar_and_rankings(
+                question_type,
+                type_result.get("rankings") or [],
+                type_result.get("similar_bids") or [],
+                question,
+                category_mode=True,
+            )
+    if not business_type_results:
+        st.caption("기존 분석 이력에는 업무구분별 결과가 없습니다. 새 질문 분석을 실행하면 용역·물품·공사별 결과가 생성됩니다.")
 
 with report_tab:
     try:

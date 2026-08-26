@@ -173,20 +173,47 @@ class ProcurementQuestionAnalysisService:
         supplier_name = supplier_name or self._default_supplier_name()
         warnings: list[str] = []
         similar_bids: list[dict[str, Any]] = []
-        search_metadata: dict[str, Any] = {}
-
-        try:
-            similar_bids, search_metadata = self.search_service.search(
-                request.question,
-                start_year=request.start_year,
-                end_year=request.end_year,
-                business_types=request.business_types,
-                limit=request.top_k,
-                use_reranker=True,
-            )
-            warnings.extend(search_metadata.get("warnings") or [])
-        except Exception as exc:
-            warnings.append(f"유사사업 검색 제외: {exc}")
+        search_metadata: dict[str, Any] = {
+            "vector_candidates": 0,
+            "lexical_candidates": 0,
+            "fusion": "reciprocal_rank_fusion",
+            "reranker_used": False,
+        }
+        search_by_business_type: dict[str, list[dict[str, Any]]] = {}
+        hit_by_key: dict[str, dict[str, Any]] = {}
+        for business_type in request.business_types:
+            try:
+                type_hits, type_metadata = self.search_service.search(
+                    request.question,
+                    start_year=request.start_year,
+                    end_year=request.end_year,
+                    business_types=[business_type],
+                    limit=request.top_k,
+                    use_reranker=True,
+                )
+                search_by_business_type[business_type] = type_hits
+                search_metadata["vector_candidates"] += int(type_metadata.get("vector_candidates") or 0)
+                search_metadata["lexical_candidates"] += int(type_metadata.get("lexical_candidates") or 0)
+                search_metadata["reranker_used"] = bool(
+                    search_metadata["reranker_used"] or type_metadata.get("reranker_used")
+                )
+                warnings.extend(
+                    f"{business_type} 유사사업 검색: {warning}"
+                    for warning in (type_metadata.get("warnings") or [])
+                )
+                for hit in type_hits:
+                    key = str(hit.get("bid_key") or "")
+                    previous = hit_by_key.get(key)
+                    if key and (previous is None or float(hit.get("final_score") or 0) > float(previous.get("final_score") or 0)):
+                        hit_by_key[key] = hit
+            except Exception as exc:
+                search_by_business_type[business_type] = []
+                warnings.append(f"{business_type} 유사사업 검색 제외: {exc}")
+        similar_bids = sorted(
+            hit_by_key.values(),
+            key=lambda item: float(item.get("final_score") or 0),
+            reverse=True,
+        )[: request.top_k]
 
         builder = ResultBuilder()
         try:
@@ -200,6 +227,20 @@ class ProcurementQuestionAnalysisService:
                 self._similar_business_network(builder, request, similar_bids)
         except ProcurementGraphError as exc:
             raise ProcurementAnalysisError(f"관계분석 쿼리 실패: {exc}") from exc
+
+        business_type_results: dict[str, dict[str, Any]] = {}
+        for business_type in request.business_types:
+            type_hits = search_by_business_type.get(business_type, [])
+            type_builder = ResultBuilder()
+            try:
+                self._similar_business_network(type_builder, request, type_hits)
+            except ProcurementGraphError as exc:
+                warnings.append(f"{business_type} 경쟁업체 분석 제외: {exc}")
+            business_type_results[business_type] = {
+                "similar_bids": type_hits,
+                "rankings": type_builder.rankings,
+                "metrics": type_builder.metrics,
+            }
 
         if request.use_gds and question_type in {
             ProcurementQuestionType.COMPETITION_LANDSCAPE,
@@ -262,6 +303,7 @@ class ProcurementQuestionAnalysisService:
             graph_nodes=list(builder.nodes.values()),
             graph_edges=list(builder.edges.values()),
             similar_bids=similar_bids,
+            business_type_results=business_type_results,
             search_metadata=search_metadata,
             warnings=warnings,
         )
@@ -335,6 +377,7 @@ class ProcurementQuestionAnalysisService:
             {**self._base_params(request), "agency_name": agency_name},
         )
         supplier_counts: Counter[tuple[str, str]] = Counter()
+        supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
         category_counts: Counter[str] = Counter()
         agency_key = None
         for row in rows:
@@ -358,6 +401,8 @@ class ProcurementQuestionAnalysisService:
                     continue
                 key = (supplier["key"], supplier.get("name") or supplier["key"])
                 supplier_counts[key] += 1
+                if row.get("bid_title"):
+                    supplier_projects[key].add(str(row["bid_title"]))
                 supplier_node = builder.node("Supplier", key[0], key[1])
                 builder.edge(bid_node, supplier_node, "AWARDED_TO")
             builder.evidence_item(
@@ -369,7 +414,15 @@ class ProcurementQuestionAnalysisService:
                 categories=categories,
             )
         ranked = [
-            (key, name, count, {"award_count": count})
+            (
+                key,
+                name,
+                count,
+                {
+                    "award_count": count,
+                    "project_titles": sorted(supplier_projects[(key, name)]),
+                },
+            )
             for (key, name), count in supplier_counts.most_common(request.top_k)
         ]
         builder.ranking(ranked)
@@ -443,6 +496,7 @@ class ProcurementQuestionAnalysisService:
             {**self._base_params(request), "supplier_name": supplier_name},
         )
         agency_years: dict[str, set[int]] = defaultdict(set)
+        agency_projects: dict[str, set[str]] = defaultdict(set)
         category_years: dict[str, set[int]] = defaultdict(set)
         technology_years: dict[str, set[int]] = defaultdict(set)
         supplier_key = None
@@ -460,7 +514,10 @@ class ProcurementQuestionAnalysisService:
             builder.edge(contract_node, supplier_node, "AWARDED_TO")
             agencies = [item for item in (row.get("agencies") or []) if item and item.get("key")]
             for agency in agencies:
-                agency_years[agency.get("name") or agency["key"]].add(year)
+                agency_name = agency.get("name") or agency["key"]
+                agency_years[agency_name].add(year)
+                if row.get("contract_title"):
+                    agency_projects[agency_name].add(str(row["contract_title"]))
                 agency_node = builder.node("Agency", agency["key"], agency.get("name"))
                 builder.edge(agency_node, contract_node, "SIGNED_OR_DEMANDED")
             for category in filter(None, row.get("categories") or []):
@@ -486,7 +543,15 @@ class ProcurementQuestionAnalysisService:
         new_technologies = sorted(name for name, years in technology_years.items() if min(years) >= recent_cutoff)
         ranking_rows = sorted(
             (
-                (name, name, len(years), {"active_years": sorted(years)})
+                (
+                    name,
+                    name,
+                    len(years),
+                    {
+                        "active_years": sorted(years),
+                        "project_titles": sorted(agency_projects[name]),
+                    },
+                )
                 for name, years in agency_years.items()
             ),
             key=lambda item: (item[2], item[1]),
@@ -536,6 +601,8 @@ class ProcurementQuestionAnalysisService:
         )
         participation_counts: Counter[tuple[str, str]] = Counter()
         win_counts: Counter[tuple[str, str]] = Counter()
+        supplier_projects: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+        hit_by_key = {str(item.get("bid_key")): item for item in similar_bids}
         for row in rows:
             bid_node = builder.node("BidNotice", row.get("bid_key"), row.get("bid_title"))
             for agency in row.get("agencies") or []:
@@ -548,6 +615,10 @@ class ProcurementQuestionAnalysisService:
                     continue
                 key = (supplier["key"], supplier.get("name") or supplier["key"])
                 participation_counts[key] += 1
+                if row.get("bid_title"):
+                    supplier_projects[key][str(row["bid_title"])] = str(
+                        (hit_by_key.get(str(row.get("bid_key"))) or {}).get("business_type") or "미분류"
+                    )
                 if supplier.get("winner"):
                     win_counts[key] += 1
                 supplier_node = builder.node("Supplier", key[0], key[1])
@@ -577,7 +648,20 @@ class ProcurementQuestionAnalysisService:
         for (key, name), count in participation_counts.items():
             wins = win_counts[(key, name)]
             ranking_rows.append(
-                (key, name, count + wins * 2, {"participation_count": count, "win_count": wins})
+                (
+                    key,
+                    name,
+                    count + wins * 2,
+                    {
+                        "participation_count": count,
+                        "win_count": wins,
+                        "project_titles": sorted(supplier_projects[(key, name)]),
+                        "projects": [
+                            {"title": title, "business_type": business_type}
+                            for title, business_type in sorted(supplier_projects[(key, name)].items())
+                        ],
+                    },
+                )
             )
         ranking_rows.sort(key=lambda item: (item[2], item[3]["win_count"]), reverse=True)
         builder.ranking(ranking_rows[: request.top_k])
@@ -622,6 +706,7 @@ class ProcurementQuestionAnalysisService:
         )
         wins: Counter[tuple[str, str]] = Counter()
         participations: Counter[tuple[str, str]] = Counter()
+        supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
         for row in rows:
             agency_node = builder.node("Agency", row.get("agency_key"), row.get("agency_name"))
             bid_node = builder.node(
@@ -635,12 +720,16 @@ class ProcurementQuestionAnalysisService:
                 if winner and winner.get("key"):
                     key = (winner["key"], winner.get("name") or winner["key"])
                     wins[key] += 1
+                    if row.get("bid_title"):
+                        supplier_projects[key].add(str(row["bid_title"]))
                     supplier_node = builder.node("Supplier", key[0], key[1])
                     builder.edge(bid_node, supplier_node, "AWARDED_TO")
             for participant in row.get("participants") or []:
                 if participant and participant.get("key"):
                     key = (participant["key"], participant.get("name") or participant["key"])
                     participations[key] += 1
+                    if row.get("bid_title"):
+                        supplier_projects[key].add(str(row["bid_title"]))
             builder.evidence_item(
                 "BidNotice",
                 row.get("bid_key"),
@@ -653,7 +742,11 @@ class ProcurementQuestionAnalysisService:
                 key,
                 name,
                 count * 3 + participations[(key, name)],
-                {"win_count": count, "participation_count": participations[(key, name)]},
+                {
+                    "win_count": count,
+                    "participation_count": participations[(key, name)],
+                    "project_titles": sorted(supplier_projects[(key, name)]),
+                },
             )
             for (key, name), count in wins.items()
         ]

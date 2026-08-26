@@ -111,6 +111,7 @@ class ProcurementAnalysisResponse(BaseModel):
     graph_nodes: list[ProcurementGraphNode] = Field(default_factory=list)
     graph_edges: list[ProcurementGraphEdge] = Field(default_factory=list)
     similar_bids: list[ProcurementSearchHit] = Field(default_factory=list)
+    business_type_results: dict[str, dict[str, Any]] = Field(default_factory=dict)
     search_metadata: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
 

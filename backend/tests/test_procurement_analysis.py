@@ -170,8 +170,38 @@ class ProcurementAnalysisTests(unittest.TestCase):
         )
         self.assertEqual(response.metrics["bid_count"], 1)
         self.assertEqual(response.rankings[0].name, "굿모닝아이텍(주)")
+        self.assertEqual(
+            response.rankings[0].metrics["project_titles"],
+            ["AI 기반 시스템 구축"],
+        )
+        self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
         self.assertTrue(any(node.label == "Agency" for node in response.graph_nodes))
         self.assertEqual(response.evidence[0].source_id, "20230001:000")
+
+    def test_searches_similar_businesses_separately_by_business_type(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return []
+
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        searched_types: list[list[str]] = []
+
+        def fake_search(*args, **kwargs):
+            searched_types.append(kwargs["business_types"])
+            return [], {"vector_candidates": 0, "lexical_candidates": 0, "warnings": []}
+
+        service.search_service.search = fake_search
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="AI 클라우드 사업의 유사사업과 경쟁업체를 알려줘",
+                question_type=ProcurementQuestionType.COMPETITION_LANDSCAPE,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(searched_types, [["물품"], ["공사"], ["용역"]])
+        self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
 
     def test_resolves_agency_name_from_free_question(self) -> None:
         class FakeGraph:
