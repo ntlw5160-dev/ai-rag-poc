@@ -130,6 +130,8 @@ class ProcurementAnalysisHealth(BaseModel):
     fulltext_index: str
     reranker_model: str
     reranker_enabled: bool
+    reranker_status: str = "unknown"
+    reranker_base_url: str | None = None
 
 
 class ProcurementAnalysisHistoryItem(BaseModel):

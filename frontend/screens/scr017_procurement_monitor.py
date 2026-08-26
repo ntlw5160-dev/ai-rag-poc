@@ -23,11 +23,13 @@ except Exception as exc:
 postgres = data.get("postgresql") or {}
 neo4j = data.get("neo4j") or {}
 chroma = data.get("chroma") or {}
-c1, c2, c3, c4 = st.columns(4)
+reranker = data.get("reranker") or {}
+c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("PostgreSQL", postgres.get("status", "unknown"))
 c2.metric("Neo4j", neo4j.get("status", "unknown"))
 c3.metric("GDS", neo4j.get("gds_status", "unknown"))
 c4.metric("Chroma", chroma.get("status", "unknown"))
+c5.metric("Reranker", reranker.get("status", "unknown"))
 
 for title, key in [("나라장터 원본 수집", "collection"), ("상세정보 보강", "enrichment")]:
     st.markdown(f"### {title}")
@@ -61,4 +63,4 @@ else:
     st.warning("조회된 Vector/Fulltext Index가 없습니다.")
 
 st.markdown("### AI 모델")
-st.json(data.get("models") or {})
+st.json({**(data.get("models") or {}), "reranker_service": reranker})

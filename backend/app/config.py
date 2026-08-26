@@ -85,8 +85,9 @@ class Settings(BaseSettings):
     procurement_vector_index_name: str = "bid_notice_qwen3_embedding_v1"
     procurement_fulltext_index_name: str = "bid_notice_fulltext_v1"
     procurement_reranker_enabled: bool = True
-    procurement_reranker_model: str = "qwen3-reranker:0.6b"
-    procurement_reranker_timeout_seconds: int = 180
+    procurement_reranker_model: str = "Qwen/Qwen3-Reranker-0.6B"
+    procurement_reranker_base_url: str = "http://127.0.0.1:8004"
+    procurement_reranker_timeout_seconds: int = 300
     procurement_reranker_candidates: int = 12
     procurement_analysis_top_k: int = 10
 

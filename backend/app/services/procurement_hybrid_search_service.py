@@ -243,30 +243,25 @@ class ProcurementHybridSearchService:
         candidates = [
             {
                 "id": hit["bid_key"],
-                "title": hit.get("title") or "",
-                "agency": hit.get("agency_name") or "",
-                "business_type": hit.get("business_type") or "",
+                "text": "\n".join(
+                    [
+                        f"사업명: {hit.get('title') or ''}",
+                        f"기관: {hit.get('agency_name') or ''}",
+                        f"업무유형: {hit.get('business_type') or ''}",
+                    ]
+                ),
             }
             for hit in hits
         ]
-        prompt = (
-            "질문과 각 공공조달 사업의 의미적 관련도를 0~100점으로 평가하세요. "
-            "설명 없이 반드시 {\"scores\":[{\"id\":\"...\",\"score\":숫자}]} JSON만 반환하세요.\n"
-            f"질문: {query}\n후보: {json.dumps(candidates, ensure_ascii=False)}"
-        )
         payload = {
-            "model": settings.procurement_reranker_model,
-            "prompt": prompt,
-            "stream": False,
-            "think": False,
-            "format": "json",
-            "options": {"temperature": 0, "num_predict": 1000, "num_ctx": 8192},
+            "query": query,
+            "candidates": candidates,
         }
-        url = f"{settings.ollama_base_url.rstrip('/')}/api/generate"
+        url = f"{settings.procurement_reranker_base_url.rstrip('/')}/rerank"
         with httpx.Client(timeout=settings.procurement_reranker_timeout_seconds) as client:
             response = client.post(url, json=payload)
             response.raise_for_status()
         return parse_reranker_scores(
-            response.json().get("response", ""),
+            json.dumps(response.json(), ensure_ascii=False),
             {hit["bid_key"] for hit in hits},
         )

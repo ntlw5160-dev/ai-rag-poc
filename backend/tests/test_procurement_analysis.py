@@ -87,6 +87,52 @@ class ProcurementAnalysisTests(unittest.TestCase):
         raw = '{"scores":[{"id":"UNKNOWN","score":99}]}'
         self.assertEqual(parse_reranker_scores(raw, {"A"}), {})
 
+    def test_calls_separate_reranker_service(self) -> None:
+        captured: dict[str, object] = {}
+
+        class FakeResponse:
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict[str, object]:
+                return {"scores": [{"id": "A", "score": 0.875}]}
+
+        class FakeClient:
+            def __init__(self, *, timeout: int) -> None:
+                captured["timeout"] = timeout
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, *, json: dict[str, object]):
+                captured["url"] = url
+                captured["payload"] = json
+                return FakeResponse()
+
+        httpx_stub = types.ModuleType("httpx")
+        httpx_stub.Client = FakeClient
+        with patch.dict(sys.modules, {"httpx": httpx_stub}):
+            scores = ProcurementHybridSearchService._rerank(
+                "AI 클라우드 사업",
+                [
+                    {
+                        "bid_key": "A",
+                        "title": "AI 기반 클라우드 통합유지보수 사업",
+                        "agency_name": "국민건강보험공단",
+                        "business_type": "용역",
+                    }
+                ],
+            )
+
+        self.assertEqual(scores, {"A": 0.875})
+        self.assertTrue(str(captured["url"]).endswith("/rerank"))
+        payload = captured["payload"]
+        self.assertEqual(payload["query"], "AI 클라우드 사업")
+        self.assertEqual(payload["candidates"][0]["id"], "A")
+
     def test_builds_grounded_agency_analysis_response(self) -> None:
         class FakeGraph:
             call_count = 0

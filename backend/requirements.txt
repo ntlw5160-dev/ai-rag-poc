@@ -13,3 +13,6 @@ chromadb>=0.5.23
 pymupdf>=1.24.14
 easyocr>=1.7.2
 neo4j>=5.26.0
+transformers>=4.51.0
+sentence-transformers>=5.0.0
+accelerate>=1.0.0

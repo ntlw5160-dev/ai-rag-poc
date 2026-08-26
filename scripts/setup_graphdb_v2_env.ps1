@@ -82,6 +82,11 @@ $values = [ordered]@{
     NEO4J_DATABASE           = "neo4j"
     PROCUREMENT_EMBEDDING_MODEL = "qwen3-embedding:0.6b"
     PROCUREMENT_EMBEDDING_BATCH_SIZE = "16"
+    PROCUREMENT_RERANKER_ENABLED = "true"
+    PROCUREMENT_RERANKER_MODEL = "Qwen/Qwen3-Reranker-0.6B"
+    PROCUREMENT_RERANKER_BASE_URL = "http://127.0.0.1:8004"
+    PROCUREMENT_RERANKER_TIMEOUT_SECONDS = "300"
+    PROCUREMENT_RERANKER_CANDIDATES = "12"
 }
 
 foreach ($item in $values.GetEnumerator()) {

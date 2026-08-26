@@ -189,6 +189,19 @@ def filter_values(
 @router.get("/health", response_model=ProcurementAnalysisHealth)
 def analysis_health(_: CurrentUser):
     try:
+        reranker_status = "disabled"
+        if settings.procurement_reranker_enabled:
+            try:
+                import httpx
+
+                response = httpx.get(
+                    f"{settings.procurement_reranker_base_url.rstrip('/')}/health",
+                    timeout=5,
+                )
+                response.raise_for_status()
+                reranker_status = "ok"
+            except Exception:
+                reranker_status = "unavailable"
         with ProcurementGraphClient() as graph:
             graph.verify_connectivity()
             indexes = graph.run(
@@ -214,6 +227,8 @@ def analysis_health(_: CurrentUser):
             "fulltext_index": states.get(settings.procurement_fulltext_index_name, "missing"),
             "reranker_model": settings.procurement_reranker_model,
             "reranker_enabled": settings.procurement_reranker_enabled,
+            "reranker_status": reranker_status,
+            "reranker_base_url": settings.procurement_reranker_base_url,
         }
     except ProcurementGraphError as exc:
         raise HTTPException(

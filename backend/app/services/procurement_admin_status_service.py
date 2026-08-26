@@ -41,6 +41,7 @@ def build_admin_status(db: Session) -> dict[str, Any]:
             "embedding": settings.procurement_embedding_model,
             "reranker": settings.procurement_reranker_model,
             "reranker_enabled": settings.procurement_reranker_enabled,
+            "reranker_base_url": settings.procurement_reranker_base_url,
         },
     }
     try:
@@ -84,4 +85,16 @@ def build_admin_status(db: Session) -> dict[str, Any]:
             status["chroma"] = {"status": "unavailable", "error": str(exc)}
     elif settings.chroma_enabled:
         status["chroma"] = {"status": "local", "path": settings.chroma_persist_dir}
+    if settings.procurement_reranker_enabled:
+        try:
+            response = httpx.get(
+                f"{settings.procurement_reranker_base_url.rstrip('/')}/health",
+                timeout=5,
+            )
+            response.raise_for_status()
+            status["reranker"] = response.json()
+        except Exception as exc:
+            status["reranker"] = {"status": "unavailable", "error": str(exc)}
+    else:
+        status["reranker"] = {"status": "disabled"}
     return status
