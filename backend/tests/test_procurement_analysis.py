@@ -27,6 +27,7 @@ from app.services.procurement_hybrid_search_service import (
 from app.services.procurement_gds_service import ProcurementGdsService
 from app.services.procurement_question_analysis_service import (
     ProcurementQuestionAnalysisService,
+    ResultBuilder,
     classify_question,
 )
 
@@ -196,6 +197,33 @@ class ProcurementAnalysisTests(unittest.TestCase):
         service = ProcurementQuestionAnalysisService(object())
         with self.assertRaises(ValueError):
             service._resolve_entity_name("BidNotice", "질문")
+
+    def test_aggregated_analysis_queries_order_by_returned_aliases(self) -> None:
+        class FakeGraph:
+            def __init__(self) -> None:
+                self.queries: list[str] = []
+
+            def run(self, query, parameters=None):
+                self.queries.append(query)
+                return []
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        request = ProcurementAnalysisRequest(
+            question="테스트 질문",
+            generate_summary=False,
+            use_gds=False,
+        )
+
+        service._agency_relationship(ResultBuilder(), request, "국민건강보험공단")
+        service._supplier_expansion(ResultBuilder(), request, "굿모닝아이텍(주)")
+        service._maintenance_relationship(ResultBuilder(), request, "국민건강보험공단")
+
+        self.assertIn("ORDER BY notice_date DESC", graph.queries[0])
+        self.assertIn("ORDER BY contract_date", graph.queries[1])
+        self.assertIn("ORDER BY notice_date DESC", graph.queries[2])
+        self.assertNotIn("ORDER BY bid.notice_date", "\n".join(graph.queries))
+        self.assertNotIn("ORDER BY contract.contract_date", "\n".join(graph.queries))
 
     def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:
         class FakeGraph:

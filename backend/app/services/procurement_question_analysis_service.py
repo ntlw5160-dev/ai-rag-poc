@@ -329,7 +329,7 @@ class ProcurementQuestionAnalysisService:
                    toString(bid.notice_date) AS notice_date,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers
-            ORDER BY bid.notice_date DESC
+            ORDER BY notice_date DESC
             LIMIT $row_limit
             """,
             {**self._base_params(request), "agency_name": agency_name},
@@ -437,7 +437,7 @@ class ProcurementQuestionAnalysisService:
                    collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT technology.name) AS technologies
-            ORDER BY contract.contract_date
+            ORDER BY contract_date
             LIMIT $row_limit
             """,
             {**self._base_params(request), "supplier_name": supplier_name},
@@ -615,7 +615,7 @@ class ProcurementQuestionAnalysisService:
                    toString(bid.notice_date) AS notice_date,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS winners,
                    collect(DISTINCT {key: participant.supplier_key, name: participant.name}) AS participants
-            ORDER BY bid.notice_date DESC
+            ORDER BY notice_date DESC
             LIMIT $row_limit
             """,
             {**self._base_params(request), "agency_name": agency_name},
