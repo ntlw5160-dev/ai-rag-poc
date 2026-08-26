@@ -99,6 +99,7 @@ class ProcurementEvidence(BaseModel):
 
 
 class ProcurementAnalysisResponse(BaseModel):
+    analysis_run_id: int | None = None
     question: str
     question_type: ProcurementQuestionType
     answer: str
@@ -129,3 +130,21 @@ class ProcurementAnalysisHealth(BaseModel):
     fulltext_index: str
     reranker_model: str
     reranker_enabled: bool
+
+
+class ProcurementAnalysisHistoryItem(BaseModel):
+    analysis_run_id: int
+    question: str
+    question_type: ProcurementQuestionType
+    status: str
+    created_at: datetime
+    requested_by: int
+    answer_preview: str = ""
+    evidence_count: int = 0
+    graph_node_count: int = 0
+    similar_bid_count: int = 0
+
+
+class ProcurementAnalysisHistoryResponse(BaseModel):
+    items: list[ProcurementAnalysisHistoryItem] = Field(default_factory=list)
+    total: int = 0

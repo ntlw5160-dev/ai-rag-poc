@@ -26,6 +26,8 @@ class P:
     SCR012_KNOWLEDGE_DETAIL = "screens/scr012_knowledge_detail.py"
     SCR014_BID_SEARCH = "screens/scr014_bid_search.py"
     SCR015_BID_RESULT_SEARCH = "screens/scr015_bid_result_search.py"
+    SCR016_PROCUREMENT_RESULTS = "screens/scr016_procurement_results.py"
+    SCR017_PROCUREMENT_MONITOR = "screens/scr017_procurement_monitor.py"
 
 
 def page_link(path: str, **kwargs):
@@ -48,6 +50,7 @@ def build_navigation() -> dict[str, list[st.Page]]:
             st.Page(P.SCR007_ANALYSIS_HISTORY, title="분석 이력", icon=":material/history:"),
             st.Page(P.SCR014_BID_SEARCH, title="입찰공고 검색", icon=":material/travel_explore:"),
             st.Page(P.SCR015_BID_RESULT_SEARCH, title="입찰결과 조회", icon=":material/fact_check:"),
+            st.Page(P.SCR016_PROCUREMENT_RESULTS, title="공공조달 분석 결과", icon=":material/hub:"),
             st.Page(P.SCR004_PROFILE, title="내 정보", icon=":material/account_circle:"),
         ],
     }
@@ -59,6 +62,7 @@ def build_navigation() -> dict[str, list[st.Page]]:
             st.Page(P.SCR010_ADMIN_USER_EDIT, title="사용자 수정", icon=":material/edit:"),
             st.Page(P.SCR011_KNOWLEDGE, title="지식 관리", icon=":material/library_books:"),
             st.Page(P.SCR012_KNOWLEDGE_DETAIL, title="지식화 상세", icon=":material/search_insights:"),
+            st.Page(P.SCR017_PROCUREMENT_MONITOR, title="공공조달 모니터링", icon=":material/monitoring:"),
         ]
 
     return menu

@@ -51,6 +51,8 @@ def seed_admin_user() -> None:
 def ensure_schema_updates() -> None:
     db: Session = SessionLocal()
     try:
+        db.execute(text("CREATE SCHEMA IF NOT EXISTS procurement_graph"))
+        db.commit()
         db.execute(text("ALTER TABLE analyses ADD COLUMN IF NOT EXISTS error_message TEXT"))
         db.execute(text("ALTER TABLE vector_embeddings ADD COLUMN IF NOT EXISTS embedding_json JSONB"))
         Base.metadata.create_all(bind=db.get_bind())

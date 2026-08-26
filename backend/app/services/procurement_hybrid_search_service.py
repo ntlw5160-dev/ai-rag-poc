@@ -150,8 +150,8 @@ class ProcurementHybridSearchService:
                 YIELD node, score
                 WHERE node.business_type IN $business_types
                   AND node.notice_date IS NOT NULL
-                  AND date(node.notice_date) >= date($start_date)
-                  AND date(node.notice_date) <= date($end_date)
+                  AND left(toString(node.notice_date), 10) >= $start_date
+                  AND left(toString(node.notice_date), 10) <= $end_date
                 OPTIONAL MATCH (agency:Agency)-[:ISSUED|DEMANDED]->(node)
                 RETURN node.bid_key AS bid_key,
                        node.bid_notice_no AS bid_notice_no,
@@ -182,8 +182,8 @@ class ProcurementHybridSearchService:
                     WHERE node:BidNotice
                       AND node.business_type IN $business_types
                       AND node.notice_date IS NOT NULL
-                      AND date(node.notice_date) >= date($start_date)
-                      AND date(node.notice_date) <= date($end_date)
+                      AND left(toString(node.notice_date), 10) >= $start_date
+                      AND left(toString(node.notice_date), 10) <= $end_date
                     OPTIONAL MATCH (agency:Agency)-[:ISSUED|DEMANDED]->(node)
                     RETURN node.bid_key AS bid_key,
                            node.bid_notice_no AS bid_notice_no,

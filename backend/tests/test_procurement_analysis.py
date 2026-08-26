@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 if importlib.util.find_spec("pydantic_settings") is None:
     from pydantic import BaseModel
@@ -18,10 +19,12 @@ from app.procurement_analysis_schemas import (
     ProcurementQuestionType,
 )
 from app.services.procurement_hybrid_search_service import (
+    ProcurementHybridSearchService,
     build_fulltext_query,
     parse_reranker_scores,
     reciprocal_rank_fusion,
 )
+from app.services.procurement_gds_service import ProcurementGdsService
 from app.services.procurement_question_analysis_service import (
     ProcurementQuestionAnalysisService,
     classify_question,
@@ -121,6 +124,58 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(response.rankings[0].name, "굿모닝아이텍(주)")
         self.assertTrue(any(node.label == "Agency" for node in response.graph_nodes))
         self.assertEqual(response.evidence[0].source_id, "20230001:000")
+
+    def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:
+        class FakeGraph:
+            queries: list[str] = []
+
+            def run(self, query, parameters=None):
+                self.queries.append(query)
+                if "pageRank.stream" in query:
+                    return [
+                        {
+                            "key": "supplier-1",
+                            "name": "테스트업체",
+                            "score": 0.125,
+                            "counterpart_count": 3,
+                            "relationship_count": 7,
+                        }
+                    ]
+                return [{"graphName": (parameters or {}).get("graph_name", "test")}]
+
+        graph = FakeGraph()
+        rows = ProcurementGdsService(graph).supplier_centrality(
+            relationship_type="COMPETED_WITH",
+            limit=5,
+        )
+        self.assertEqual(rows[0]["name"], "테스트업체")
+        self.assertEqual(rows[0]["algorithm"], "PageRank")
+        self.assertTrue(any("gds.graph.project" in query for query in graph.queries))
+        self.assertTrue(any("gds.graph.drop" in query for query in graph.queries))
+
+    def test_hybrid_search_accepts_iso_datetime_notice_dates(self) -> None:
+        class FakeGraph:
+            queries: list[str] = []
+
+            def run(self, query, parameters=None):
+                self.queries.append(query)
+                return []
+
+        fake_graph = FakeGraph()
+        ollama_stub = types.ModuleType("app.services.ollama_service")
+        ollama_stub.embed_with_ollama = lambda *args, **kwargs: [[0.0] * 1024]
+        with patch.dict(sys.modules, {"app.services.ollama_service": ollama_stub}):
+            ProcurementHybridSearchService(fake_graph).search(
+                "AI 클라우드",
+                start_year=2022,
+                end_year=2025,
+                business_types=["용역"],
+                limit=5,
+                use_reranker=False,
+            )
+        self.assertEqual(len(fake_graph.queries), 2)
+        self.assertTrue(all("left(toString(node.notice_date), 10)" in query for query in fake_graph.queries))
+        self.assertTrue(all("date(node.notice_date)" not in query for query in fake_graph.queries))
 
 
 if __name__ == "__main__":

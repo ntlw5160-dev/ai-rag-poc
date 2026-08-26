@@ -60,6 +60,21 @@ class APIClient:
             return None
         return response.json()
 
+    def _request_bytes(self, method: str, path: str, **kwargs) -> tuple[bytes, str]:
+        url = f"{self.base_url}{path}"
+        try:
+            with httpx.Client(timeout=kwargs.pop("timeout", 60)) as client:
+                response = client.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise APIError(f"API 서버에 연결할 수 없습니다. ({url})", url=url) from exc
+        if response.status_code >= 400:
+            raise APIError(
+                f"[{response.status_code}] {response.text} - {method} {url}",
+                status_code=response.status_code,
+                url=url,
+            )
+        return response.content, response.headers.get("content-type", "application/octet-stream")
+
     def health(self) -> dict:
         return self._request("GET", "/health", timeout=5)
 
@@ -263,6 +278,42 @@ class APIClient:
 
     def update_prompt(self, result_type_code: str, payload: dict) -> dict:
         return self._request("PATCH", f"/prompts/{result_type_code}", json=payload, headers=self._headers())
+
+    def run_procurement_analysis(self, payload: dict) -> dict:
+        return self._request(
+            "POST", "/procurement-analysis/run", json=payload, headers=self._headers(), timeout=900
+        )
+
+    def search_procurement(self, payload: dict) -> dict:
+        return self._request(
+            "POST", "/procurement-analysis/search", json=payload, headers=self._headers(), timeout=300
+        )
+
+    def procurement_analysis_health(self) -> dict:
+        return self._request("GET", "/procurement-analysis/health", headers=self._headers(), timeout=30)
+
+    def list_procurement_analyses(self, **params) -> dict:
+        return self._request(
+            "GET", "/procurement-analysis/history", params=params, headers=self._headers(), timeout=60
+        )
+
+    def get_procurement_analysis(self, analysis_run_id: int) -> dict:
+        return self._request(
+            "GET", f"/procurement-analysis/history/{analysis_run_id}", headers=self._headers(), timeout=60
+        )
+
+    def download_procurement_report(self, analysis_run_id: int) -> tuple[bytes, str]:
+        return self._request_bytes(
+            "GET",
+            f"/procurement-analysis/history/{analysis_run_id}/report",
+            headers=self._headers(),
+            timeout=60,
+        )
+
+    def get_procurement_admin_status(self) -> dict:
+        return self._request(
+            "GET", "/procurement-analysis/admin/status", headers=self._headers(), timeout=60
+        )
 
 
 api = APIClient()

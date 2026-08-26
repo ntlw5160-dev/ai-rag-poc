@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, status
+from typing import Annotated
 
-from app.auth import CurrentUser
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
+
+from app.auth import AdminUser, CurrentUser
 from app.config import settings
+from app.database import get_db
 from app.procurement_analysis_schemas import (
+    ProcurementAnalysisHistoryResponse,
     ProcurementAnalysisHealth,
     ProcurementAnalysisRequest,
     ProcurementAnalysisResponse,
@@ -12,6 +17,8 @@ from app.procurement_analysis_schemas import (
     ProcurementSearchRequest,
     ProcurementSearchResponse,
 )
+from app.services.procurement_admin_status_service import build_admin_status
+from app.services.procurement_analysis_store import ProcurementAnalysisStore, history_item, render_report_html
 from app.services.procurement_gds_service import ProcurementGdsError, ProcurementGdsService
 from app.services.procurement_graph_client import ProcurementGraphClient, ProcurementGraphError
 from app.services.procurement_hybrid_search_service import ProcurementHybridSearchService
@@ -51,15 +58,77 @@ def hybrid_search(payload: ProcurementSearchRequest, _: CurrentUser):
 
 
 @router.post("/run", response_model=ProcurementAnalysisResponse)
-def run_analysis(payload: ProcurementAnalysisRequest, _: CurrentUser):
+def run_analysis(
+    payload: ProcurementAnalysisRequest,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
     try:
         with ProcurementGraphClient() as graph:
-            return ProcurementQuestionAnalysisService(graph).analyze(payload)
+            result = ProcurementQuestionAnalysisService(graph).analyze(payload)
+        row = ProcurementAnalysisStore(db).save(user.user_id, result)
+        return result.model_copy(update={"analysis_run_id": row.analysis_run_id})
     except (ProcurementGraphError, ProcurementAnalysisError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+
+
+@router.get("/history", response_model=ProcurementAnalysisHistoryResponse)
+def analysis_history(
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = Query(30, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    all_users: bool = Query(False),
+):
+    user_id = None if all_users and user.role == "ADMIN" else user.user_id
+    rows, total = ProcurementAnalysisStore(db).list(user_id=user_id, limit=limit, offset=offset)
+    return {"items": [history_item(row) for row in rows], "total": total}
+
+
+def _owned_run(analysis_run_id: int, user: CurrentUser, db: Session):
+    row = ProcurementAnalysisStore(db).get(analysis_run_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="분석 결과를 찾을 수 없습니다.")
+    if row.requested_by != user.user_id and user.role != "ADMIN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="분석 결과 조회 권한이 없습니다.")
+    return row
+
+
+@router.get("/history/{analysis_run_id}", response_model=ProcurementAnalysisResponse)
+def analysis_detail(
+    analysis_run_id: int,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = _owned_run(analysis_run_id, user, db)
+    return ProcurementAnalysisResponse.model_validate(
+        {**(row.result_json or {}), "analysis_run_id": row.analysis_run_id}
+    )
+
+
+@router.get("/history/{analysis_run_id}/report")
+def analysis_report(
+    analysis_run_id: int,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = _owned_run(analysis_run_id, user, db)
+    return Response(
+        content=render_report_html(row),
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="procurement-analysis-{analysis_run_id}.html"'},
+    )
+
+
+@router.get("/admin/status")
+def admin_status(
+    _: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return build_admin_status(db)
 
 
 @router.get("/gds/suppliers")

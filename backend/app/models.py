@@ -395,3 +395,25 @@ class SystemPrompt(Base):
     created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.user_id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ProcurementAnalysisRun(Base):
+    """Saved public-procurement relationship analysis and its evidence payload."""
+
+    __tablename__ = "analysis_runs"
+    __table_args__ = {"schema": "procurement_graph"}
+
+    analysis_run_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    requested_by: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    question_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="COMPLETED")
+    filters_json: Mapped[dict | None] = mapped_column(JSONB)
+    result_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
