@@ -319,8 +319,8 @@ class ProcurementQuestionAnalysisService:
             MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
               AND bid.notice_date IS NOT NULL
-              AND date(bid.notice_date) >= date($start_date)
-              AND date(bid.notice_date) <= date($end_date)
+              AND left(toString(bid.notice_date), 10) >= $start_date
+              AND left(toString(bid.notice_date), 10) <= $end_date
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
@@ -392,8 +392,8 @@ class ProcurementQuestionAnalysisService:
                 MATCH (other:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
                   AND contract.contract_date IS NOT NULL
-                  AND contract.contract_date >= date($start_date)
-                  AND contract.contract_date <= date($end_date)
+                  AND left(toString(contract.contract_date), 10) >= $start_date
+                  AND left(toString(contract.contract_date), 10) <= $end_date
                 RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
                        other.agency_code AS agency_key, other.name AS agency_name,
                        count(DISTINCT contract) AS contract_count,
@@ -425,8 +425,8 @@ class ProcurementQuestionAnalysisService:
             MATCH (contract:Contract)-[:AWARDED_TO]->(supplier)
             WHERE contract.business_type IN $business_types
               AND contract.contract_date IS NOT NULL
-              AND contract.contract_date >= date($start_date)
-              AND contract.contract_date <= date($end_date)
+              AND left(toString(contract.contract_date), 10) >= $start_date
+              AND left(toString(contract.contract_date), 10) <= $end_date
             OPTIONAL MATCH (agency:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
             OPTIONAL MATCH (contract)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (contract)-[:USES_TECH]->(technology:Technology)
@@ -604,8 +604,8 @@ class ProcurementQuestionAnalysisService:
             MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
               AND bid.notice_date IS NOT NULL
-              AND date(bid.notice_date) >= date($start_date)
-              AND date(bid.notice_date) <= date($end_date)
+              AND left(toString(bid.notice_date), 10) >= $start_date
+              AND left(toString(bid.notice_date), 10) <= $end_date
               AND (bid.title CONTAINS '유지보수' OR bid.title CONTAINS '통합유지'
                    OR bid.title CONTAINS '운영관리' OR bid.title CONTAINS '운영 및 유지')
             OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
@@ -669,8 +669,8 @@ class ProcurementQuestionAnalysisService:
                 MATCH (agency:Agency {agency_code: $agency_key})-[:ISSUED|DEMANDED]->(bid:BidNotice)
                 WHERE bid.business_type IN $business_types
                   AND bid.notice_date IS NOT NULL
-                  AND date(bid.notice_date) >= date($start_date)
-                  AND date(bid.notice_date) <= date($end_date)
+                  AND left(toString(bid.notice_date), 10) >= $start_date
+                  AND left(toString(bid.notice_date), 10) <= $end_date
                   AND NOT (bid.title CONTAINS '유지보수' OR bid.title CONTAINS '통합유지'
                            OR bid.title CONTAINS '운영관리' OR bid.title CONTAINS '운영 및 유지')
                 OPTIONAL MATCH (supplier)-[participation:PARTICIPATED_IN]->(bid)
@@ -751,7 +751,7 @@ class ProcurementQuestionAnalysisService:
             "공공조달 관계분석",
         )
         if not builder.evidence:
-            return f"{label} 조건에 해당하는 근거 데이터를 찾지 못했습니다. 기관·업체·기간 필터를 확인하세요."
+            return f"{label} 조건에 해당하는 근거 데이터를 찾지 못했습니다. 질문의 기관·업체명과 현재 적재 범위를 확인하세요."
         top = builder.rankings[0]["name"] if builder.rankings else "순위 산정 대상 없음"
         return (
             f"{label} 결과, 근거 {len(builder.evidence)}건과 관계 노드 "

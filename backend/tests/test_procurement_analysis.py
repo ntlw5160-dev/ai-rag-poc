@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import sys
 import types
 import unittest
@@ -224,6 +225,20 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn("ORDER BY notice_date DESC", graph.queries[2])
         self.assertNotIn("ORDER BY bid.notice_date", "\n".join(graph.queries))
         self.assertNotIn("ORDER BY contract.contract_date", "\n".join(graph.queries))
+
+    def test_analysis_queries_handle_iso_datetime_strings(self) -> None:
+        source = inspect.getsource(ProcurementQuestionAnalysisService)
+        self.assertNotIn("date(bid.notice_date)", source)
+        self.assertNotIn("contract.contract_date >= date(", source)
+        self.assertNotIn("contract.contract_date <= date(", source)
+        self.assertGreaterEqual(
+            source.count("left(toString(bid.notice_date), 10)"),
+            6,
+        )
+        self.assertGreaterEqual(
+            source.count("left(toString(contract.contract_date), 10)"),
+            4,
+        )
 
     def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:
         class FakeGraph:
