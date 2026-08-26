@@ -22,9 +22,9 @@ def _project_text(metrics: dict, *, limit: int = 6) -> str:
     return " · ".join(titles[:limit]) + suffix
 
 
-def _ranking_rows(question_type: str, rankings: list[dict], *, category_mode: bool = False) -> tuple[str, list[dict]]:
+def _ranking_rows(question_type: str, rankings: list[dict]) -> tuple[str, list[dict]]:
     rows: list[dict] = []
-    if category_mode or question_type in {"competition_landscape", "market_ecosystem"}:
+    if question_type in {"competition_landscape", "market_ecosystem"}:
         for item in rankings:
             detail = item.get("metrics") or {}
             rows.append(
@@ -85,10 +85,8 @@ def _render_similar_and_rankings(
     rankings: list[dict],
     similar: list[dict],
     question: str,
-    *,
-    category_mode: bool = False,
 ) -> None:
-    heading, rows = _ranking_rows(question_type, rankings, category_mode=category_mode)
+    heading, rows = _ranking_rows(question_type, rankings)
     st.markdown(f"#### {heading}")
     if rows:
         st.dataframe(rows, use_container_width=True, hide_index=True)
@@ -226,7 +224,8 @@ with ranking_tab:
     question_type = str(result.get("question_type") or "")
     question = str(result.get("question") or "")
     business_type_results = result.get("business_type_results") or {}
-    tab_names = ["전체"] + [name for name in ("용역", "물품", "공사") if name in business_type_results]
+    selected_business_types = (result.get("filters") or {}).get("business_types") or ["용역", "물품", "공사"]
+    tab_names = ["전체"] + [name for name in ("용역", "물품", "공사") if name in selected_business_types]
     category_tabs = st.tabs(tab_names)
     with category_tabs[0]:
         _render_similar_and_rankings(question_type, rankings, similar, question)
@@ -239,7 +238,6 @@ with ranking_tab:
                 type_result.get("rankings") or [],
                 type_result.get("similar_bids") or [],
                 question,
-                category_mode=True,
             )
     if not business_type_results:
         st.caption("기존 분석 이력에는 업무구분별 결과가 없습니다. 새 질문 분석을 실행하면 용역·물품·공사별 결과가 생성됩니다.")

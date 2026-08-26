@@ -232,10 +232,18 @@ class ProcurementQuestionAnalysisService:
         for business_type in request.business_types:
             type_hits = search_by_business_type.get(business_type, [])
             type_builder = ResultBuilder()
+            type_request = request.model_copy(update={"business_types": [business_type]})
             try:
-                self._similar_business_network(type_builder, request, type_hits)
+                if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
+                    self._agency_relationship(type_builder, type_request, agency_name)
+                elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
+                    self._supplier_expansion(type_builder, type_request, supplier_name)
+                elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
+                    self._maintenance_relationship(type_builder, type_request, agency_name)
+                else:
+                    self._similar_business_network(type_builder, type_request, type_hits)
             except ProcurementGraphError as exc:
-                warnings.append(f"{business_type} 경쟁업체 분석 제외: {exc}")
+                warnings.append(f"{business_type} 업무구분 분석 제외: {exc}")
             business_type_results[business_type] = {
                 "similar_bids": type_hits,
                 "rankings": type_builder.rankings,
@@ -394,6 +402,10 @@ class ProcurementQuestionAnalysisService:
                 business_type=row.get("business_type"),
             )
             builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+            business_type = row.get("business_type")
+            if business_type:
+                type_node = builder.node("BusinessType", business_type, business_type)
+                builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
             categories = [value for value in (row.get("categories") or []) if value]
             for category in categories:
                 category_counts[category] += 1
@@ -491,7 +503,7 @@ class ProcurementQuestionAnalysisService:
             RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
                    contract.contract_key AS contract_key, contract.title AS contract_title,
                    toString(contract.contract_date) AS contract_date,
-                   contract.amount AS amount,
+                   contract.amount AS amount, contract.business_type AS business_type,
                    collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT technology.name) AS technologies
@@ -515,8 +527,13 @@ class ProcurementQuestionAnalysisService:
                 row.get("contract_title"),
                 contract_date=row.get("contract_date"),
                 amount=row.get("amount"),
+                business_type=row.get("business_type"),
             )
             builder.edge(contract_node, supplier_node, "AWARDED_TO")
+            business_type = row.get("business_type")
+            if business_type:
+                type_node = builder.node("BusinessType", business_type, business_type)
+                builder.edge(contract_node, type_node, "IN_BUSINESS_TYPE")
             agencies = [item for item in (row.get("agencies") or []) if item and item.get("key")]
             for agency in agencies:
                 agency_name = agency.get("name") or agency["key"]
@@ -594,6 +611,7 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:REQUIRES_TECH]->(technology:Technology)
             RETURN bid.bid_key AS bid_key, bid.title AS bid_title,
+                   bid.business_type AS business_type,
                    collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
                    collect(DISTINCT {
                        key: supplier.supplier_key, name: supplier.name,
@@ -609,7 +627,16 @@ class ProcurementQuestionAnalysisService:
         supplier_projects: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
         hit_by_key = {str(item.get("bid_key")): item for item in similar_bids}
         for row in rows:
-            bid_node = builder.node("BidNotice", row.get("bid_key"), row.get("bid_title"))
+            bid_node = builder.node(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                business_type=row.get("business_type"),
+            )
+            business_type = row.get("business_type")
+            if business_type:
+                type_node = builder.node("BusinessType", business_type, business_type)
+                builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
             for agency in row.get("agencies") or []:
                 if not agency or not agency.get("key"):
                     continue
@@ -701,7 +728,7 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (participant:Supplier)-[participation:PARTICIPATED_IN]->(bid)
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
                    bid.bid_key AS bid_key, bid.title AS bid_title,
-                   toString(bid.notice_date) AS notice_date,
+                   toString(bid.notice_date) AS notice_date, bid.business_type AS business_type,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS winners,
                    collect(DISTINCT {key: participant.supplier_key, name: participant.name}) AS participants
             ORDER BY notice_date DESC
@@ -719,8 +746,13 @@ class ProcurementQuestionAnalysisService:
                 row.get("bid_key"),
                 row.get("bid_title"),
                 notice_date=row.get("notice_date"),
+                business_type=row.get("business_type"),
             )
             builder.edge(agency_node, bid_node, "MAINTENANCE_PROJECT")
+            business_type = row.get("business_type")
+            if business_type:
+                type_node = builder.node("BusinessType", business_type, business_type)
+                builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
             for winner in row.get("winners") or []:
                 if winner and winner.get("key"):
                     key = (winner["key"], winner.get("name") or winner["key"])

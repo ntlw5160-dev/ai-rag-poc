@@ -187,6 +187,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
         )
         self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
         self.assertTrue(any(node.label == "Agency" for node in response.graph_nodes))
+        self.assertTrue(any(node.label == "BusinessType" and node.name == "용역" for node in response.graph_nodes))
         self.assertEqual(response.evidence[0].source_id, "20230001:000")
 
     def test_agency_ranking_excludes_one_time_award_suppliers(self) -> None:
@@ -251,6 +252,30 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertEqual(searched_types, [["물품"], ["공사"], ["용역"]])
         self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
+
+    def test_repeats_primary_analysis_for_each_business_type(self) -> None:
+        service = ProcurementQuestionAnalysisService(object())
+        service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        analyzed_types: list[list[str]] = []
+
+        def fake_agency_analysis(builder, request, agency_name):
+            analyzed_types.append(request.business_types)
+
+        service._agency_relationship = fake_agency_analysis
+        service.analyze(
+            ProcurementAnalysisRequest(
+                question="국민건강보험공단 반복 수주업체",
+                question_type=ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                agency_name="국민건강보험공단",
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(
+            analyzed_types,
+            [["물품", "공사", "용역"], ["물품"], ["공사"], ["용역"]],
+        )
 
     def test_summary_prompt_separates_target_and_other_agency_counts(self) -> None:
         captured: dict[str, str] = {}
