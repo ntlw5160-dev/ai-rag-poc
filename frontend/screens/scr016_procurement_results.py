@@ -53,7 +53,12 @@ def _display_answer(answer: str | None) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", text, flags=re.IGNORECASE)
+    return re.sub(
+        r"`?\bfinal_score\b`?\s*[:=]\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
 
 
 def _project_text(metrics: dict, *, limit: int = 6) -> str:

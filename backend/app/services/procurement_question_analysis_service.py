@@ -995,4 +995,9 @@ class ProcurementQuestionAnalysisService:
             answer,
             flags=re.IGNORECASE,
         )
-        return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", answer, flags=re.IGNORECASE)
+        return re.sub(
+            r"`?\bfinal_score\b`?\s*[:=]\s*",
+            "",
+            answer,
+            flags=re.IGNORECASE,
+        )

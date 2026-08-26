@@ -41,7 +41,12 @@ def _display_answer(answer: Any) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(r"\bfinal_score\b\s*[:=]\s*", "", text, flags=re.IGNORECASE)
+    return re.sub(
+        r"`?\bfinal_score\b`?\s*[:=]\s*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
 
 
 class ProcurementAnalysisStore:
