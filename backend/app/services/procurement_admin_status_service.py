@@ -52,8 +52,10 @@ def build_admin_status(db: Session) -> dict[str, Any]:
                 CALL () { MATCH (n) RETURN count(n) AS nodes }
                 CALL () { MATCH ()-[r]->() RETURN count(r) AS relationships }
                 CALL () { MATCH (b:BidNotice) RETURN count(b) AS bid_notices,
-                           count(CASE WHEN b.search_embedding IS NOT NULL THEN 1 END) AS embedded }
-                RETURN nodes, relationships, bid_notices, embedded
+                           count(CASE WHEN b.search_embedding IS NOT NULL THEN 1 END) AS embedded,
+                           count(CASE WHEN coalesce(b.is_it, false) THEN 1 END) AS it_bid_notices }
+                CALL () { MATCH (d:ITDomain) RETURN count(d) AS it_domains }
+                RETURN nodes, relationships, bid_notices, embedded, it_bid_notices, it_domains
                 """
             )
             indexes = graph.run(

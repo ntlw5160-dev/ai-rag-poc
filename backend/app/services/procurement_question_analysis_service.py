@@ -188,6 +188,8 @@ class ProcurementQuestionAnalysisService:
                     start_year=request.start_year,
                     end_year=request.end_year,
                     business_types=[business_type],
+                    it_only=request.it_only,
+                    it_categories=request.it_categories,
                     limit=request.top_k,
                     use_reranker=True,
                 )
@@ -250,7 +252,9 @@ class ProcurementQuestionAnalysisService:
                 "metrics": type_builder.metrics,
             }
 
-        if request.use_gds and question_type in {
+        if request.use_gds and (request.it_only or request.it_categories):
+            warnings.append("IT 범위 분석에서는 전체 조달망 기준 GDS 순위를 제외했습니다.")
+        elif request.use_gds and question_type in {
             ProcurementQuestionType.COMPETITION_LANDSCAPE,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
             ProcurementQuestionType.MARKET_ECOSYSTEM,
@@ -285,6 +289,8 @@ class ProcurementQuestionAnalysisService:
             "start_year": request.start_year,
             "end_year": request.end_year,
             "business_types": request.business_types,
+            "it_only": request.it_only,
+            "it_categories": request.it_categories,
         }
         answer = self._fallback_answer(question_type, builder)
         if request.generate_summary:
@@ -350,6 +356,8 @@ class ProcurementQuestionAnalysisService:
             "start_date": f"{request.start_year:04d}-01-01",
             "end_date": f"{request.end_year:04d}-12-31",
             "business_types": request.business_types,
+            "it_only": request.it_only,
+            "it_categories": request.it_categories,
             # The PoC data set currently contains only a few thousand records.  A
             # 100-row cap made an analysis covering four years silently inspect
             # only the latest records and produced misleading supplier ranks.
@@ -371,6 +379,8 @@ class ProcurementQuestionAnalysisService:
             WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
             MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
+              AND (NOT $it_only OR coalesce(bid.is_it, false))
+              AND (size($it_categories) = 0 OR any(it IN coalesce(bid.it_categories, []) WHERE it IN $it_categories))
               AND bid.notice_date IS NOT NULL
               AND left(toString(bid.notice_date), 10) >= $start_date
               AND left(toString(bid.notice_date), 10) <= $end_date
@@ -379,6 +389,8 @@ class ProcurementQuestionAnalysisService:
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
                    bid.bid_key AS bid_key, bid.bid_notice_no AS bid_notice_no,
                    bid.title AS bid_title, bid.business_type AS business_type,
+                   coalesce(bid.is_it, false) AS is_it,
+                   coalesce(bid.it_categories, []) AS it_categories,
                    toString(bid.notice_date) AS notice_date,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers
@@ -390,6 +402,7 @@ class ProcurementQuestionAnalysisService:
         supplier_counts: Counter[tuple[str, str]] = Counter()
         supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
         category_counts: Counter[str] = Counter()
+        it_category_counts: Counter[str] = Counter()
         agency_key = None
         for row in rows:
             agency_key = row.get("agency_key")
@@ -400,12 +413,18 @@ class ProcurementQuestionAnalysisService:
                 row.get("bid_title"),
                 notice_date=row.get("notice_date"),
                 business_type=row.get("business_type"),
+                is_it=bool(row.get("is_it")),
+                it_categories=row.get("it_categories") or [],
             )
             builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
             business_type = row.get("business_type")
             if business_type:
                 type_node = builder.node("BusinessType", business_type, business_type)
                 builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
+            for it_category in row.get("it_categories") or []:
+                it_category_counts[it_category] += 1
+                domain_node = builder.node("ITDomain", it_category, it_category)
+                builder.edge(bid_node, domain_node, "IN_IT_DOMAIN")
             categories = [value for value in (row.get("categories") or []) if value]
             for category in categories:
                 category_counts[category] += 1
@@ -450,6 +469,11 @@ class ProcurementQuestionAnalysisService:
                     {"name": name, "count": count}
                     for name, count in category_counts.most_common(request.top_k)
                 ],
+                "it_bid_count": sum(1 for row in rows if row.get("is_it")),
+                "top_it_categories": [
+                    {"name": name, "count": count}
+                    for name, count in it_category_counts.most_common(request.top_k)
+                ],
                 "repeat_award_suppliers": sum(1 for count in supplier_counts.values() if count > 1),
                 "target_agency_ranking_scope": "선택 기관의 해당 기간 반복 수주 건수",
             }
@@ -461,6 +485,9 @@ class ProcurementQuestionAnalysisService:
                 MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
                 MATCH (other:Agency)-[agency_role:SIGNED|DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
+                  AND contract.business_type IN $business_types
+                  AND (NOT $it_only OR coalesce(contract.is_it, false))
+                  AND (size($it_categories) = 0 OR any(it IN coalesce(contract.it_categories, []) WHERE it IN $it_categories))
                   AND contract.contract_date IS NOT NULL
                   AND left(toString(contract.contract_date), 10) >= $start_date
                   AND left(toString(contract.contract_date), 10) <= $end_date
@@ -499,6 +526,8 @@ class ProcurementQuestionAnalysisService:
             WITH supplier ORDER BY CASE WHEN supplier.name = $supplier_name THEN 0 ELSE 1 END LIMIT 1
             MATCH (contract:Contract)-[:AWARDED_TO]->(supplier)
             WHERE contract.business_type IN $business_types
+              AND (NOT $it_only OR coalesce(contract.is_it, false))
+              AND (size($it_categories) = 0 OR any(it IN coalesce(contract.it_categories, []) WHERE it IN $it_categories))
               AND contract.contract_date IS NOT NULL
               AND left(toString(contract.contract_date), 10) >= $start_date
               AND left(toString(contract.contract_date), 10) <= $end_date
@@ -509,6 +538,8 @@ class ProcurementQuestionAnalysisService:
                    contract.contract_key AS contract_key, contract.title AS contract_title,
                    toString(contract.contract_date) AS contract_date,
                    contract.amount AS amount, contract.business_type AS business_type,
+                   coalesce(contract.is_it, false) AS is_it,
+                   coalesce(contract.it_categories, []) AS it_categories,
                    collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT technology.name) AS technologies
@@ -533,12 +564,17 @@ class ProcurementQuestionAnalysisService:
                 contract_date=row.get("contract_date"),
                 amount=row.get("amount"),
                 business_type=row.get("business_type"),
+                is_it=bool(row.get("is_it")),
+                it_categories=row.get("it_categories") or [],
             )
             builder.edge(contract_node, supplier_node, "AWARDED_TO")
             business_type = row.get("business_type")
             if business_type:
                 type_node = builder.node("BusinessType", business_type, business_type)
                 builder.edge(contract_node, type_node, "IN_BUSINESS_TYPE")
+            for it_category in row.get("it_categories") or []:
+                domain_node = builder.node("ITDomain", it_category, it_category)
+                builder.edge(contract_node, domain_node, "IN_IT_DOMAIN")
             agencies = [item for item in (row.get("agencies") or []) if item and item.get("key")]
             for agency in agencies:
                 agency_name = agency.get("name") or agency["key"]
@@ -617,6 +653,8 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (bid)-[:REQUIRES_TECH]->(technology:Technology)
             RETURN bid.bid_key AS bid_key, bid.title AS bid_title,
                    bid.business_type AS business_type,
+                   coalesce(bid.is_it, false) AS is_it,
+                   coalesce(bid.it_categories, []) AS it_categories,
                    collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
                    collect(DISTINCT {
                        key: supplier.supplier_key, name: supplier.name,
@@ -637,11 +675,16 @@ class ProcurementQuestionAnalysisService:
                 row.get("bid_key"),
                 row.get("bid_title"),
                 business_type=row.get("business_type"),
+                is_it=bool(row.get("is_it")),
+                it_categories=row.get("it_categories") or [],
             )
             business_type = row.get("business_type")
             if business_type:
                 type_node = builder.node("BusinessType", business_type, business_type)
                 builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
+            for it_category in row.get("it_categories") or []:
+                domain_node = builder.node("ITDomain", it_category, it_category)
+                builder.edge(bid_node, domain_node, "IN_IT_DOMAIN")
             for agency in row.get("agencies") or []:
                 if not agency or not agency.get("key"):
                     continue
@@ -724,6 +767,8 @@ class ProcurementQuestionAnalysisService:
             WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
             MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
+              AND (NOT $it_only OR coalesce(bid.is_it, false))
+              AND (size($it_categories) = 0 OR any(it IN coalesce(bid.it_categories, []) WHERE it IN $it_categories))
               AND bid.notice_date IS NOT NULL
               AND left(toString(bid.notice_date), 10) >= $start_date
               AND left(toString(bid.notice_date), 10) <= $end_date
@@ -734,6 +779,8 @@ class ProcurementQuestionAnalysisService:
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
                    bid.bid_key AS bid_key, bid.title AS bid_title,
                    toString(bid.notice_date) AS notice_date, bid.business_type AS business_type,
+                   coalesce(bid.is_it, false) AS is_it,
+                   coalesce(bid.it_categories, []) AS it_categories,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS winners,
                    collect(DISTINCT {key: participant.supplier_key, name: participant.name}) AS participants
             ORDER BY notice_date DESC
@@ -752,12 +799,17 @@ class ProcurementQuestionAnalysisService:
                 row.get("bid_title"),
                 notice_date=row.get("notice_date"),
                 business_type=row.get("business_type"),
+                is_it=bool(row.get("is_it")),
+                it_categories=row.get("it_categories") or [],
             )
             builder.edge(agency_node, bid_node, "MAINTENANCE_PROJECT")
             business_type = row.get("business_type")
             if business_type:
                 type_node = builder.node("BusinessType", business_type, business_type)
                 builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
+            for it_category in row.get("it_categories") or []:
+                domain_node = builder.node("ITDomain", it_category, it_category)
+                builder.edge(bid_node, domain_node, "IN_IT_DOMAIN")
             for winner in row.get("winners") or []:
                 if winner and winner.get("key"):
                     key = (winner["key"], winner.get("name") or winner["key"])
@@ -803,6 +855,8 @@ class ProcurementQuestionAnalysisService:
                 MATCH (supplier:Supplier {supplier_key: supplier_key})
                 MATCH (agency:Agency {agency_code: $agency_key})-[:ISSUED|DEMANDED]->(bid:BidNotice)
                 WHERE bid.business_type IN $business_types
+                  AND (NOT $it_only OR coalesce(bid.is_it, false))
+                  AND (size($it_categories) = 0 OR any(it IN coalesce(bid.it_categories, []) WHERE it IN $it_categories))
                   AND bid.notice_date IS NOT NULL
                   AND left(toString(bid.notice_date), 10) >= $start_date
                   AND left(toString(bid.notice_date), 10) <= $end_date

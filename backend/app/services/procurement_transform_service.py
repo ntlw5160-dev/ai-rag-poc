@@ -29,11 +29,15 @@ from app.services.procurement_normalization import (
     supplier_identity,
     text_value,
 )
+from app.services.procurement_it_classification import classify_it_text
 
 
 ProgressCallback = Callable[[str], None]
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-MIGRATION_PATH = PROJECT_ROOT / "database" / "migrations" / "005_procurement_graph_normalized.sql"
+MIGRATION_PATHS = (
+    PROJECT_ROOT / "database" / "migrations" / "005_procurement_graph_normalized.sql",
+    PROJECT_ROOT / "database" / "migrations" / "006_procurement_it_classification.sql",
+)
 
 
 @dataclass
@@ -69,11 +73,12 @@ class ProcurementTransformService:
 
     @staticmethod
     def ensure_storage() -> None:
-        migration = MIGRATION_PATH.read_text(encoding="utf-8")
-        statements = [statement.strip() for statement in migration.split(";") if statement.strip()]
         with engine.begin() as connection:
-            for statement in statements:
-                connection.execute(text(statement))
+            for migration_path in MIGRATION_PATHS:
+                migration = migration_path.read_text(encoding="utf-8")
+                statements = [statement.strip() for statement in migration.split(";") if statement.strip()]
+                for statement in statements:
+                    connection.execute(text(statement))
 
     def normalize(
         self,
@@ -335,6 +340,7 @@ class ProcurementTransformService:
                 item.get("bidNtceDtlCn"),
             )
         )
+        it = classify_it_text(search_text, technologies)
         params = {
             **identity,
             "business_type": business_type,
@@ -351,6 +357,11 @@ class ProcurementTransformService:
             "estimated_price": decimal_value(first_text(item, "presmptPrce", "bssamt")),
             "search_text": search_text,
             "technologies": _json(technologies),
+            "is_it": it.is_it,
+            "it_category": it.it_category,
+            "it_categories": _json(it.it_categories),
+            "classification_basis": _json(it.classification_basis),
+            "it_classification_version": it.version,
             "detail_url": first_text(item, "bidNtceDtlUrl", "bidNtceUrl"),
             "raw_item": _json(item),
             "prefer_raw": prefer_raw,
@@ -362,12 +373,15 @@ class ProcurementTransformService:
                     bid_key, bid_notice_no, bid_notice_ord, business_type, title,
                     notice_date, close_date, notice_agency_key, demand_agency_key,
                     category_code, category_name, budget_amount, estimated_price,
-                    search_text, technologies, detail_url, raw_item
+                    search_text, technologies, is_it, it_category, it_categories,
+                    classification_basis, it_classification_version, detail_url, raw_item
                 ) VALUES (
                     :bid_key, :bid_notice_no, :bid_notice_ord, :business_type, NULLIF(:title,''),
                     :notice_date, :close_date, :notice_agency_key, :demand_agency_key,
                     NULLIF(:category_code,''), NULLIF(:category_name,''), :budget_amount,
-                    :estimated_price, :search_text, CAST(:technologies AS JSONB),
+                    :estimated_price, :search_text, CAST(:technologies AS JSONB), :is_it,
+                    NULLIF(:it_category,''), CAST(:it_categories AS JSONB),
+                    CAST(:classification_basis AS JSONB), :it_classification_version,
                     NULLIF(:detail_url,''), CAST(:raw_item AS JSONB)
                 )
                 ON CONFLICT (bid_key) DO UPDATE SET
@@ -385,6 +399,11 @@ class ProcurementTransformService:
                         THEN EXCLUDED.search_text ELSE bid_notices.search_text END,
                     technologies=CASE WHEN jsonb_array_length(EXCLUDED.technologies) > 0
                         THEN EXCLUDED.technologies ELSE bid_notices.technologies END,
+                    is_it=EXCLUDED.is_it,
+                    it_category=EXCLUDED.it_category,
+                    it_categories=EXCLUDED.it_categories,
+                    classification_basis=EXCLUDED.classification_basis,
+                    it_classification_version=EXCLUDED.it_classification_version,
                     detail_url=COALESCE(NULLIF(EXCLUDED.detail_url,''), bid_notices.detail_url),
                     raw_item=CASE WHEN :prefer_raw
                         THEN EXCLUDED.raw_item ELSE bid_notices.raw_item END,
@@ -428,6 +447,7 @@ class ProcurementTransformService:
                 item.get("baseDtls"),
             )
         )
+        it = classify_it_text(search_text, technologies)
         connection.execute(
             text(
                 """
@@ -435,7 +455,8 @@ class ProcurementTransformService:
                     contract_key, unified_contract_no, decision_contract_no,
                     bid_notice_no, business_type, title, contract_date, amount,
                     total_amount, contract_agency_key, category_code, category_name,
-                    contract_method, search_text, technologies, detail_url,
+                    contract_method, search_text, technologies, is_it, it_category,
+                    it_categories, classification_basis, it_classification_version, detail_url,
                     source_operations, raw_item
                 ) VALUES (
                     :contract_key, NULLIF(:unified_no,''), NULLIF(:decision_no,''),
@@ -443,6 +464,8 @@ class ProcurementTransformService:
                     :contract_date, :amount, :total_amount, :contract_agency_key,
                     NULLIF(:category_code,''), NULLIF(:category_name,''),
                     NULLIF(:contract_method,''), :search_text, CAST(:technologies AS JSONB),
+                    :is_it, NULLIF(:it_category,''), CAST(:it_categories AS JSONB),
+                    CAST(:classification_basis AS JSONB), :it_classification_version,
                     NULLIF(:detail_url,''), CAST(:source_operations AS JSONB),
                     CAST(:raw_item AS JSONB)
                 )
@@ -462,6 +485,11 @@ class ProcurementTransformService:
                         THEN EXCLUDED.search_text ELSE contracts.search_text END,
                     technologies=CASE WHEN jsonb_array_length(EXCLUDED.technologies) > 0
                         THEN EXCLUDED.technologies ELSE contracts.technologies END,
+                    is_it=EXCLUDED.is_it,
+                    it_category=EXCLUDED.it_category,
+                    it_categories=EXCLUDED.it_categories,
+                    classification_basis=EXCLUDED.classification_basis,
+                    it_classification_version=EXCLUDED.it_classification_version,
                     detail_url=COALESCE(NULLIF(EXCLUDED.detail_url,''), contracts.detail_url),
                     source_operations=CASE
                         WHEN contracts.source_operations @> EXCLUDED.source_operations
@@ -488,6 +516,11 @@ class ProcurementTransformService:
                 "contract_method": first_text(item, "cntrctCnclsMthdNm", "cntrctMthdNm"),
                 "search_text": search_text,
                 "technologies": _json(technologies),
+                "is_it": it.is_it,
+                "it_category": it.it_category,
+                "it_categories": _json(it.it_categories),
+                "classification_basis": _json(it.classification_basis),
+                "it_classification_version": it.version,
                 "detail_url": first_text(item, "cntrctDtlInfoUrl", "cntrctInfoUrl"),
                 "source_operations": _json([operation_name]),
                 "raw_item": _json(item),
@@ -653,18 +686,22 @@ class ProcurementTransformService:
                 item.get("rmrkCntnts"),
             )
         )
+        it = classify_it_text(search_text, technologies)
         connection.execute(
             text(
                 """
                 INSERT INTO procurement_graph.order_plans(
                     order_plan_key, business_type, agency_key, title, order_year,
                     order_month, planned_amount, category_code, category_name,
-                    bid_notice_numbers, search_text, technologies, raw_item
+                    bid_notice_numbers, search_text, technologies, is_it, it_category,
+                    it_categories, classification_basis, it_classification_version, raw_item
                 ) VALUES (
                     :plan_key, :business_type, :agency_key, NULLIF(:title,''),
                     :order_year, :order_month, :planned_amount, NULLIF(:category_code,''),
                     NULLIF(:category_name,''), CAST(:bid_numbers AS JSONB), :search_text,
-                    CAST(:technologies AS JSONB), CAST(:raw_item AS JSONB)
+                    CAST(:technologies AS JSONB), :is_it, NULLIF(:it_category,''),
+                    CAST(:it_categories AS JSONB), CAST(:classification_basis AS JSONB),
+                    :it_classification_version, CAST(:raw_item AS JSONB)
                 )
                 ON CONFLICT (order_plan_key) DO UPDATE SET
                     agency_key=COALESCE(EXCLUDED.agency_key, order_plans.agency_key),
@@ -675,6 +712,11 @@ class ProcurementTransformService:
                     bid_notice_numbers=EXCLUDED.bid_notice_numbers,
                     search_text=EXCLUDED.search_text,
                     technologies=EXCLUDED.technologies,
+                    is_it=EXCLUDED.is_it,
+                    it_category=EXCLUDED.it_category,
+                    it_categories=EXCLUDED.it_categories,
+                    classification_basis=EXCLUDED.classification_basis,
+                    it_classification_version=EXCLUDED.it_classification_version,
                     raw_item=EXCLUDED.raw_item,
                     updated_at=NOW()
                 """
@@ -692,6 +734,11 @@ class ProcurementTransformService:
                 "bid_numbers": _json(parse_bid_notice_numbers(item.get("bidNtceNoList"))),
                 "search_text": search_text,
                 "technologies": _json(technologies),
+                "is_it": it.is_it,
+                "it_category": it.it_category,
+                "it_categories": _json(it.it_categories),
+                "classification_basis": _json(it.classification_basis),
+                "it_classification_version": it.version,
                 "raw_item": _json(item),
             },
         )
@@ -724,19 +771,23 @@ class ProcurementTransformService:
                 item.get("prdctDtlList"),
             )
         )
+        it = classify_it_text(search_text, technologies)
         connection.execute(
             text(
                 """
                 INSERT INTO procurement_graph.prespecs(
                     prespec_key, business_type, order_agency_key, demand_agency_key,
                     title, receipt_date, budget_amount, category_code, category_name, bid_notice_numbers,
-                    search_text, technologies, source_operations, raw_item
+                    search_text, technologies, is_it, it_category, it_categories,
+                    classification_basis, it_classification_version, source_operations, raw_item
                 ) VALUES (
                     :prespec_key, :business_type, :order_key, :demand_key,
                     NULLIF(:title,''), :receipt_date, :budget_amount,
                     NULLIF(:category_code,''), NULLIF(:category_name,''),
                     CAST(:bid_numbers AS JSONB), :search_text,
-                    CAST(:technologies AS JSONB), CAST(:source_operations AS JSONB),
+                    CAST(:technologies AS JSONB), :is_it, NULLIF(:it_category,''),
+                    CAST(:it_categories AS JSONB), CAST(:classification_basis AS JSONB),
+                    :it_classification_version, CAST(:source_operations AS JSONB),
                     CAST(:raw_item AS JSONB)
                 )
                 ON CONFLICT (prespec_key) DO UPDATE SET
@@ -750,6 +801,11 @@ class ProcurementTransformService:
                     bid_notice_numbers=EXCLUDED.bid_notice_numbers,
                     search_text=EXCLUDED.search_text,
                     technologies=EXCLUDED.technologies,
+                    is_it=EXCLUDED.is_it,
+                    it_category=EXCLUDED.it_category,
+                    it_categories=EXCLUDED.it_categories,
+                    classification_basis=EXCLUDED.classification_basis,
+                    it_classification_version=EXCLUDED.it_classification_version,
                     source_operations=CASE
                         WHEN prespecs.source_operations @> EXCLUDED.source_operations
                         THEN prespecs.source_operations
@@ -772,6 +828,11 @@ class ProcurementTransformService:
                 "bid_numbers": _json(parse_bid_notice_numbers(item.get("bidNtceNoList"))),
                 "search_text": search_text,
                 "technologies": _json(technologies),
+                "is_it": it.is_it,
+                "it_category": it.it_category,
+                "it_categories": _json(it.it_categories),
+                "classification_basis": _json(it.classification_basis),
+                "it_classification_version": it.version,
                 "source_operations": _json([operation_name]),
                 "raw_item": _json({**item, "source_operation": operation_name}),
             },

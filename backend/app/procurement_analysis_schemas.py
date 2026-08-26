@@ -24,6 +24,8 @@ class ProcurementAnalysisRequest(BaseModel):
     start_year: int = Field(default=2022, ge=2000, le=2100)
     end_year: int = Field(default=2025, ge=2000, le=2100)
     business_types: list[str] = Field(default_factory=lambda: ["물품", "공사", "용역"])
+    it_only: bool = False
+    it_categories: list[str] = Field(default_factory=list)
     top_k: int = Field(default=10, ge=3, le=30)
     generate_summary: bool = True
     use_gds: bool = True
@@ -36,6 +38,10 @@ class ProcurementAnalysisRequest(BaseModel):
         invalid = set(self.business_types) - allowed
         if invalid:
             raise ValueError(f"지원하지 않는 업무유형입니다: {', '.join(sorted(invalid))}")
+        allowed_it = {"AI", "클라우드", "데이터", "보안", "네트워크", "SW개발", "유지보수", "하드웨어"}
+        invalid_it = set(self.it_categories) - allowed_it
+        if invalid_it:
+            raise ValueError(f"지원하지 않는 IT 분야입니다: {', '.join(sorted(invalid_it))}")
         return self
 
 
@@ -44,6 +50,8 @@ class ProcurementSearchRequest(BaseModel):
     start_year: int = Field(default=2022, ge=2000, le=2100)
     end_year: int = Field(default=2025, ge=2000, le=2100)
     business_types: list[str] = Field(default_factory=lambda: ["물품", "공사", "용역"])
+    it_only: bool = False
+    it_categories: list[str] = Field(default_factory=list)
     top_k: int = Field(default=10, ge=3, le=30)
     use_reranker: bool = True
 
@@ -53,6 +61,9 @@ class ProcurementSearchHit(BaseModel):
     bid_notice_no: str | None = None
     title: str = ""
     business_type: str | None = None
+    is_it: bool = False
+    it_category: str | None = None
+    it_categories: list[str] = Field(default_factory=list)
     notice_date: str | None = None
     agency_name: str | None = None
     vector_score: float = 0.0

@@ -121,6 +121,8 @@ def _render_similar_and_rankings(
                     "사업명": item.get("title"),
                     "기관": item.get("agency_name"),
                     "업무": item.get("business_type"),
+                    "IT 여부": "IT" if item.get("is_it") else "-",
+                    "IT 분야": " · ".join(item.get("it_categories") or []),
                     "Vector": item.get("vector_score"),
                     "키워드": item.get("lexical_score"),
                     "Reranker": item.get("reranker_score"),

@@ -42,6 +42,9 @@ def reciprocal_rank_fusion(
                     "bid_notice_no": row.get("bid_notice_no"),
                     "title": row.get("title") or "",
                     "business_type": row.get("business_type"),
+                    "is_it": bool(row.get("is_it")),
+                    "it_category": row.get("it_category"),
+                    "it_categories": row.get("it_categories") or [],
                     "notice_date": row.get("notice_date"),
                     "agency_name": row.get("agency_name"),
                     "vector_score": 0.0,
@@ -55,6 +58,9 @@ def reciprocal_rank_fusion(
                 "bid_notice_no",
                 "title",
                 "business_type",
+                "is_it",
+                "it_category",
+                "it_categories",
                 "notice_date",
                 "agency_name",
             ):
@@ -121,6 +127,8 @@ class ProcurementHybridSearchService:
         start_year: int,
         end_year: int,
         business_types: list[str],
+        it_only: bool = False,
+        it_categories: list[str] | None = None,
         limit: int,
         use_reranker: bool = True,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -129,6 +137,8 @@ class ProcurementHybridSearchService:
             "start_date": f"{start_year:04d}-01-01",
             "end_date": f"{end_year:04d}-12-31",
             "business_types": business_types,
+            "it_only": it_only,
+            "it_categories": it_categories or [],
             "candidate_limit": candidate_limit,
         }
         vector_rows: list[dict[str, Any]] = []
@@ -149,6 +159,8 @@ class ProcurementHybridSearchService:
                 CALL db.index.vector.queryNodes($index_name, $candidate_limit, $embedding)
                 YIELD node, score
                 WHERE node.business_type IN $business_types
+                  AND (NOT $it_only OR coalesce(node.is_it, false))
+                  AND (size($it_categories) = 0 OR any(category IN coalesce(node.it_categories, []) WHERE category IN $it_categories))
                   AND node.notice_date IS NOT NULL
                   AND left(toString(node.notice_date), 10) >= $start_date
                   AND left(toString(node.notice_date), 10) <= $end_date
@@ -157,6 +169,9 @@ class ProcurementHybridSearchService:
                        node.bid_notice_no AS bid_notice_no,
                        node.title AS title,
                        node.business_type AS business_type,
+                       coalesce(node.is_it, false) AS is_it,
+                       node.it_category AS it_category,
+                       coalesce(node.it_categories, []) AS it_categories,
                        toString(node.notice_date) AS notice_date,
                        head(collect(DISTINCT agency.name)) AS agency_name,
                        score AS score
@@ -181,6 +196,8 @@ class ProcurementHybridSearchService:
                     YIELD node, score
                     WHERE node:BidNotice
                       AND node.business_type IN $business_types
+                      AND (NOT $it_only OR coalesce(node.is_it, false))
+                      AND (size($it_categories) = 0 OR any(category IN coalesce(node.it_categories, []) WHERE category IN $it_categories))
                       AND node.notice_date IS NOT NULL
                       AND left(toString(node.notice_date), 10) >= $start_date
                       AND left(toString(node.notice_date), 10) <= $end_date
@@ -189,6 +206,9 @@ class ProcurementHybridSearchService:
                            node.bid_notice_no AS bid_notice_no,
                            node.title AS title,
                            node.business_type AS business_type,
+                           coalesce(node.is_it, false) AS is_it,
+                           node.it_category AS it_category,
+                           coalesce(node.it_categories, []) AS it_categories,
                            toString(node.notice_date) AS notice_date,
                            head(collect(DISTINCT agency.name)) AS agency_name,
                            score AS score
@@ -248,6 +268,7 @@ class ProcurementHybridSearchService:
                         f"사업명: {hit.get('title') or ''}",
                         f"기관: {hit.get('agency_name') or ''}",
                         f"업무유형: {hit.get('business_type') or ''}",
+                        f"IT분야: {', '.join(hit.get('it_categories') or [])}",
                     ]
                 ),
             }

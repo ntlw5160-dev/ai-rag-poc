@@ -105,11 +105,13 @@ class ProcurementGraphSyncService:
             "CREATE CONSTRAINT supplier_key_unique IF NOT EXISTS FOR (n:Supplier) REQUIRE n.supplier_key IS UNIQUE",
             "CREATE CONSTRAINT category_code_unique IF NOT EXISTS FOR (n:Category) REQUIRE n.category_code IS UNIQUE",
             "CREATE CONSTRAINT technology_key_unique IF NOT EXISTS FOR (n:Technology) REQUIRE n.technology_key IS UNIQUE",
+            "CREATE CONSTRAINT it_domain_name_unique IF NOT EXISTS FOR (n:ITDomain) REQUIRE n.name IS UNIQUE",
             "CREATE CONSTRAINT order_plan_key_unique IF NOT EXISTS FOR (n:OrderPlan) REQUIRE n.order_plan_key IS UNIQUE",
             "CREATE CONSTRAINT prespec_key_unique IF NOT EXISTS FOR (n:Prespec) REQUIRE n.prespec_key IS UNIQUE",
             "CREATE INDEX agency_name_idx IF NOT EXISTS FOR (n:Agency) ON (n.name)",
             "CREATE INDEX supplier_name_idx IF NOT EXISTS FOR (n:Supplier) ON (n.name)",
             "CREATE INDEX bid_notice_date_idx IF NOT EXISTS FOR (n:BidNotice) ON (n.notice_date)",
+            "CREATE INDEX bid_notice_it_idx IF NOT EXISTS FOR (n:BidNotice) ON (n.is_it, n.it_category)",
             """
             CREATE FULLTEXT INDEX bid_notice_fulltext_v1 IF NOT EXISTS
             FOR (n:BidNotice) ON EACH [n.title, n.search_text]
@@ -270,7 +272,8 @@ class ProcurementGraphSyncService:
             SELECT bid_key, bid_notice_no, bid_notice_ord, business_type, title,
                    notice_date, close_date, notice_agency_key, demand_agency_key,
                    category_code, category_name, budget_amount, estimated_price,
-                   search_text, technologies, detail_url
+                   search_text, technologies, is_it, it_category, it_categories,
+                   classification_basis, it_classification_version, detail_url
             FROM procurement_graph.bid_notices
             """
         )
@@ -292,6 +295,11 @@ class ProcurementGraphSyncService:
                 b.budget_amount=row.budget_amount,
                 b.estimated_price=row.estimated_price,
                 b.search_text=row.search_text,
+                b.is_it=row.is_it,
+                b.it_category=row.it_category,
+                b.it_categories=row.it_categories,
+                b.classification_basis=row.classification_basis,
+                b.it_classification_version=row.it_classification_version,
                 b.detail_url=row.detail_url
             """,
             rows,
@@ -327,11 +335,24 @@ class ProcurementGraphSyncService:
             SET t.name=technology
             MERGE (b)-[:REQUIRES_TECH]->(t)
             """,
+            """
+            UNWIND $rows AS row
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            OPTIONAL MATCH (b)-[old:IN_IT_DOMAIN]->(:ITDomain)
+            DELETE old
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (b:BidNotice {bid_key: row.bid_key})
+            UNWIND row.it_categories AS category
+            MERGE (domain:ITDomain {name: category})
+            MERGE (b)-[:IN_IT_DOMAIN]->(domain)
+            """,
         )
         for query in relationship_queries:
             self._run_batches(session, query, rows)
         summary.nodes["BidNotice"] = len(rows)
-        summary.relationships["ISSUED/DEMANDED/IN_CATEGORY/REQUIRES_TECH"] = len(rows)
+        summary.relationships["ISSUED/DEMANDED/IN_CATEGORY/REQUIRES_TECH/IN_IT_DOMAIN"] = len(rows)
         self.progress(f"Neo4j BidNotice: {len(rows)}개")
 
     def _sync_contracts(self, session: Any, summary: GraphSyncSummary) -> None:
@@ -340,7 +361,8 @@ class ProcurementGraphSyncService:
             SELECT contract_key, unified_contract_no, decision_contract_no,
                    bid_notice_no, business_type, title, contract_date, amount,
                    total_amount, contract_agency_key, category_code, category_name,
-                   contract_method, search_text, technologies, detail_url,
+                   contract_method, search_text, technologies, is_it, it_category,
+                   it_categories, classification_basis, it_classification_version, detail_url,
                    source_operations
             FROM procurement_graph.contracts
             """
@@ -367,6 +389,11 @@ class ProcurementGraphSyncService:
                 c.total_amount=row.total_amount,
                 c.contract_method=row.contract_method,
                 c.search_text=row.search_text,
+                c.is_it=row.is_it,
+                c.it_category=row.it_category,
+                c.it_categories=row.it_categories,
+                c.classification_basis=row.classification_basis,
+                c.it_classification_version=row.it_classification_version,
                 c.source_operations=row.source_operations,
                 c.detail_url=row.detail_url
             """,
@@ -410,6 +437,19 @@ class ProcurementGraphSyncService:
             MERGE (t:Technology {technology_key: technology})
             SET t.name=technology
             MERGE (c)-[:USES_TECH]->(t)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (c:Contract {contract_key: row.contract_key})
+            OPTIONAL MATCH (c)-[old:IN_IT_DOMAIN]->(:ITDomain)
+            DELETE old
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (c:Contract {contract_key: row.contract_key})
+            UNWIND row.it_categories AS category
+            MERGE (domain:ITDomain {name: category})
+            MERGE (c)-[:IN_IT_DOMAIN]->(domain)
             """,
         )
         for query in queries:
@@ -542,7 +582,8 @@ class ProcurementGraphSyncService:
             """
             SELECT order_plan_key, business_type, agency_key, title, order_year,
                    order_month, planned_amount, category_code, category_name,
-                   bid_notice_numbers, search_text, technologies
+                   bid_notice_numbers, search_text, technologies, is_it, it_category,
+                   it_categories, classification_basis, it_classification_version
             FROM procurement_graph.order_plans
             """
         )
@@ -560,7 +601,12 @@ class ProcurementGraphSyncService:
                 p.order_year=row.order_year,
                 p.order_month=row.order_month,
                 p.planned_amount=row.planned_amount,
-                p.search_text=row.search_text
+                p.search_text=row.search_text,
+                p.is_it=row.is_it,
+                p.it_category=row.it_category,
+                p.it_categories=row.it_categories,
+                p.classification_basis=row.classification_basis,
+                p.it_classification_version=row.it_classification_version
             """,
             rows,
         )
@@ -588,6 +634,19 @@ class ProcurementGraphSyncService:
             MERGE (t:Technology {technology_key: technology}) SET t.name=technology
             MERGE (p)-[:REQUIRES_TECH]->(t)
             """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:OrderPlan {order_plan_key: row.order_plan_key})
+            OPTIONAL MATCH (p)-[old:IN_IT_DOMAIN]->(:ITDomain)
+            DELETE old
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:OrderPlan {order_plan_key: row.order_plan_key})
+            UNWIND row.it_categories AS category
+            MERGE (domain:ITDomain {name: category})
+            MERGE (p)-[:IN_IT_DOMAIN]->(domain)
+            """,
         )
         for query in queries:
             self._run_batches(session, query, rows)
@@ -599,7 +658,9 @@ class ProcurementGraphSyncService:
             """
             SELECT prespec_key, business_type, order_agency_key, demand_agency_key,
                    title, receipt_date, budget_amount, category_code, category_name,
-                   bid_notice_numbers, search_text, technologies, source_operations
+                   bid_notice_numbers, search_text, technologies, is_it, it_category,
+                   it_categories, classification_basis, it_classification_version,
+                   source_operations
             FROM procurement_graph.prespecs
             """
         )
@@ -613,7 +674,12 @@ class ProcurementGraphSyncService:
                 p.receipt_date=row.receipt_date,
                 p.budget_amount=row.budget_amount,
                 p.source_operations=row.source_operations,
-                p.search_text=row.search_text
+                p.search_text=row.search_text,
+                p.is_it=row.is_it,
+                p.it_category=row.it_category,
+                p.it_categories=row.it_categories,
+                p.classification_basis=row.classification_basis,
+                p.it_classification_version=row.it_classification_version
             """,
             rows,
         )
@@ -647,6 +713,19 @@ class ProcurementGraphSyncService:
             UNWIND row.technologies AS technology
             MERGE (t:Technology {technology_key: technology}) SET t.name=technology
             MERGE (p)-[:REQUIRES_TECH]->(t)
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            OPTIONAL MATCH (p)-[old:IN_IT_DOMAIN]->(:ITDomain)
+            DELETE old
+            """,
+            """
+            UNWIND $rows AS row
+            MATCH (p:Prespec {prespec_key: row.prespec_key})
+            UNWIND row.it_categories AS category
+            MERGE (domain:ITDomain {name: category})
+            MERGE (p)-[:IN_IT_DOMAIN]->(domain)
             """,
         )
         for query in queries:

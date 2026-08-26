@@ -46,6 +46,8 @@ def hybrid_search(payload: ProcurementSearchRequest, _: CurrentUser):
                 start_year=payload.start_year,
                 end_year=payload.end_year,
                 business_types=payload.business_types,
+                it_only=payload.it_only,
+                it_categories=payload.it_categories,
                 limit=payload.top_k,
                 use_reranker=payload.use_reranker,
             )

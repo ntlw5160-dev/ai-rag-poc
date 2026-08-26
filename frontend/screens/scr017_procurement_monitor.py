@@ -47,11 +47,13 @@ for title, key in [("나라장터 원본 수집", "collection"), ("상세정보 
 st.markdown("### Neo4j 데이터")
 counts = neo4j.get("counts") or {}
 if counts:
-    columns = st.columns(4)
+    columns = st.columns(6)
     columns[0].metric("노드", counts.get("nodes", 0))
     columns[1].metric("관계", counts.get("relationships", 0))
     columns[2].metric("입찰공고", counts.get("bid_notices", 0))
     columns[3].metric("임베딩 완료", counts.get("embedded", 0))
+    columns[4].metric("IT 공고", counts.get("it_bid_notices", 0))
+    columns[5].metric("IT 세부분야", counts.get("it_domains", 0))
 if neo4j.get("error"):
     st.error(neo4j["error"])
 

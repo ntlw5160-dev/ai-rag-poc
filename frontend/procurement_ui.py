@@ -14,6 +14,7 @@ NODE_COLORS = {
     "Technology": "#d779c9",
     "Region": "#75a971",
     "BusinessType": "#4f8fc0",
+    "ITDomain": "#7359ad",
 }
 NODE_LABELS = {
     "Agency": "기관",
@@ -21,12 +22,13 @@ NODE_LABELS = {
     "Contract": "계약",
     "Supplier": "업체",
     "BusinessType": "업무구분",
+    "ITDomain": "IT 분야",
     "Category": "세부분야",
     "Technology": "기술",
     "Region": "지역",
 }
-LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "Technology", "Region", "Category"]
-LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "Category": 0, "Technology": 4, "Region": 4}
+LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "ITDomain", "Technology", "Region", "Category"]
+LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "ITDomain": 8, "Category": 0, "Technology": 4, "Region": 4}
 
 
 def _visible_graph(

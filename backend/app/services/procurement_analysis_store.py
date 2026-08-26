@@ -130,8 +130,8 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         [[item.get("source_id"), item.get("title"), item.get("description"), item.get("score")] for item in evidence],
     )
     similar_table = table(
-        ["공고번호", "사업명", "기관", "업무", "종합 유사도"],
-        [[item.get("bid_notice_no"), item.get("title"), item.get("agency_name"), item.get("business_type"), item.get("final_score")] for item in similar],
+        ["공고번호", "사업명", "기관", "업무", "IT 분야", "종합 유사도"],
+        [[item.get("bid_notice_no"), item.get("title"), item.get("agency_name"), item.get("business_type"), " · ".join(item.get("it_categories") or []), item.get("final_score")] for item in similar],
     )
     business_type_sections = "".join(
         f"<h3>{escape(business_type)} 경쟁업체</h3>{ranking_html(section.get('rankings') or [])}"
@@ -139,9 +139,9 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         f"{other_agency_html((section.get('metrics') or {}).get('other_agency_business') or [])}"
         f"<h3>{escape(business_type)} 유사사업</h3>"
         + table(
-            ["공고번호", "사업명", "기관", "종합 유사도"],
+            ["공고번호", "사업명", "기관", "IT 분야", "종합 유사도"],
             [
-                [item.get("bid_notice_no"), item.get("title"), item.get("agency_name"), item.get("final_score")]
+                [item.get("bid_notice_no"), item.get("title"), item.get("agency_name"), " · ".join(item.get("it_categories") or []), item.get("final_score")]
                 for item in (section.get("similar_bids") or [])
             ],
         )

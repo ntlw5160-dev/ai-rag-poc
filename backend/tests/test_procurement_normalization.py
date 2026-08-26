@@ -12,9 +12,22 @@ from app.services.procurement_normalization import (
     split_contract_bid_notice_number,
     supplier_identity,
 )
+from app.services.procurement_it_classification import classify_it_text
 
 
 class ProcurementNormalizationTests(unittest.TestCase):
+    def test_classifies_it_as_independent_domain(self) -> None:
+        result = classify_it_text("AI 기반 클라우드 통합유지보수 사업")
+        self.assertTrue(result.is_it)
+        self.assertEqual(result.it_category, "AI")
+        self.assertEqual(result.it_categories, ["AI", "클라우드", "유지보수"])
+        self.assertTrue(any(value.startswith("클라우드:") for value in result.classification_basis))
+
+    def test_does_not_classify_general_service_as_it(self) -> None:
+        result = classify_it_text("청사 환경미화 및 시설관리 용역")
+        self.assertFalse(result.is_it)
+        self.assertIsNone(result.it_category)
+
     def test_extracts_nested_response_items(self) -> None:
         payload = {"response": {"body": {"items": {"item": [{"id": 1}, {"id": 2}]}}}}
         self.assertEqual(extract_response_items(payload), [{"id": 1}, {"id": 2}])

@@ -17,7 +17,7 @@ hero(
     "자유롭게 질문하면 유사사업 검색, 관계분석, GDS와 Reranker 결과를 종합해 답변합니다.",
 )
 
-st.caption("분석 데이터 범위 · 2022~2025년 · 물품·공사·용역")
+st.caption("분석 데이터 범위 · 2022~2025년 · 물품·공사·용역 · IT 분야 독립 분류")
 
 with st.form("procurement_question_form", clear_on_submit=False):
     question = st.text_area(
@@ -30,6 +30,23 @@ with st.form("procurement_question_form", clear_on_submit=False):
             "반복 수주업체를 분석하고, 해당 업체가 다른 기관에서 수행한 관련 사업도 보여줘."
         ),
     )
+    with st.expander("분석 범위 설정"):
+        business_types = st.multiselect(
+            "업무구분",
+            ["용역", "물품", "공사"],
+            default=["용역", "물품", "공사"],
+            help="나라장터 원래 업무구분입니다.",
+        )
+        it_only = st.checkbox(
+            "IT 사업만 분석",
+            value=False,
+            help="업무구분과 별개로 IT로 판정된 사업만 조회합니다.",
+        )
+        it_categories = st.multiselect(
+            "IT 세부분야",
+            ["AI", "클라우드", "데이터", "보안", "네트워크", "SW개발", "유지보수", "하드웨어"],
+            help="선택하지 않으면 IT 세부분야를 제한하지 않습니다.",
+        )
     submitted = st.form_submit_button(
         "분석 실행",
         type="primary",
@@ -41,6 +58,9 @@ if submitted:
     if len(normalized_question) < 2:
         st.warning("분석할 질문을 입력하세요.")
         st.stop()
+    if not business_types:
+        st.warning("업무구분을 하나 이상 선택하세요.")
+        st.stop()
 
     started_at = time.perf_counter()
     try:
@@ -51,7 +71,9 @@ if submitted:
                     "question_type": "auto",
                     "start_year": 2022,
                     "end_year": 2025,
-                    "business_types": ["물품", "공사", "용역"],
+                    "business_types": business_types,
+                    "it_only": it_only or bool(it_categories),
+                    "it_categories": it_categories,
                     "top_k": 10,
                     "generate_summary": True,
                     "use_gds": True,
