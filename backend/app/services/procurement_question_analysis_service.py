@@ -1,0 +1,754 @@
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+import json
+from typing import Any
+
+from app.config import settings
+from app.procurement_analysis_schemas import (
+    ProcurementAnalysisRequest,
+    ProcurementAnalysisResponse,
+    ProcurementQuestionType,
+)
+from app.services.procurement_gds_service import ProcurementGdsError, ProcurementGdsService
+from app.services.procurement_graph_client import ProcurementGraphClient, ProcurementGraphError
+from app.services.procurement_hybrid_search_service import ProcurementHybridSearchService
+
+
+class ProcurementAnalysisError(RuntimeError):
+    pass
+
+
+QUESTION_TYPE_INFO = [
+    {
+        "code": ProcurementQuestionType.AGENCY_RELATIONSHIP,
+        "name": "기관 중심 사업관계",
+        "description": "기관의 발주 분야, 반복 수주업체와 타 기관 수행 관계를 분석합니다.",
+        "required_filters": ["agency_name"],
+    },
+    {
+        "code": ProcurementQuestionType.SUPPLIER_EXPANSION,
+        "name": "업체 사업영역 확장",
+        "description": "업체의 기관·분야·기술 변화와 신규 거래기관을 분석합니다.",
+        "required_filters": ["supplier_name"],
+    },
+    {
+        "code": ProcurementQuestionType.COMPETITION_LANDSCAPE,
+        "name": "특정 사업 경쟁구도",
+        "description": "유사사업의 참여·수주 빈도로 경쟁 가능성이 높은 업체를 분석합니다.",
+        "required_filters": [],
+    },
+    {
+        "code": ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+        "name": "유지보수 경쟁·협력",
+        "description": "현재 유지보수 사업자와 우리 회사의 경쟁·협력 관계를 분석합니다.",
+        "required_filters": ["agency_name"],
+    },
+    {
+        "code": ProcurementQuestionType.MARKET_ECOSYSTEM,
+        "name": "신규사업 시장 생태계",
+        "description": "유사사업에서 기관·업체·기술로 이어지는 전체 관계망을 분석합니다.",
+        "required_filters": [],
+    },
+]
+
+
+def classify_question(
+    question: str,
+    requested_type: ProcurementQuestionType,
+) -> ProcurementQuestionType:
+    if requested_type != ProcurementQuestionType.AUTO:
+        return requested_type
+    text = (question or "").replace(" ", "")
+    rules = (
+        (ProcurementQuestionType.MAINTENANCE_RELATIONSHIP, ("유지보수", "통합유지", "운영사업자")),
+        (ProcurementQuestionType.MARKET_ECOSYSTEM, ("생태계", "전체관계", "연결돼", "연결되어")),
+        (ProcurementQuestionType.COMPETITION_LANDSCAPE, ("경쟁구도", "경쟁가능", "유사사업", "비슷한사업")),
+        (ProcurementQuestionType.SUPPLIER_EXPANSION, ("사업영역", "사업을넓", "확장", "새롭게거래")),
+        (ProcurementQuestionType.AGENCY_RELATIONSHIP, ("기관중심", "주로발주", "반복해서수주")),
+    )
+    for question_type, keywords in rules:
+        if any(keyword in text for keyword in keywords):
+            return question_type
+    return ProcurementQuestionType.COMPETITION_LANDSCAPE
+
+
+def _node_id(label: str, key: Any) -> str:
+    return f"{label}:{key}"
+
+
+class ResultBuilder:
+    def __init__(self):
+        self.nodes: dict[str, dict[str, Any]] = {}
+        self.edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self.evidence: list[dict[str, Any]] = []
+        self.rankings: list[dict[str, Any]] = []
+        self.metrics: dict[str, Any] = {}
+
+    def node(self, label: str, key: Any, name: str | None, **properties: Any) -> str | None:
+        if key in (None, ""):
+            return None
+        node_id = _node_id(label, key)
+        self.nodes[node_id] = {
+            "id": node_id,
+            "label": label,
+            "name": name or str(key),
+            "properties": {key: value for key, value in properties.items() if value is not None},
+        }
+        return node_id
+
+    def edge(
+        self,
+        source: str | None,
+        target: str | None,
+        relationship: str,
+        **properties: Any,
+    ) -> None:
+        if not source or not target:
+            return
+        key = (source, target, relationship)
+        self.edges[key] = {
+            "source": source,
+            "target": target,
+            "relationship": relationship,
+            "properties": {key: value for key, value in properties.items() if value is not None},
+        }
+
+    def evidence_item(
+        self,
+        source_type: str,
+        source_id: Any,
+        title: str | None,
+        description: str = "",
+        score: float | None = None,
+        **properties: Any,
+    ) -> None:
+        if source_id in (None, "") or len(self.evidence) >= 50:
+            return
+        self.evidence.append(
+            {
+                "source_type": source_type,
+                "source_id": str(source_id),
+                "title": title or str(source_id),
+                "description": description,
+                "score": score,
+                "properties": {key: value for key, value in properties.items() if value is not None},
+            }
+        )
+
+    def ranking(self, items: list[tuple[str, str, float, dict[str, Any]]]) -> None:
+        self.rankings = [
+            {
+                "rank": rank,
+                "key": key,
+                "name": name,
+                "score": round(float(score), 6),
+                "metrics": metrics,
+            }
+            for rank, (key, name, score, metrics) in enumerate(items, start=1)
+        ]
+
+
+class ProcurementQuestionAnalysisService:
+    def __init__(self, graph: ProcurementGraphClient):
+        self.graph = graph
+        self.search_service = ProcurementHybridSearchService(graph)
+        self.gds_service = ProcurementGdsService(graph)
+
+    def analyze(self, request: ProcurementAnalysisRequest) -> ProcurementAnalysisResponse:
+        question_type = classify_question(request.question, request.question_type)
+        agency_name = request.agency_name or settings.procurement_target_agency_name
+        supplier_name = request.supplier_name or self._default_supplier_name()
+        warnings: list[str] = []
+        similar_bids: list[dict[str, Any]] = []
+        search_metadata: dict[str, Any] = {}
+
+        try:
+            similar_bids, search_metadata = self.search_service.search(
+                request.question,
+                start_year=request.start_year,
+                end_year=request.end_year,
+                business_types=request.business_types,
+                limit=request.top_k,
+                use_reranker=True,
+            )
+            warnings.extend(search_metadata.get("warnings") or [])
+        except Exception as exc:
+            warnings.append(f"유사사업 검색 제외: {exc}")
+
+        builder = ResultBuilder()
+        try:
+            if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
+                self._agency_relationship(builder, request, agency_name)
+            elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
+                self._supplier_expansion(builder, request, supplier_name)
+            elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
+                self._maintenance_relationship(builder, request, agency_name)
+            else:
+                self._similar_business_network(builder, request, similar_bids)
+        except ProcurementGraphError as exc:
+            raise ProcurementAnalysisError(f"관계분석 쿼리 실패: {exc}") from exc
+
+        if request.use_gds and question_type in {
+            ProcurementQuestionType.COMPETITION_LANDSCAPE,
+            ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+            ProcurementQuestionType.MARKET_ECOSYSTEM,
+        }:
+            try:
+                gds_rows = self.gds_service.supplier_centrality(
+                    relationship_type="COMPETED_WITH",
+                    limit=request.top_k,
+                )
+                builder.metrics["gds_competition_centrality"] = gds_rows
+            except ProcurementGdsError as exc:
+                warnings.append(f"GDS 경쟁 중심성 제외: {exc}")
+            if question_type in {
+                ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+                ProcurementQuestionType.MARKET_ECOSYSTEM,
+            }:
+                try:
+                    cooperation_rows = self.gds_service.supplier_centrality(
+                        relationship_type="COOPERATED_WITH",
+                        limit=request.top_k,
+                    )
+                    builder.metrics["gds_cooperation_centrality"] = cooperation_rows
+                except ProcurementGdsError as exc:
+                    warnings.append(f"GDS 협력 중심성 제외: {exc}")
+
+        filters = {
+            "agency_name": agency_name if question_type in {
+                ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+            } else request.agency_name,
+            "supplier_name": supplier_name if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION else request.supplier_name,
+            "start_year": request.start_year,
+            "end_year": request.end_year,
+            "business_types": request.business_types,
+        }
+        answer = self._fallback_answer(question_type, builder)
+        if request.generate_summary:
+            try:
+                answer = self._generate_answer(
+                    request.question,
+                    question_type,
+                    filters,
+                    builder,
+                    similar_bids,
+                )
+            except RuntimeError as exc:
+                warnings.append(f"자연어 요약 제외: {exc}")
+
+        return ProcurementAnalysisResponse(
+            question=request.question,
+            question_type=question_type,
+            answer=answer,
+            generated_at=datetime.now(timezone.utc),
+            filters=filters,
+            metrics=builder.metrics,
+            rankings=builder.rankings,
+            evidence=builder.evidence,
+            graph_nodes=list(builder.nodes.values()),
+            graph_edges=list(builder.edges.values()),
+            similar_bids=similar_bids,
+            search_metadata=search_metadata,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def _default_supplier_name() -> str:
+        names = [name.strip() for name in settings.procurement_tracked_supplier_names.split(",")]
+        return names[0] if names else "굿모닝아이텍(주)"
+
+    @staticmethod
+    def _base_params(request: ProcurementAnalysisRequest) -> dict[str, Any]:
+        return {
+            "start_date": f"{request.start_year:04d}-01-01",
+            "end_date": f"{request.end_year:04d}-12-31",
+            "business_types": request.business_types,
+            "row_limit": max(100, request.top_k * 10),
+        }
+
+    def _agency_relationship(
+        self,
+        builder: ResultBuilder,
+        request: ProcurementAnalysisRequest,
+        agency_name: str,
+    ) -> None:
+        rows = self.graph.run(
+            """
+            MATCH (agency:Agency)
+            WHERE toLower(agency.name) CONTAINS toLower($agency_name)
+               OR toLower(coalesce(agency.normalized_name, '')) CONTAINS toLower($agency_name)
+               OR agency.source_code = $agency_name
+            WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
+            MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
+            WHERE bid.business_type IN $business_types
+              AND bid.notice_date IS NOT NULL
+              AND date(bid.notice_date) >= date($start_date)
+              AND date(bid.notice_date) <= date($end_date)
+            OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
+            OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
+            RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
+                   bid.bid_key AS bid_key, bid.bid_notice_no AS bid_notice_no,
+                   bid.title AS bid_title, bid.business_type AS business_type,
+                   toString(bid.notice_date) AS notice_date,
+                   collect(DISTINCT category.name) AS categories,
+                   collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers
+            ORDER BY bid.notice_date DESC
+            LIMIT $row_limit
+            """,
+            {**self._base_params(request), "agency_name": agency_name},
+        )
+        supplier_counts: Counter[tuple[str, str]] = Counter()
+        category_counts: Counter[str] = Counter()
+        agency_key = None
+        for row in rows:
+            agency_key = row.get("agency_key")
+            agency_node = builder.node("Agency", agency_key, row.get("agency_name"))
+            bid_node = builder.node(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                notice_date=row.get("notice_date"),
+                business_type=row.get("business_type"),
+            )
+            builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+            categories = [value for value in (row.get("categories") or []) if value]
+            for category in categories:
+                category_counts[category] += 1
+                category_node = builder.node("Category", category, category)
+                builder.edge(bid_node, category_node, "IN_CATEGORY")
+            for supplier in row.get("suppliers") or []:
+                if not supplier or not supplier.get("key"):
+                    continue
+                key = (supplier["key"], supplier.get("name") or supplier["key"])
+                supplier_counts[key] += 1
+                supplier_node = builder.node("Supplier", key[0], key[1])
+                builder.edge(bid_node, supplier_node, "AWARDED_TO")
+            builder.evidence_item(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                f"{row.get('notice_date') or '-'} · {row.get('business_type') or '-'}",
+                bid_notice_no=row.get("bid_notice_no"),
+                categories=categories,
+            )
+        ranked = [
+            (key, name, count, {"award_count": count})
+            for (key, name), count in supplier_counts.most_common(request.top_k)
+        ]
+        builder.ranking(ranked)
+        builder.metrics.update(
+            {
+                "agency_key": agency_key,
+                "bid_count": len(rows),
+                "top_categories": [
+                    {"name": name, "count": count}
+                    for name, count in category_counts.most_common(request.top_k)
+                ],
+                "repeat_award_suppliers": sum(1 for count in supplier_counts.values() if count > 1),
+            }
+        )
+        if supplier_counts:
+            other_rows = self.graph.run(
+                """
+                UNWIND $supplier_keys AS supplier_key
+                MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
+                MATCH (other:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
+                WHERE other.agency_code <> $agency_key
+                  AND contract.contract_date IS NOT NULL
+                  AND contract.contract_date >= date($start_date)
+                  AND contract.contract_date <= date($end_date)
+                RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
+                       other.agency_code AS agency_key, other.name AS agency_name,
+                       count(DISTINCT contract) AS contract_count,
+                       collect(DISTINCT contract.title)[0..5] AS contract_titles
+                ORDER BY contract_count DESC
+                LIMIT 30
+                """,
+                {
+                    **self._base_params(request),
+                    "supplier_keys": [key for key, _ in supplier_counts],
+                    "agency_key": agency_key,
+                },
+            )
+            builder.metrics["other_agency_business"] = other_rows
+
+    def _supplier_expansion(
+        self,
+        builder: ResultBuilder,
+        request: ProcurementAnalysisRequest,
+        supplier_name: str,
+    ) -> None:
+        rows = self.graph.run(
+            """
+            MATCH (supplier:Supplier)
+            WHERE toLower(supplier.name) CONTAINS toLower($supplier_name)
+               OR toLower(coalesce(supplier.normalized_name, '')) CONTAINS toLower($supplier_name)
+               OR supplier.business_no = replace($supplier_name, '-', '')
+            WITH supplier ORDER BY CASE WHEN supplier.name = $supplier_name THEN 0 ELSE 1 END LIMIT 1
+            MATCH (contract:Contract)-[:AWARDED_TO]->(supplier)
+            WHERE contract.business_type IN $business_types
+              AND contract.contract_date IS NOT NULL
+              AND contract.contract_date >= date($start_date)
+              AND contract.contract_date <= date($end_date)
+            OPTIONAL MATCH (agency:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
+            OPTIONAL MATCH (contract)-[:IN_CATEGORY]->(category:Category)
+            OPTIONAL MATCH (contract)-[:USES_TECH]->(technology:Technology)
+            RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
+                   contract.contract_key AS contract_key, contract.title AS contract_title,
+                   toString(contract.contract_date) AS contract_date,
+                   contract.amount AS amount,
+                   collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
+                   collect(DISTINCT category.name) AS categories,
+                   collect(DISTINCT technology.name) AS technologies
+            ORDER BY contract.contract_date
+            LIMIT $row_limit
+            """,
+            {**self._base_params(request), "supplier_name": supplier_name},
+        )
+        agency_years: dict[str, set[int]] = defaultdict(set)
+        category_years: dict[str, set[int]] = defaultdict(set)
+        technology_years: dict[str, set[int]] = defaultdict(set)
+        supplier_key = None
+        for row in rows:
+            supplier_key = row.get("supplier_key")
+            year = int(str(row.get("contract_date") or "0000")[:4] or 0)
+            supplier_node = builder.node("Supplier", supplier_key, row.get("supplier_name"))
+            contract_node = builder.node(
+                "Contract",
+                row.get("contract_key"),
+                row.get("contract_title"),
+                contract_date=row.get("contract_date"),
+                amount=row.get("amount"),
+            )
+            builder.edge(contract_node, supplier_node, "AWARDED_TO")
+            agencies = [item for item in (row.get("agencies") or []) if item and item.get("key")]
+            for agency in agencies:
+                agency_years[agency.get("name") or agency["key"]].add(year)
+                agency_node = builder.node("Agency", agency["key"], agency.get("name"))
+                builder.edge(agency_node, contract_node, "SIGNED_OR_DEMANDED")
+            for category in filter(None, row.get("categories") or []):
+                category_years[category].add(year)
+                category_node = builder.node("Category", category, category)
+                builder.edge(contract_node, category_node, "IN_CATEGORY")
+            for technology in filter(None, row.get("technologies") or []):
+                technology_years[technology].add(year)
+                technology_node = builder.node("Technology", technology, technology)
+                builder.edge(contract_node, technology_node, "USES_TECH")
+            builder.evidence_item(
+                "Contract",
+                row.get("contract_key"),
+                row.get("contract_title"),
+                f"{row.get('contract_date') or '-'} · {', '.join(a.get('name') or '' for a in agencies)}",
+                amount=row.get("amount"),
+                categories=row.get("categories") or [],
+                technologies=row.get("technologies") or [],
+            )
+        recent_cutoff = max(request.start_year, request.end_year - 1)
+        new_agencies = sorted(name for name, years in agency_years.items() if min(years) >= recent_cutoff)
+        new_categories = sorted(name for name, years in category_years.items() if min(years) >= recent_cutoff)
+        new_technologies = sorted(name for name, years in technology_years.items() if min(years) >= recent_cutoff)
+        ranking_rows = sorted(
+            (
+                (name, name, len(years), {"active_years": sorted(years)})
+                for name, years in agency_years.items()
+            ),
+            key=lambda item: (item[2], item[1]),
+            reverse=True,
+        )[: request.top_k]
+        builder.ranking(ranking_rows)
+        builder.metrics.update(
+            {
+                "supplier_key": supplier_key,
+                "contract_count": len(rows),
+                "new_agencies": new_agencies,
+                "new_categories": new_categories,
+                "new_technologies": new_technologies,
+                "category_timeline": {name: sorted(years) for name, years in category_years.items()},
+                "technology_timeline": {name: sorted(years) for name, years in technology_years.items()},
+            }
+        )
+
+    def _similar_business_network(
+        self,
+        builder: ResultBuilder,
+        request: ProcurementAnalysisRequest,
+        similar_bids: list[dict[str, Any]],
+    ) -> None:
+        bid_keys = [item["bid_key"] for item in similar_bids]
+        if not bid_keys:
+            builder.metrics.update({"similar_bid_count": 0, "supplier_count": 0})
+            return
+        rows = self.graph.run(
+            """
+            UNWIND $bid_keys AS bid_key
+            MATCH (bid:BidNotice {bid_key: bid_key})
+            OPTIONAL MATCH (agency:Agency)-[:ISSUED|DEMANDED]->(bid)
+            OPTIONAL MATCH (supplier:Supplier)-[participation:PARTICIPATED_IN]->(bid)
+            OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
+            OPTIONAL MATCH (bid)-[:REQUIRES_TECH]->(technology:Technology)
+            RETURN bid.bid_key AS bid_key, bid.title AS bid_title,
+                   collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies,
+                   collect(DISTINCT {
+                       key: supplier.supplier_key, name: supplier.name,
+                       winner: coalesce(participation.is_winner, false)
+                   }) AS suppliers,
+                   collect(DISTINCT category.name) AS categories,
+                   collect(DISTINCT technology.name) AS technologies
+            """,
+            {"bid_keys": bid_keys},
+        )
+        participation_counts: Counter[tuple[str, str]] = Counter()
+        win_counts: Counter[tuple[str, str]] = Counter()
+        for row in rows:
+            bid_node = builder.node("BidNotice", row.get("bid_key"), row.get("bid_title"))
+            for agency in row.get("agencies") or []:
+                if not agency or not agency.get("key"):
+                    continue
+                agency_node = builder.node("Agency", agency["key"], agency.get("name"))
+                builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+            for supplier in row.get("suppliers") or []:
+                if not supplier or not supplier.get("key"):
+                    continue
+                key = (supplier["key"], supplier.get("name") or supplier["key"])
+                participation_counts[key] += 1
+                if supplier.get("winner"):
+                    win_counts[key] += 1
+                supplier_node = builder.node("Supplier", key[0], key[1])
+                builder.edge(
+                    supplier_node,
+                    bid_node,
+                    "PARTICIPATED_IN",
+                    is_winner=bool(supplier.get("winner")),
+                )
+            for category in filter(None, row.get("categories") or []):
+                category_node = builder.node("Category", category, category)
+                builder.edge(bid_node, category_node, "IN_CATEGORY")
+            for technology in filter(None, row.get("technologies") or []):
+                technology_node = builder.node("Technology", technology, technology)
+                builder.edge(bid_node, technology_node, "REQUIRES_TECH")
+            hit = next((item for item in similar_bids if item["bid_key"] == row.get("bid_key")), None)
+            builder.evidence_item(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                "유사사업 검색 및 참여업체 관계 근거",
+                score=(hit or {}).get("final_score"),
+                categories=row.get("categories") or [],
+                technologies=row.get("technologies") or [],
+            )
+        ranking_rows = []
+        for (key, name), count in participation_counts.items():
+            wins = win_counts[(key, name)]
+            ranking_rows.append(
+                (key, name, count + wins * 2, {"participation_count": count, "win_count": wins})
+            )
+        ranking_rows.sort(key=lambda item: (item[2], item[3]["win_count"]), reverse=True)
+        builder.ranking(ranking_rows[: request.top_k])
+        builder.metrics.update(
+            {
+                "similar_bid_count": len(rows),
+                "supplier_count": len(participation_counts),
+                "winner_count": len(win_counts),
+            }
+        )
+
+    def _maintenance_relationship(
+        self,
+        builder: ResultBuilder,
+        request: ProcurementAnalysisRequest,
+        agency_name: str,
+    ) -> None:
+        rows = self.graph.run(
+            """
+            MATCH (agency:Agency)
+            WHERE toLower(agency.name) CONTAINS toLower($agency_name)
+               OR agency.source_code = $agency_name
+            WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
+            MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
+            WHERE bid.business_type IN $business_types
+              AND bid.notice_date IS NOT NULL
+              AND date(bid.notice_date) >= date($start_date)
+              AND date(bid.notice_date) <= date($end_date)
+              AND (bid.title CONTAINS '유지보수' OR bid.title CONTAINS '통합유지'
+                   OR bid.title CONTAINS '운영관리' OR bid.title CONTAINS '운영 및 유지')
+            OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
+            OPTIONAL MATCH (participant:Supplier)-[participation:PARTICIPATED_IN]->(bid)
+            RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
+                   bid.bid_key AS bid_key, bid.title AS bid_title,
+                   toString(bid.notice_date) AS notice_date,
+                   collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS winners,
+                   collect(DISTINCT {key: participant.supplier_key, name: participant.name}) AS participants
+            ORDER BY bid.notice_date DESC
+            LIMIT $row_limit
+            """,
+            {**self._base_params(request), "agency_name": agency_name},
+        )
+        wins: Counter[tuple[str, str]] = Counter()
+        participations: Counter[tuple[str, str]] = Counter()
+        for row in rows:
+            agency_node = builder.node("Agency", row.get("agency_key"), row.get("agency_name"))
+            bid_node = builder.node(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                notice_date=row.get("notice_date"),
+            )
+            builder.edge(agency_node, bid_node, "MAINTENANCE_PROJECT")
+            for winner in row.get("winners") or []:
+                if winner and winner.get("key"):
+                    key = (winner["key"], winner.get("name") or winner["key"])
+                    wins[key] += 1
+                    supplier_node = builder.node("Supplier", key[0], key[1])
+                    builder.edge(bid_node, supplier_node, "AWARDED_TO")
+            for participant in row.get("participants") or []:
+                if participant and participant.get("key"):
+                    key = (participant["key"], participant.get("name") or participant["key"])
+                    participations[key] += 1
+            builder.evidence_item(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                f"{row.get('notice_date') or '-'} · 유지보수 관계 근거",
+                winners=[item.get("name") for item in row.get("winners") or [] if item],
+            )
+        ranking_rows = [
+            (
+                key,
+                name,
+                count * 3 + participations[(key, name)],
+                {"win_count": count, "participation_count": participations[(key, name)]},
+            )
+            for (key, name), count in wins.items()
+        ]
+        ranking_rows.sort(key=lambda item: item[2], reverse=True)
+        builder.ranking(ranking_rows[: request.top_k])
+        incumbent_keys = [supplier[0] for supplier, _ in wins.most_common(request.top_k)]
+        agency_key = rows[0].get("agency_key") if rows else None
+        if incumbent_keys:
+            new_build_rows = self.graph.run(
+                """
+                UNWIND $supplier_keys AS supplier_key
+                MATCH (supplier:Supplier {supplier_key: supplier_key})
+                MATCH (agency:Agency {agency_code: $agency_key})-[:ISSUED|DEMANDED]->(bid:BidNotice)
+                WHERE bid.business_type IN $business_types
+                  AND bid.notice_date IS NOT NULL
+                  AND date(bid.notice_date) >= date($start_date)
+                  AND date(bid.notice_date) <= date($end_date)
+                  AND NOT (bid.title CONTAINS '유지보수' OR bid.title CONTAINS '통합유지'
+                           OR bid.title CONTAINS '운영관리' OR bid.title CONTAINS '운영 및 유지')
+                OPTIONAL MATCH (supplier)-[participation:PARTICIPATED_IN]->(bid)
+                OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier)
+                WITH supplier, bid, participation, contract
+                WHERE participation IS NOT NULL OR contract IS NOT NULL
+                RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
+                       count(DISTINCT bid) AS new_build_participation_count,
+                       count(DISTINCT contract) AS new_build_win_count
+                ORDER BY new_build_win_count DESC, new_build_participation_count DESC
+                """,
+                {
+                    **self._base_params(request),
+                    "supplier_keys": incumbent_keys,
+                    "agency_key": agency_key,
+                },
+            )
+            relations = self.graph.run(
+                """
+                MATCH (ours:Supplier)
+                WHERE ours.business_no = $our_business_no
+                   OR toLower(ours.name) CONTAINS toLower($our_company_name)
+                UNWIND $supplier_keys AS supplier_key
+                MATCH (other:Supplier {supplier_key: supplier_key})
+                OPTIONAL MATCH (ours)-[competition:COMPETED_WITH]-(other)
+                OPTIONAL MATCH (ours)-[cooperation:COOPERATED_WITH]-(other)
+                RETURN other.supplier_key AS supplier_key, other.name AS supplier_name,
+                       coalesce(competition.competition_count, 0) AS competition_count,
+                       coalesce(cooperation.cooperation_count, 0) AS cooperation_count
+                """,
+                {
+                    "our_business_no": settings.procurement_our_company_bizno,
+                    "our_company_name": self._default_supplier_name(),
+                    "supplier_keys": incumbent_keys,
+                },
+            )
+            builder.metrics["incumbent_new_build_activity"] = new_build_rows
+            builder.metrics["our_company_relationships"] = relations
+            our_node = builder.node(
+                "Supplier",
+                settings.procurement_our_company_bizno,
+                self._default_supplier_name(),
+            )
+            for relation in relations:
+                supplier_node = builder.node(
+                    "Supplier",
+                    relation.get("supplier_key"),
+                    relation.get("supplier_name"),
+                )
+                if relation.get("competition_count"):
+                    builder.edge(
+                        our_node,
+                        supplier_node,
+                        "COMPETED_WITH",
+                        count=relation.get("competition_count"),
+                    )
+                if relation.get("cooperation_count"):
+                    builder.edge(
+                        our_node,
+                        supplier_node,
+                        "COOPERATED_WITH",
+                        count=relation.get("cooperation_count"),
+                    )
+        builder.metrics.update(
+            {
+                "maintenance_bid_count": len(rows),
+                "incumbent_supplier_count": len(wins),
+            }
+        )
+
+    @staticmethod
+    def _fallback_answer(
+        question_type: ProcurementQuestionType,
+        builder: ResultBuilder,
+    ) -> str:
+        label = next(
+            (item["name"] for item in QUESTION_TYPE_INFO if item["code"] == question_type),
+            "공공조달 관계분석",
+        )
+        if not builder.evidence:
+            return f"{label} 조건에 해당하는 근거 데이터를 찾지 못했습니다. 기관·업체·기간 필터를 확인하세요."
+        top = builder.rankings[0]["name"] if builder.rankings else "순위 산정 대상 없음"
+        return (
+            f"{label} 결과, 근거 {len(builder.evidence)}건과 관계 노드 "
+            f"{len(builder.nodes)}개를 확인했습니다. 상위 분석 대상은 {top}입니다."
+        )
+
+    @staticmethod
+    def _generate_answer(
+        question: str,
+        question_type: ProcurementQuestionType,
+        filters: dict[str, Any],
+        builder: ResultBuilder,
+        similar_bids: list[dict[str, Any]],
+    ) -> str:
+        from app.services.ollama_service import generate_with_ollama
+
+        context = {
+            "question_type": question_type.value,
+            "filters": filters,
+            "metrics": builder.metrics,
+            "rankings": builder.rankings[:10],
+            "evidence": builder.evidence[:20],
+            "similar_bids": similar_bids[:10],
+        }
+        prompt = (
+            "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
+            "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
+            "결론, 핵심 근거, 주의사항 순서의 간결한 한국어 보고서로 작성하세요.\n\n"
+            f"질문: {question}\n분석 데이터: {json.dumps(context, ensure_ascii=False, default=str)[:24000]}"
+        )
+        return generate_with_ollama(
+            prompt,
+            system="당신은 공공조달 데이터 분석가입니다. 제공된 근거 밖의 내용을 만들지 않습니다.",
+        )

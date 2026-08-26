@@ -46,11 +46,15 @@ def generate_with_ollama(prompt: str, system: str | None = None) -> str:
         raise OllamaError("Ollama 응답이 비어 있습니다.")
     return text
 
-def embed_with_ollama(texts: list[str]) -> list[list[float]]:
+def embed_with_ollama(
+    texts: list[str],
+    *,
+    model: str | None = None,
+) -> list[list[float]]:
     if not texts:
         return []
     payload = {
-        "model": settings.ollama_embedding_model,
+        "model": model or settings.ollama_embedding_model,
         "input": texts,
     }
     url = f"{settings.ollama_base_url.rstrip('/')}/api/embed"
@@ -61,7 +65,7 @@ def embed_with_ollama(texts: list[str]) -> list[list[float]]:
     except httpx.ConnectError as exc:
         raise OllamaError(
             f"Ollama 임베딩 서버에 연결할 수 없습니다. Notebook 2(10.11.11.12)에서 "
-            f"'ollama serve'와 'ollama pull {settings.ollama_embedding_model}'을 확인하세요."
+            f"'ollama serve'와 'ollama pull {model or settings.ollama_embedding_model}'을 확인하세요."
         ) from exc
     except httpx.TimeoutException as exc:
         raise OllamaError("Ollama 임베딩 응답 시간이 초과되었습니다. 문서 길이 또는 모델 상태를 확인하세요.") from exc

@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     procurement_user_info_base_url: str = "https://apis.data.go.kr/1230000/ao/UsrInfoService02"
     procurement_embedding_model: str = "qwen3-embedding:0.6b"
     procurement_embedding_batch_size: int = 16
+    procurement_vector_index_name: str = "bid_notice_qwen3_embedding_v1"
+    procurement_fulltext_index_name: str = "bid_notice_fulltext_v1"
+    procurement_reranker_enabled: bool = True
+    procurement_reranker_model: str = "qwen3-reranker:0.6b"
+    procurement_reranker_timeout_seconds: int = 180
+    procurement_reranker_candidates: int = 12
+    procurement_analysis_top_k: int = 10
 
     # Neo4j Community Server on Notebook 4
     neo4j_uri: str = "bolt://10.11.11.14:7687"
@@ -96,6 +103,17 @@ class Settings(BaseSettings):
             return value
         if value is None:
             return False
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return bool(value)
+
+    @field_validator("procurement_reranker_enabled", mode="before")
+    @classmethod
+    def parse_procurement_reranker_enabled(cls, value):
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return True
         if isinstance(value, str):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)

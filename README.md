@@ -128,6 +128,43 @@ powershell -ExecutionPolicy Bypass -File .\scripts\enrich_procurement_graph.ps1
 
 중단해도 같은 명령을 다시 실행하면 완료된 API 페이지는 건너뜁니다.
 
+## 나라장터 분석 API
+
+노트북 2 FastAPI는 Neo4j Vector Index, Full-text Index, GDS와 Ollama 모델을 조합해
+다섯 가지 관계분석 질문을 처리합니다. Cypher는 질문 유형별 고정 템플릿과 파라미터만
+사용하며 LLM이 쿼리를 직접 생성하지 않습니다.
+
+```env
+PROCUREMENT_VECTOR_INDEX_NAME=bid_notice_qwen3_embedding_v1
+PROCUREMENT_FULLTEXT_INDEX_NAME=bid_notice_fulltext_v1
+PROCUREMENT_RERANKER_ENABLED=true
+PROCUREMENT_RERANKER_MODEL=qwen3-reranker:0.6b
+PROCUREMENT_RERANKER_TIMEOUT_SECONDS=180
+PROCUREMENT_RERANKER_CANDIDATES=12
+PROCUREMENT_ANALYSIS_TOP_K=10
+```
+
+Reranker 모델을 아직 준비하지 않았다면 API는 RRF 하이브리드 순위로 자동 대체하고
+응답의 `warnings`에 사유를 기록합니다.
+
+주요 엔드포인트:
+
+| 메서드 | 경로 | 용도 |
+| --- | --- | --- |
+| GET | `/procurement-analysis/health` | Neo4j·GDS·검색 인덱스 상태 확인 |
+| GET | `/procurement-analysis/question-types` | 5가지 질문 유형 조회 |
+| POST | `/procurement-analysis/search` | Vector+Full-text+Reranker 유사사업 검색 |
+| POST | `/procurement-analysis/run` | 질문 유형별 관계분석과 근거·그래프 반환 |
+| GET | `/procurement-analysis/gds/suppliers` | 경쟁·협력 PageRank 순위 |
+| GET | `/procurement-analysis/filters/agencies` | 기관 필터 검색 |
+| GET | `/procurement-analysis/filters/suppliers` | 업체 필터 검색 |
+
+Swagger에서 인증 후 테스트합니다.
+
+```text
+http://10.11.11.12:8000/docs
+```
+
 ## RFP 분석 2.0
 
 분석 결과는 기존의 6개 요약 탭과 함께 다음 데이터를 별도로 저장합니다.
