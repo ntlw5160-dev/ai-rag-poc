@@ -342,7 +342,10 @@ class ProcurementQuestionAnalysisService:
             "start_date": f"{request.start_year:04d}-01-01",
             "end_date": f"{request.end_year:04d}-12-31",
             "business_types": request.business_types,
-            "row_limit": max(100, request.top_k * 10),
+            # The PoC data set currently contains only a few thousand records.  A
+            # 100-row cap made an analysis covering four years silently inspect
+            # only the latest records and produced misleading supplier ranks.
+            "row_limit": max(10_000, request.top_k * 100),
         }
 
     def _agency_relationship(
@@ -423,8 +426,9 @@ class ProcurementQuestionAnalysisService:
                     "project_titles": sorted(supplier_projects[(key, name)]),
                 },
             )
-            for (key, name), count in supplier_counts.most_common(request.top_k)
-        ]
+            for (key, name), count in supplier_counts.most_common()
+            if count > 1
+        ][: request.top_k]
         builder.ranking(ranked)
         builder.metrics.update(
             {
@@ -435,6 +439,7 @@ class ProcurementQuestionAnalysisService:
                     for name, count in category_counts.most_common(request.top_k)
                 ],
                 "repeat_award_suppliers": sum(1 for count in supplier_counts.values() if count > 1),
+                "target_agency_ranking_scope": "선택 기관의 해당 기간 반복 수주 건수",
             }
         )
         if supplier_counts:
@@ -861,17 +866,29 @@ class ProcurementQuestionAnalysisService:
     ) -> str:
         from app.services.ollama_service import generate_with_ollama
 
+        primary_metrics = dict(builder.metrics)
+        other_agency_business = primary_metrics.pop("other_agency_business", [])
         context = {
             "question_type": question_type.value,
             "filters": filters,
-            "metrics": builder.metrics,
-            "rankings": builder.rankings[:10],
-            "evidence": builder.evidence[:20],
+            "primary_scope": {
+                "description": "질문 대상 기관·업체와 선택 기간의 직접 분석 결과",
+                "metrics": primary_metrics,
+                "rankings": builder.rankings[:10],
+                "evidence": builder.evidence[:20],
+            },
+            "other_agency_scope": {
+                "description": "위 순위 업체가 질문 대상이 아닌 다른 기관에서 수행한 계약. contract_count는 다른 기관 계약 건수이며 질문 대상 기관 수주 건수가 아님",
+                "rows": other_agency_business,
+            },
             "similar_bids": similar_bids[:10],
         }
         prompt = (
             "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
             "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
+            "primary_scope의 rankings만 질문 대상 기관의 수주 순위로 사용하세요. "
+            "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
+            "두 범위의 건수를 합치거나 서로 바꾸어 설명하지 마세요. "
             "결론, 핵심 근거, 주의사항 순서의 간결한 한국어 보고서로 작성하세요.\n\n"
             f"질문: {question}\n분석 데이터: {json.dumps(context, ensure_ascii=False, default=str)[:24000]}"
         )

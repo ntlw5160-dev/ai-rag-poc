@@ -153,7 +153,18 @@ class ProcurementAnalysisTests(unittest.TestCase):
                             "notice_date": "2023-06-01T00:00:00Z",
                             "categories": ["정보화사업"],
                             "suppliers": [{"key": "1078653160", "name": "굿모닝아이텍(주)"}],
-                        }
+                        },
+                        {
+                            "agency_key": "B550928",
+                            "agency_name": "국민건강보험공단",
+                            "bid_key": "20230002:000",
+                            "bid_notice_no": "20230002",
+                            "bid_title": "클라우드 운영 사업",
+                            "business_type": "용역",
+                            "notice_date": "2023-08-01T00:00:00Z",
+                            "categories": ["정보화사업"],
+                            "suppliers": [{"key": "1078653160", "name": "굿모닝아이텍(주)"}],
+                        },
                     ]
                 return []
 
@@ -168,15 +179,53 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 use_gds=False,
             )
         )
-        self.assertEqual(response.metrics["bid_count"], 1)
+        self.assertEqual(response.metrics["bid_count"], 2)
         self.assertEqual(response.rankings[0].name, "굿모닝아이텍(주)")
         self.assertEqual(
             response.rankings[0].metrics["project_titles"],
-            ["AI 기반 시스템 구축"],
+            ["AI 기반 시스템 구축", "클라우드 운영 사업"],
         )
         self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
         self.assertTrue(any(node.label == "Agency" for node in response.graph_nodes))
         self.assertEqual(response.evidence[0].source_id, "20230001:000")
+
+    def test_agency_ranking_excludes_one_time_award_suppliers(self) -> None:
+        class FakeGraph:
+            call_count = 0
+
+            def run(self, query, parameters=None):
+                self.call_count += 1
+                if self.call_count == 1:
+                    self.parameters = parameters
+                    return [
+                        {
+                            "agency_key": "B550928",
+                            "agency_name": "국민건강보험공단",
+                            "bid_key": "A",
+                            "bid_title": "일회성 사업",
+                            "business_type": "용역",
+                            "notice_date": "2024-01-01",
+                            "categories": [],
+                            "suppliers": [{"key": "S1", "name": "일회업체"}],
+                        }
+                    ]
+                return []
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="국민건강보험공단 반복 수주업체",
+                question_type=ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                agency_name="국민건강보험공단",
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(response.rankings, [])
+        self.assertEqual(graph.parameters["row_limit"], 10_000)
 
     def test_searches_similar_businesses_separately_by_business_type(self) -> None:
         class FakeGraph:
@@ -202,6 +251,38 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertEqual(searched_types, [["물품"], ["공사"], ["용역"]])
         self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
+
+    def test_summary_prompt_separates_target_and_other_agency_counts(self) -> None:
+        captured: dict[str, str] = {}
+        ollama_stub = types.ModuleType("app.services.ollama_service")
+
+        def fake_generate(prompt, *, system):
+            captured["prompt"] = prompt
+            return "요약"
+
+        ollama_stub.generate_with_ollama = fake_generate
+        builder = ResultBuilder()
+        builder.metrics = {
+            "bid_count": 10,
+            "other_agency_business": [{"supplier_name": "인지테크", "contract_count": 8}],
+        }
+        builder.rankings = [
+            {"rank": 1, "key": "S", "name": "테스트업체", "score": 2, "metrics": {"award_count": 2}}
+        ]
+
+        with patch.dict(sys.modules, {"app.services.ollama_service": ollama_stub}):
+            answer = ProcurementQuestionAnalysisService._generate_answer(
+                "반복 수주업체를 알려줘",
+                ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                {"agency_name": "국민건강보험공단"},
+                builder,
+                [],
+            )
+
+        self.assertEqual(answer, "요약")
+        self.assertIn('"primary_scope"', captured["prompt"])
+        self.assertIn('"other_agency_scope"', captured["prompt"])
+        self.assertIn("질문 대상 기관의 수주 건수로 절대 표현하지 마세요", captured["prompt"])
 
     def test_resolves_agency_name_from_free_question(self) -> None:
         class FakeGraph:
