@@ -5,7 +5,7 @@ import streamlit.components.v1 as components
 
 from api_client import api
 from navigation import P
-from procurement_ui import relationship_graph_html
+from procurement_ui import filter_relationship_graph, relationship_graph_html
 from ui import hero
 from utils import init_session, require_login, show_api_error
 
@@ -85,6 +85,7 @@ def _render_similar_and_rankings(
     rankings: list[dict],
     similar: list[dict],
     question: str,
+    other_agency_business: list[dict] | None = None,
 ) -> None:
     heading, rows = _ranking_rows(question_type, rankings)
     st.markdown(f"#### {heading}")
@@ -92,6 +93,23 @@ def _render_similar_and_rankings(
         st.dataframe(rows, use_container_width=True, hide_index=True)
     else:
         st.info("해당 조건의 업체 순위가 없습니다.")
+
+    if other_agency_business:
+        st.markdown("#### 반복 수주업체의 다른 공공기관 수행사업")
+        st.dataframe(
+            [
+                {
+                    "업체": item.get("supplier_name"),
+                    "기관 역할": item.get("institution_role") or "미분류",
+                    "다른 공공기관": item.get("agency_name"),
+                    "수행 건수": item.get("contract_count"),
+                    "수행 사업명": " · ".join(str(title) for title in (item.get("contract_titles") or []) if title) or "-",
+                }
+                for item in other_agency_business
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
 
     st.markdown("#### 입력 질문과 유사한 사업")
     st.caption(f"아래 사업은 입력한 질문 전체를 검색 기준으로 찾았습니다: “{question}”")
@@ -213,10 +231,53 @@ with evidence_tab:
 
 with graph_tab:
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
-    st.caption(
-        f"전체 노드 {len(nodes)}개 · 관계 {len(edges)}개 · 화면에는 유형별 연결도가 높은 핵심 노드 최대 60개를 표시합니다."
+    graph_types = ["전체"] + [
+        name
+        for name in ("용역", "물품", "공사")
+        if name in ((result.get("filters") or {}).get("business_types") or [])
+    ]
+    graph_type = st.selectbox("업무구분", graph_types, key=f"graph_type_{analysis_run_id}")
+    type_nodes, type_edges = filter_relationship_graph(
+        nodes,
+        edges,
+        business_type=None if graph_type == "전체" else graph_type,
     )
-    components.html(relationship_graph_html(nodes, edges), height=810, scrolling=False)
+    connected_ids = {
+        str(edge.get(endpoint))
+        for edge in type_edges
+        for endpoint in ("source", "target")
+    }
+    supplier_nodes = sorted(
+        (
+            node
+            for node in type_nodes
+            if node.get("label") == "Supplier" and str(node.get("id")) in connected_ids
+        ),
+        key=lambda node: str(node.get("name") or ""),
+    )
+    supplier_options = {"전체 주요업체": None}
+    supplier_options.update({str(node.get("name") or node.get("id")): str(node.get("id")) for node in supplier_nodes})
+    supplier_label = st.selectbox("업체", list(supplier_options), key=f"graph_supplier_{analysis_run_id}_{graph_type}")
+    selected_supplier_id = supplier_options[supplier_label]
+    display_nodes, display_edges = filter_relationship_graph(
+        nodes,
+        edges,
+        business_type=None if graph_type == "전체" else graph_type,
+        supplier_id=selected_supplier_id,
+    )
+    st.caption(
+        f"선택 범위 노드 {len(display_nodes)}개 · 관계 {len(display_edges)}개 · 업체를 선택하면 해당 업체의 관련 사업을 모두 표시합니다."
+    )
+    components.html(
+        relationship_graph_html(
+            display_nodes,
+            display_edges,
+            priority_node_ids={selected_supplier_id} if selected_supplier_id else set(),
+            max_bid_nodes=max(18, len(display_nodes)) if selected_supplier_id else 18,
+        ),
+        height=810,
+        scrolling=False,
+    )
 
 with ranking_tab:
     rankings = result.get("rankings") or []
@@ -228,7 +289,13 @@ with ranking_tab:
     tab_names = ["전체"] + [name for name in ("용역", "물품", "공사") if name in selected_business_types]
     category_tabs = st.tabs(tab_names)
     with category_tabs[0]:
-        _render_similar_and_rankings(question_type, rankings, similar, question)
+        _render_similar_and_rankings(
+            question_type,
+            rankings,
+            similar,
+            question,
+            (result.get("metrics") or {}).get("other_agency_business") or [],
+        )
     for tab, business_type in zip(category_tabs[1:], tab_names[1:]):
         with tab:
             type_result = business_type_results.get(business_type) or {}
@@ -238,6 +305,7 @@ with ranking_tab:
                 type_result.get("rankings") or [],
                 type_result.get("similar_bids") or [],
                 question,
+                (type_result.get("metrics") or {}).get("other_agency_business") or [],
             )
     if not business_type_results:
         st.caption("기존 분석 이력에는 업무구분별 결과가 없습니다. 새 질문 분석을 실행하면 용역·물품·공사별 결과가 생성됩니다.")

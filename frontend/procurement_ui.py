@@ -35,6 +35,8 @@ def _visible_graph(
     *,
     max_nodes: int = 60,
     max_edges: int = 160,
+    priority_node_ids: set[str] | None = None,
+    max_bid_nodes: int = 18,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     by_id = {str(node.get("id")): node for node in nodes if node.get("id") is not None}
     valid_edges = [edge for edge in edges if str(edge.get("source")) in by_id and str(edge.get("target")) in by_id]
@@ -49,13 +51,26 @@ def _visible_graph(
 
     selected: list[dict[str, Any]] = []
     selected_ids: set[str] = set()
+    priority_node_ids = priority_node_ids or set()
+    priority_neighbors = set(priority_node_ids)
+    for edge in valid_edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if source in priority_node_ids:
+            priority_neighbors.add(target)
+        if target in priority_node_ids:
+            priority_neighbors.add(source)
     labels = LAYER_ORDER + sorted(set(grouped) - set(LAYER_ORDER))
     for label in labels:
         candidates = sorted(
             grouped.get(label, []),
-            key=lambda node: (-degree[str(node.get("id"))], str(node.get("name") or node.get("id"))),
+            key=lambda node: (
+                str(node.get("id")) not in priority_neighbors,
+                -degree[str(node.get("id"))],
+                str(node.get("name") or node.get("id")),
+            ),
         )
-        for node in candidates[: LAYER_CAPS.get(label, 4)]:
+        cap = max_bid_nodes if label == "BidNotice" else LAYER_CAPS.get(label, 4)
+        for node in candidates[:cap]:
             node_id = str(node.get("id"))
             if node_id not in selected_ids and len(selected) < max_nodes:
                 selected.append(node)
@@ -70,8 +85,88 @@ def _visible_graph(
     return selected, visible_edges[:max_edges]
 
 
-def relationship_graph_html(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> str:
-    visible, visible_edges = _visible_graph(nodes, edges)
+def filter_relationship_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    *,
+    business_type: str | None = None,
+    supplier_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    node_by_id = {str(node.get("id")): node for node in nodes}
+    work_labels = {"BidNotice", "Contract"}
+    work_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if node.get("label") in work_labels
+        and (
+            not business_type
+            or str((node.get("properties") or {}).get("business_type") or "") == business_type
+        )
+    }
+    if business_type and not work_ids:
+        type_ids = {
+            node_id
+            for node_id, node in node_by_id.items()
+            if node.get("label") == "BusinessType" and str(node.get("name")) == business_type
+        }
+        for edge in edges:
+            source, target = str(edge.get("source")), str(edge.get("target"))
+            if source in type_ids and node_by_id.get(target, {}).get("label") in work_labels:
+                work_ids.add(target)
+            if target in type_ids and node_by_id.get(source, {}).get("label") in work_labels:
+                work_ids.add(source)
+    if not business_type:
+        work_ids = {node_id for node_id, node in node_by_id.items() if node.get("label") in work_labels}
+
+    if supplier_id:
+        related_bids: set[str] = set()
+        for edge in edges:
+            source, target = str(edge.get("source")), str(edge.get("target"))
+            if source == supplier_id and target in work_ids:
+                related_bids.add(target)
+            if target == supplier_id and source in work_ids:
+                related_bids.add(source)
+        work_ids = related_bids
+
+    allowed_ids = set(work_ids)
+    for edge in edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if source in work_ids:
+            neighbor = node_by_id.get(target)
+            if neighbor and (not supplier_id or neighbor.get("label") != "Supplier" or target == supplier_id):
+                allowed_ids.add(target)
+        if target in work_ids:
+            neighbor = node_by_id.get(source)
+            if neighbor and (not supplier_id or neighbor.get("label") != "Supplier" or source == supplier_id):
+                allowed_ids.add(source)
+    if supplier_id:
+        allowed_ids.add(supplier_id)
+
+    filtered_nodes = [node for node in nodes if str(node.get("id")) in allowed_ids]
+    filtered_edges = [
+        edge
+        for edge in edges
+        if str(edge.get("source")) in allowed_ids and str(edge.get("target")) in allowed_ids
+    ]
+    return filtered_nodes, filtered_edges
+
+
+def relationship_graph_html(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    *,
+    priority_node_ids: set[str] | None = None,
+    max_bid_nodes: int = 18,
+) -> str:
+    max_nodes = max(60, max_bid_nodes + 20)
+    visible, visible_edges = _visible_graph(
+        nodes,
+        edges,
+        max_nodes=max_nodes,
+        max_edges=max(160, max_bid_nodes * 5),
+        priority_node_ids=priority_node_ids,
+        max_bid_nodes=max_bid_nodes,
+    )
     if not visible:
         return '<div style="padding:2rem;color:#68736d">표시할 관계 데이터가 없습니다.</div>'
 

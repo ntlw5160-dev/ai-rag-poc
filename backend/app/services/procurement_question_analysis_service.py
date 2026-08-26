@@ -459,13 +459,18 @@ class ProcurementQuestionAnalysisService:
                 """
                 UNWIND $supplier_keys AS supplier_key
                 MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
-                MATCH (other:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
+                MATCH (other:Agency)-[agency_role:SIGNED|DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
                   AND contract.contract_date IS NOT NULL
                   AND left(toString(contract.contract_date), 10) >= $start_date
                   AND left(toString(contract.contract_date), 10) <= $end_date
                 RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
                        other.agency_code AS agency_key, other.name AS agency_name,
+                       CASE type(agency_role)
+                           WHEN 'SIGNED' THEN '계약기관'
+                           WHEN 'DEMANDED_CONTRACT' THEN '수요기관'
+                           ELSE type(agency_role)
+                       END AS institution_role,
                        count(DISTINCT contract) AS contract_count,
                        collect(DISTINCT contract.title)[0..5] AS contract_titles
                 ORDER BY contract_count DESC

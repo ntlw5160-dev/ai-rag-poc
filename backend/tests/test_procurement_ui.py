@@ -8,7 +8,7 @@ import unittest
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 sys.path.insert(0, str(FRONTEND))
 
-from procurement_ui import _visible_graph, relationship_graph_html  # noqa: E402
+from procurement_ui import _visible_graph, filter_relationship_graph, relationship_graph_html  # noqa: E402
 
 
 class ProcurementUiTests(unittest.TestCase):
@@ -38,6 +38,41 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("공고·사업", rendered)
         self.assertIn("업무구분", rendered)
         self.assertNotIn("운영위탁서비스", rendered)
+
+    def test_supplier_filter_keeps_every_related_project(self) -> None:
+        nodes = [
+            {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+            {"id": "Supplier:S", "label": "Supplier", "name": "인지테크"},
+            {"id": "BusinessType:물품", "label": "BusinessType", "name": "물품"},
+        ]
+        edges = []
+        for index in range(9):
+            bid_id = f"BidNotice:{index}"
+            nodes.append(
+                {
+                    "id": bid_id,
+                    "label": "BidNotice",
+                    "name": f"물품 사업 {index}",
+                    "properties": {"business_type": "물품"},
+                }
+            )
+            edges.extend(
+                [
+                    {"source": "Agency:A", "target": bid_id, "relationship": "ISSUED"},
+                    {"source": bid_id, "target": "Supplier:S", "relationship": "AWARDED_TO"},
+                    {"source": bid_id, "target": "BusinessType:물품", "relationship": "IN_BUSINESS_TYPE"},
+                ]
+            )
+
+        filtered_nodes, filtered_edges = filter_relationship_graph(
+            nodes,
+            edges,
+            business_type="물품",
+            supplier_id="Supplier:S",
+        )
+
+        self.assertEqual(sum(node["label"] == "BidNotice" for node in filtered_nodes), 9)
+        self.assertEqual(sum(edge["relationship"] == "AWARDED_TO" for edge in filtered_edges), 9)
 
 
 if __name__ == "__main__":

@@ -80,7 +80,10 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         )
         return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
-    metric_table = table(["지표", "값"], [[key, value] for key, value in metrics.items()])
+    metric_table = table(
+        ["지표", "값"],
+        [[key, value] for key, value in metrics.items() if isinstance(value, (str, int, float, bool))],
+    )
     def project_titles(item: dict[str, Any]) -> str:
         detail = item.get("metrics") or {}
         projects = detail.get("projects") or []
@@ -105,6 +108,23 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         )
 
     ranking_table = ranking_html(rankings)
+
+    def other_agency_html(items: list[dict[str, Any]]) -> str:
+        return table(
+            ["업체", "기관 역할", "다른 공공기관", "수행 건수", "수행 사업명"],
+            [
+                [
+                    item.get("supplier_name"),
+                    item.get("institution_role") or "미분류",
+                    item.get("agency_name"),
+                    item.get("contract_count"),
+                    " · ".join(str(title) for title in (item.get("contract_titles") or []) if title) or "-",
+                ]
+                for item in items
+            ],
+        )
+
+    other_agency_table = other_agency_html(metrics.get("other_agency_business") or [])
     evidence_table = table(
         ["출처", "제목", "설명", "점수"],
         [[item.get("source_id"), item.get("title"), item.get("description"), item.get("score")] for item in evidence],
@@ -115,6 +135,8 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     )
     business_type_sections = "".join(
         f"<h3>{escape(business_type)} 경쟁업체</h3>{ranking_html(section.get('rankings') or [])}"
+        f"<h3>{escape(business_type)} 반복 수주업체의 다른 공공기관 수행사업</h3>"
+        f"{other_agency_html((section.get('metrics') or {}).get('other_agency_business') or [])}"
         f"<h3>{escape(business_type)} 유사사업</h3>"
         + table(
             ["공고번호", "사업명", "기관", "종합 유사도"],
@@ -133,5 +155,6 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 <h2>질문</h2><p>{escape(row.question)}</p>
 <h2>분석 요약</h2><div class="answer">{escape(str(result.get('answer') or ''))}</div>
 <h2>핵심 지표</h2>{metric_table}<h2>순위</h2>{ranking_table}
+<h2>반복 수주업체의 다른 공공기관 수행사업</h2>{other_agency_table}
 <h2>근거 데이터</h2>{evidence_table}<h2>입력 질문과 유사한 사업</h2>{similar_table}
 <h2>업무구분별 경쟁업체·유사사업</h2>{business_type_sections}</body></html>"""
