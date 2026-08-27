@@ -50,9 +50,13 @@ class ProcurementGraphSyncService:
         *,
         progress: ProgressCallback | None = None,
         batch_size: int = 500,
+        relationship_batch_size: int = 1,
     ) -> None:
         self.progress = progress or (lambda _message: None)
         self.batch_size = max(1, batch_size)
+        # Supplier-pair expansion grows quadratically with the number of
+        # participants in a notice. Keep these transactions deliberately small.
+        self.relationship_batch_size = max(1, relationship_batch_size)
 
     def sync(
         self,
@@ -534,40 +538,96 @@ class ProcurementGraphSyncService:
         session: Any,
         summary: GraphSyncSummary,
     ) -> None:
-        session.run("MATCH ()-[r:COMPETED_WITH]->() DELETE r").consume()
-        session.run(
+        self._delete_supplier_relationships(session, "COMPETED_WITH")
+        bid_keys = self._relationship_source_keys(
+            session,
             """
-            MATCH (left:Supplier)-[:PARTICIPATED_IN]->(bid:BidNotice)
+            MATCH (bid:BidNotice)<-[:PARTICIPATED_IN]-(:Supplier)
+            RETURN DISTINCT bid.bid_key AS entity_key
+            ORDER BY entity_key
+            """,
+        )
+        self._run_relationship_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MATCH (bid:BidNotice {bid_key: row.entity_key})
+            MATCH (left:Supplier)-[:PARTICIPATED_IN]->(bid)
                   <-[:PARTICIPATED_IN]-(right:Supplier)
             WHERE left.supplier_key < right.supplier_key
-            WITH left, right, count(DISTINCT bid) AS competition_count,
-                 min(bid.notice_date) AS first_competed_at,
-                 max(bid.notice_date) AS last_competed_at
+            WITH DISTINCT left, right, bid
             MERGE (left)-[r:COMPETED_WITH]->(right)
-            SET r.competition_count=competition_count,
-                r.first_competed_at=first_competed_at,
-                r.last_competed_at=last_competed_at
-            """
-        ).consume()
+            ON CREATE SET
+                r.competition_count=1,
+                r.first_competed_at=bid.notice_date,
+                r.last_competed_at=bid.notice_date
+            ON MATCH SET
+                r.competition_count=coalesce(r.competition_count, 0) + 1,
+                r.first_competed_at=CASE
+                    WHEN bid.notice_date IS NULL THEN r.first_competed_at
+                    WHEN r.first_competed_at IS NULL
+                         OR bid.notice_date < r.first_competed_at
+                    THEN bid.notice_date
+                    ELSE r.first_competed_at
+                END,
+                r.last_competed_at=CASE
+                    WHEN bid.notice_date IS NULL THEN r.last_competed_at
+                    WHEN r.last_competed_at IS NULL
+                         OR bid.notice_date > r.last_competed_at
+                    THEN bid.notice_date
+                    ELSE r.last_competed_at
+                END
+            """,
+            bid_keys,
+            label="경쟁관계",
+        )
         competition_count = session.run(
             "MATCH ()-[r:COMPETED_WITH]->() RETURN count(r) AS count"
         ).single()["count"]
 
-        session.run("MATCH ()-[r:COOPERATED_WITH]->() DELETE r").consume()
-        session.run(
+        self._delete_supplier_relationships(session, "COOPERATED_WITH")
+        contract_keys = self._relationship_source_keys(
+            session,
             """
-            MATCH (left:Supplier)<-[:AWARDED_TO]-(contract:Contract)
+            MATCH (contract:Contract)-[:AWARDED_TO]->(:Supplier)
+            RETURN DISTINCT contract.contract_key AS entity_key
+            ORDER BY entity_key
+            """,
+        )
+        self._run_relationship_batches(
+            session,
+            """
+            UNWIND $rows AS row
+            MATCH (contract:Contract {contract_key: row.entity_key})
+            MATCH (left:Supplier)<-[:AWARDED_TO]-(contract)
                   -[:AWARDED_TO]->(right:Supplier)
             WHERE left.supplier_key < right.supplier_key
-            WITH left, right, count(DISTINCT contract) AS cooperation_count,
-                 min(contract.contract_date) AS first_cooperated_at,
-                 max(contract.contract_date) AS last_cooperated_at
+            WITH DISTINCT left, right, contract
             MERGE (left)-[r:COOPERATED_WITH]->(right)
-            SET r.cooperation_count=cooperation_count,
-                r.first_cooperated_at=first_cooperated_at,
-                r.last_cooperated_at=last_cooperated_at
-            """
-        ).consume()
+            ON CREATE SET
+                r.cooperation_count=1,
+                r.first_cooperated_at=contract.contract_date,
+                r.last_cooperated_at=contract.contract_date
+            ON MATCH SET
+                r.cooperation_count=coalesce(r.cooperation_count, 0) + 1,
+                r.first_cooperated_at=CASE
+                    WHEN contract.contract_date IS NULL THEN r.first_cooperated_at
+                    WHEN r.first_cooperated_at IS NULL
+                         OR contract.contract_date < r.first_cooperated_at
+                    THEN contract.contract_date
+                    ELSE r.first_cooperated_at
+                END,
+                r.last_cooperated_at=CASE
+                    WHEN contract.contract_date IS NULL THEN r.last_cooperated_at
+                    WHEN r.last_cooperated_at IS NULL
+                         OR contract.contract_date > r.last_cooperated_at
+                    THEN contract.contract_date
+                    ELSE r.last_cooperated_at
+                END
+            """,
+            contract_keys,
+            label="협력관계",
+        )
         cooperation_count = session.run(
             "MATCH ()-[r:COOPERATED_WITH]->() RETURN count(r) AS count"
         ).single()["count"]
@@ -576,6 +636,60 @@ class ProcurementGraphSyncService:
         self.progress(
             f"Neo4j 업체관계: 경쟁 {competition_count}개, 협력 {cooperation_count}개"
         )
+
+    def _delete_supplier_relationships(
+        self,
+        session: Any,
+        relationship_type: str,
+    ) -> None:
+        if relationship_type not in {"COMPETED_WITH", "COOPERATED_WITH"}:
+            raise ValueError(f"지원하지 않는 업체 관계입니다: {relationship_type}")
+        deleted_total = 0
+        while True:
+            record = session.run(
+                f"""
+                MATCH ()-[r:{relationship_type}]->()
+                WITH r LIMIT $limit
+                DELETE r
+                RETURN count(*) AS deleted
+                """,
+                limit=self.batch_size,
+            ).single()
+            deleted = int(record["deleted"] if record else 0)
+            deleted_total += deleted
+            if deleted < self.batch_size:
+                break
+        if deleted_total:
+            self.progress(
+                f"Neo4j {relationship_type} 기존 관계 삭제: {deleted_total}개"
+            )
+
+    @staticmethod
+    def _relationship_source_keys(session: Any, cypher: str) -> list[str]:
+        return [
+            str(record["entity_key"])
+            for record in session.run(cypher)
+            if record.get("entity_key") is not None
+        ]
+
+    def _run_relationship_batches(
+        self,
+        session: Any,
+        cypher: str,
+        entity_keys: list[str],
+        *,
+        label: str,
+    ) -> None:
+        total = len(entity_keys)
+        processed = 0
+        for keys in _chunks(
+            [{"entity_key": entity_key} for entity_key in entity_keys],
+            self.relationship_batch_size,
+        ):
+            session.run(cypher, rows=keys).consume()
+            processed += len(keys)
+            if processed == total or processed % 100 == 0:
+                self.progress(f"Neo4j {label}: {processed}/{total}개 기준 처리")
 
     def _sync_order_plans(self, session: Any, summary: GraphSyncSummary) -> None:
         rows = self._fetch_rows(
