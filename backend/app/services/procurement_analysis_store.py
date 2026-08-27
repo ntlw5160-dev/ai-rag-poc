@@ -13,7 +13,8 @@ from app.procurement_analysis_schemas import ProcurementAnalysisResponse
 
 METRIC_LABELS = {
     "bid_count": "전체 공고 수",
-    "agency_key": "기관 코드",
+    "agency_key": "기관명",
+    "agency_name": "기관명",
     "it_bid_count": "IT 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
@@ -31,6 +32,18 @@ SOURCE_TYPE_LABELS = {
     "Category": "사업 분류",
     "Technology": "기술 분야",
 }
+
+
+def _question_top_k(question: str) -> int | None:
+    for pattern in (
+        r"\btop\s*(\d{1,2})(?!\d)",
+        r"상위\s*(\d{1,2})\s*(?:개|곳|개사|위)?",
+        r"(\d{1,2})\s*(?:개|곳|개사|위)\s*까지만",
+    ):
+        match = re.search(pattern, question or "", flags=re.IGNORECASE)
+        if match:
+            return max(3, min(30, int(match.group(1))))
+    return None
 
 
 def _display_answer(answer: Any) -> str:
@@ -109,11 +122,62 @@ def history_item(row: ProcurementAnalysisRun) -> dict[str, Any]:
 
 def render_report_html(row: ProcurementAnalysisRun) -> str:
     result = row.result_json or {}
-    metrics = result.get("metrics") or {}
+    metrics = dict(result.get("metrics") or {})
+    agency_name = metrics.get("agency_name")
+    if not agency_name:
+        agency_key = metrics.get("agency_key")
+        expected_id = f"Agency:{agency_key}" if agency_key else None
+        agency_name = next(
+            (
+                node.get("name")
+                for node in (result.get("graph_nodes") or [])
+                if node.get("label") == "Agency"
+                and (expected_id is None or node.get("id") == expected_id)
+                and node.get("name")
+            ),
+            None,
+        )
+    if agency_name:
+        metrics["agency_name"] = agency_name
+        metrics.pop("agency_key", None)
     rankings = result.get("rankings") or []
     evidence = result.get("evidence") or []
     similar = result.get("similar_bids") or []
     business_type_results = result.get("business_type_results") or {}
+    display_top_k = _question_top_k(row.question)
+    if display_top_k is not None:
+        rankings = rankings[:display_top_k]
+        similar = similar[:display_top_k]
+        ranked_supplier_names = {
+            str(item.get("name")) for item in rankings if item.get("name")
+        }
+        if ranked_supplier_names:
+            metrics["other_agency_business"] = [
+                item
+                for item in (metrics.get("other_agency_business") or [])
+                if str(item.get("supplier_name")) in ranked_supplier_names
+            ]
+        limited_type_results: dict[str, dict[str, Any]] = {}
+        for business_type, section in business_type_results.items():
+            section = dict(section or {})
+            section_rankings = (section.get("rankings") or [])[:display_top_k]
+            section["rankings"] = section_rankings
+            section["similar_bids"] = (section.get("similar_bids") or [])[:display_top_k]
+            section_metrics = dict(section.get("metrics") or {})
+            section_supplier_names = {
+                str(item.get("name"))
+                for item in section_rankings
+                if item.get("name")
+            }
+            if section_supplier_names:
+                section_metrics["other_agency_business"] = [
+                    item
+                    for item in (section_metrics.get("other_agency_business") or [])
+                    if str(item.get("supplier_name")) in section_supplier_names
+                ]
+            section["metrics"] = section_metrics
+            limited_type_results[business_type] = section
+        business_type_results = limited_type_results
 
     def table(headers: list[str], rows: list[list[Any]]) -> str:
         head = "".join(f"<th>{escape(header)}</th>" for header in headers)

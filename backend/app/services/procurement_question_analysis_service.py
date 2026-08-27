@@ -76,6 +76,20 @@ def classify_question(
     return ProcurementQuestionType.COMPETITION_LANDSCAPE
 
 
+def requested_top_k(question: str, default: int) -> int:
+    """Honor an explicit Top-N instruction written in the natural-language question."""
+    patterns = (
+        r"\btop\s*(\d{1,2})(?!\d)",
+        r"상위\s*(\d{1,2})\s*(?:개|곳|개사|위)?",
+        r"(\d{1,2})\s*(?:개|곳|개사|위)\s*까지만",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, question or "", flags=re.IGNORECASE)
+        if match:
+            return max(3, min(30, int(match.group(1))))
+    return default
+
+
 def _node_id(label: str, key: Any) -> str:
     return f"{label}:{key}"
 
@@ -159,6 +173,9 @@ class ProcurementQuestionAnalysisService:
         self.gds_service = ProcurementGdsService(graph)
 
     def analyze(self, request: ProcurementAnalysisRequest) -> ProcurementAnalysisResponse:
+        effective_top_k = requested_top_k(request.question, request.top_k)
+        if effective_top_k != request.top_k:
+            request = request.model_copy(update={"top_k": effective_top_k})
         question_type = classify_question(request.question, request.question_type)
         agency_name = request.agency_name
         if not agency_name and question_type in {
@@ -465,6 +482,7 @@ class ProcurementQuestionAnalysisService:
         builder.metrics.update(
             {
                 "agency_key": agency_key,
+                "agency_name": rows[0].get("agency_name") if rows else agency_name,
                 "bid_count": len(rows),
                 "top_categories": [
                     {"name": name, "count": count}

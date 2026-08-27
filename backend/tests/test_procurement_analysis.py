@@ -30,10 +30,16 @@ from app.services.procurement_question_analysis_service import (
     ProcurementQuestionAnalysisService,
     ResultBuilder,
     classify_question,
+    requested_top_k,
 )
 
 
 class ProcurementAnalysisTests(unittest.TestCase):
+    def test_honors_top_n_written_in_question(self) -> None:
+        self.assertEqual(requested_top_k("업체는 Top5까지만 보여줘", 10), 5)
+        self.assertEqual(requested_top_k("상위 7개 업체", 10), 7)
+        self.assertEqual(requested_top_k("주요 업체를 보여줘", 10), 10)
+
     def test_classifies_five_question_types(self) -> None:
         cases = {
             "이 기관은 어떤 사업을 주로 발주하고 반복 수주업체는 어디야?": ProcurementQuestionType.AGENCY_RELATIONSHIP,
@@ -180,6 +186,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
             )
         )
         self.assertEqual(response.metrics["bid_count"], 2)
+        self.assertEqual(response.metrics["agency_name"], "국민건강보험공단")
         self.assertEqual(response.rankings[0].name, "굿모닝아이텍(주)")
         self.assertEqual(
             response.rankings[0].metrics["project_titles"],

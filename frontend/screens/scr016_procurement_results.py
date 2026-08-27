@@ -14,7 +14,8 @@ from utils import init_session, require_login, show_api_error
 
 METRIC_LABELS = {
     "bid_count": "전체 공고 수",
-    "agency_key": "기관 코드",
+    "agency_key": "기관명",
+    "agency_name": "기관명",
     "it_bid_count": "IT 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
@@ -42,6 +43,48 @@ def _source_type_label(source_type: str | None) -> str:
     if not source_type:
         return "-"
     return SOURCE_TYPE_LABELS.get(source_type, source_type)
+
+
+def _display_metrics(result: dict) -> list[tuple[str, object]]:
+    metrics = result.get("metrics") or {}
+    agency_name = metrics.get("agency_name")
+    if not agency_name:
+        agency_key = metrics.get("agency_key")
+        expected_id = f"Agency:{agency_key}" if agency_key else None
+        agency_name = next(
+            (
+                node.get("name")
+                for node in (result.get("graph_nodes") or [])
+                if node.get("label") == "Agency"
+                and (expected_id is None or node.get("id") == expected_id)
+                and node.get("name")
+            ),
+            None,
+        )
+
+    items: list[tuple[str, object]] = []
+    agency_added = False
+    for key, value in metrics.items():
+        if key in {"agency_key", "agency_name"}:
+            if not agency_added:
+                items.append(("agency_name", agency_name or value))
+                agency_added = True
+            continue
+        if isinstance(value, (str, int, float, bool)):
+            items.append((key, value))
+    return items
+
+
+def _question_top_k(question: str) -> int | None:
+    for pattern in (
+        r"\btop\s*(\d{1,2})(?!\d)",
+        r"상위\s*(\d{1,2})\s*(?:개|곳|개사|위)?",
+        r"(\d{1,2})\s*(?:개|곳|개사|위)\s*까지만",
+    ):
+        match = re.search(pattern, question or "", flags=re.IGNORECASE)
+        if match:
+            return max(3, min(30, int(match.group(1))))
+    return None
 
 
 def _display_answer(answer: str | None) -> str:
@@ -138,6 +181,19 @@ def _render_similar_and_rankings(
     question: str,
     other_agency_business: list[dict] | None = None,
 ) -> None:
+    display_top_k = _question_top_k(question)
+    if display_top_k is not None:
+        rankings = rankings[:display_top_k]
+        similar = similar[:display_top_k]
+        ranked_supplier_names = {
+            str(item.get("name")) for item in rankings if item.get("name")
+        }
+        if ranked_supplier_names:
+            other_agency_business = [
+                item
+                for item in (other_agency_business or [])
+                if str(item.get("supplier_name")) in ranked_supplier_names
+            ]
     heading, rows = _ranking_rows(question_type, rankings)
     st.markdown(f"#### {heading}")
     if rows:
@@ -267,11 +323,7 @@ if elapsed_seconds is not None:
     st.success(f"분석이 완료되었습니다. · 소요시간 {elapsed_seconds}초")
 
 metrics = result.get("metrics") or {}
-metric_items = [
-    (key, value)
-    for key, value in metrics.items()
-    if isinstance(value, (str, int, float, bool))
-][:4]
+metric_items = _display_metrics(result)[:4]
 search_metadata = result.get("search_metadata") or {}
 metric_items.append(("Reranker", "적용" if search_metadata.get("reranker_used") else "미적용"))
 if metric_items:
