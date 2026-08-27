@@ -111,6 +111,17 @@ def analysis_detail(
     )
 
 
+@router.delete("/history/{analysis_run_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_analysis_history(
+    analysis_run_id: int,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = _owned_run(analysis_run_id, user, db)
+    ProcurementAnalysisStore(db).delete(row)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/history/{analysis_run_id}/report")
 def analysis_report(
     analysis_run_id: int,

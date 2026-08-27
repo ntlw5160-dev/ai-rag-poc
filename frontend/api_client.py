@@ -302,6 +302,14 @@ class APIClient:
             "GET", f"/procurement-analysis/history/{analysis_run_id}", headers=self._headers(), timeout=60
         )
 
+    def delete_procurement_analysis(self, analysis_run_id: int) -> None:
+        self._request(
+            "DELETE",
+            f"/procurement-analysis/history/{analysis_run_id}",
+            headers=self._headers(),
+            timeout=60,
+        )
+
     def download_procurement_report(self, analysis_run_id: int) -> tuple[bytes, str]:
         return self._request_bytes(
             "GET",

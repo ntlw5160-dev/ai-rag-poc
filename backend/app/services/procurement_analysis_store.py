@@ -72,6 +72,10 @@ class ProcurementAnalysisStore:
     def get(self, analysis_run_id: int) -> ProcurementAnalysisRun | None:
         return self.db.get(ProcurementAnalysisRun, analysis_run_id)
 
+    def delete(self, row: ProcurementAnalysisRun) -> None:
+        self.db.delete(row)
+        self.db.commit()
+
     def list(self, *, user_id: int | None, limit: int, offset: int) -> tuple[list[ProcurementAnalysisRun], int]:
         stmt = select(ProcurementAnalysisRun)
         count_stmt = select(func.count()).select_from(ProcurementAnalysisRun)

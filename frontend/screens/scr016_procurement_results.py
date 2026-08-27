@@ -218,6 +218,40 @@ selected_index = next(
 selected_label = st.selectbox("분석 이력", label_options, index=selected_index)
 analysis_run_id = labels[selected_label]
 st.session_state.selected_procurement_analysis_run_id = analysis_run_id
+selected_history_item = next(
+    (item for item in items if item.get("analysis_run_id") == analysis_run_id),
+    {},
+)
+
+
+@st.dialog("분석 이력 삭제 확인")
+def _confirm_delete_analysis(run_id: int, question_text: str) -> None:
+    st.warning(
+        "선택한 분석 결과와 저장된 보고서 데이터가 삭제됩니다. "
+        "나라장터 원본 수집 데이터와 Neo4j 데이터는 삭제되지 않습니다."
+    )
+    st.caption(f"분석 ID #{run_id} · {question_text[:120]}")
+    yes_column, no_column = st.columns(2)
+    with yes_column:
+        if st.button("삭제", type="primary", use_container_width=True, key=f"confirm_delete_analysis_{run_id}"):
+            try:
+                api.delete_procurement_analysis(run_id)
+                st.session_state.selected_procurement_analysis_run_id = None
+                st.rerun()
+            except Exception as exc:
+                show_api_error(exc)
+    with no_column:
+        if st.button("취소", use_container_width=True, key=f"cancel_delete_analysis_{run_id}"):
+            st.rerun()
+
+
+delete_column, _ = st.columns([1, 5])
+with delete_column:
+    if st.button("선택 이력 삭제", icon=":material/delete:", use_container_width=True):
+        _confirm_delete_analysis(
+            analysis_run_id,
+            str(selected_history_item.get("question") or ""),
+        )
 
 try:
     result = api.get_procurement_analysis(analysis_run_id)
