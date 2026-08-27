@@ -16,7 +16,7 @@ METRIC_LABELS = {
     "bid_count": "전체 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 공고 수",
+    "it_bid_count": "IT 분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "업체 수",
@@ -325,7 +325,20 @@ if elapsed_seconds is not None:
 metrics = result.get("metrics") or {}
 metric_items = _display_metrics(result)[:4]
 search_metadata = result.get("search_metadata") or {}
-metric_items.append(("Reranker", "적용" if search_metadata.get("reranker_used") else "미적용"))
+reranker_status_labels = {
+    "applied": "적용",
+    "no_candidates": "후보 없음",
+    "no_scores": "점수 없음",
+    "disabled": "비활성",
+    "error": "서비스 오류",
+    "not_requested": "미요청",
+}
+reranker_status = str(search_metadata.get("reranker_status") or "")
+reranker_display = reranker_status_labels.get(
+    reranker_status,
+    "적용" if search_metadata.get("reranker_used") else "미적용",
+)
+metric_items.append(("Reranker", reranker_display))
 if metric_items:
     columns = st.columns(len(metric_items))
     for column, (key, value) in zip(columns, metric_items):
@@ -342,9 +355,11 @@ with summary_tab:
                 "검색 후보 · 벡터 {vector}건 · 키워드 {lexical}건 · 유사도 재정렬 {reranker}".format(
                 vector=search_metadata.get("vector_candidates", 0),
                 lexical=search_metadata.get("lexical_candidates", 0),
-                reranker="적용" if search_metadata.get("reranker_used") else "미적용",
+                reranker=reranker_display,
             )
         )
+        if not search_metadata.get("reranker_used") and search_metadata.get("reranker_reason"):
+            st.caption(f"유사도 재정렬 사유 · {search_metadata['reranker_reason']}")
     warnings = result.get("warnings") or []
     for warning in warnings:
         st.warning(warning)

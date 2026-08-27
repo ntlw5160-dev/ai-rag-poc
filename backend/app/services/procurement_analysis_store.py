@@ -15,7 +15,7 @@ METRIC_LABELS = {
     "bid_count": "전체 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 공고 수",
+    "it_bid_count": "IT 분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "업체 수",

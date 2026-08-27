@@ -196,7 +196,10 @@ class ProcurementQuestionAnalysisService:
             "lexical_candidates": 0,
             "fusion": "reciprocal_rank_fusion",
             "reranker_used": False,
+            "reranker_status": "no_candidates",
+            "reranker_reason": "재정렬할 유사사업 검색 후보가 없습니다.",
         }
+        reranker_statuses: list[tuple[str, str]] = []
         search_by_business_type: dict[str, list[dict[str, Any]]] = {}
         hit_by_key: dict[str, dict[str, Any]] = {}
         for business_type in request.business_types:
@@ -217,6 +220,12 @@ class ProcurementQuestionAnalysisService:
                 search_metadata["reranker_used"] = bool(
                     search_metadata["reranker_used"] or type_metadata.get("reranker_used")
                 )
+                reranker_statuses.append(
+                    (
+                        str(type_metadata.get("reranker_status") or "no_candidates"),
+                        str(type_metadata.get("reranker_reason") or ""),
+                    )
+                )
                 warnings.extend(
                     f"{business_type} 유사사업 검색: {warning}"
                     for warning in (type_metadata.get("warnings") or [])
@@ -228,12 +237,28 @@ class ProcurementQuestionAnalysisService:
                         hit_by_key[key] = hit
             except Exception as exc:
                 search_by_business_type[business_type] = []
+                reranker_statuses.append(("error", str(exc)))
                 warnings.append(f"{business_type} 유사사업 검색 제외: {exc}")
         similar_bids = sorted(
             hit_by_key.values(),
             key=lambda item: float(item.get("final_score") or 0),
             reverse=True,
         )[: request.top_k]
+        if search_metadata["reranker_used"]:
+            search_metadata["reranker_status"] = "applied"
+            search_metadata["reranker_reason"] = ""
+        else:
+            status_priority = ("error", "no_scores", "disabled", "no_candidates", "not_requested")
+            selected_status = next(
+                (status for status in status_priority if any(item[0] == status for item in reranker_statuses)),
+                "no_candidates",
+            )
+            selected_reason = next(
+                (reason for status, reason in reranker_statuses if status == selected_status and reason),
+                "재정렬할 유사사업 검색 후보가 없습니다.",
+            )
+            search_metadata["reranker_status"] = selected_status
+            search_metadata["reranker_reason"] = selected_reason
 
         builder = ResultBuilder()
         try:
@@ -270,9 +295,7 @@ class ProcurementQuestionAnalysisService:
                 "metrics": type_builder.metrics,
             }
 
-        if request.use_gds and (request.it_only or request.it_categories):
-            warnings.append("IT 범위 분석에서는 전체 조달망 기준 GDS 순위를 제외했습니다.")
-        elif request.use_gds and question_type in {
+        if request.use_gds and question_type in {
             ProcurementQuestionType.COMPETITION_LANDSCAPE,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
             ProcurementQuestionType.MARKET_ECOSYSTEM,
@@ -281,8 +304,14 @@ class ProcurementQuestionAnalysisService:
                 gds_rows = self.gds_service.supplier_centrality(
                     relationship_type="COMPETED_WITH",
                     limit=request.top_k,
+                    business_types=request.business_types,
+                    start_year=request.start_year,
+                    end_year=request.end_year,
+                    it_only=request.it_only,
+                    it_categories=request.it_categories,
                 )
                 builder.metrics["gds_competition_centrality"] = gds_rows
+                builder.metrics["gds_scope"] = "IT 필터 범위" if request.it_only or request.it_categories else "선택 분석 범위"
             except ProcurementGdsError as exc:
                 warnings.append(f"GDS 경쟁 중심성 제외: {exc}")
             if question_type in {
@@ -293,6 +322,11 @@ class ProcurementQuestionAnalysisService:
                     cooperation_rows = self.gds_service.supplier_centrality(
                         relationship_type="COOPERATED_WITH",
                         limit=request.top_k,
+                        business_types=request.business_types,
+                        start_year=request.start_year,
+                        end_year=request.end_year,
+                        it_only=request.it_only,
+                        it_categories=request.it_categories,
                     )
                     builder.metrics["gds_cooperation_centrality"] = cooperation_rows
                 except ProcurementGdsError as exc:
@@ -395,7 +429,15 @@ class ProcurementQuestionAnalysisService:
                OR toLower(coalesce(agency.normalized_name, '')) CONTAINS toLower($agency_name)
                OR agency.source_code = $agency_name
             WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
-            MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
+            CALL (agency) {
+                MATCH (agency)-[:ISSUED|DEMANDED]->(all_bid:BidNotice)
+                WHERE all_bid.business_type IN $business_types
+                  AND all_bid.notice_date IS NOT NULL
+                  AND left(toString(all_bid.notice_date), 10) >= $start_date
+                  AND left(toString(all_bid.notice_date), 10) <= $end_date
+                RETURN count(DISTINCT all_bid) AS total_bid_count
+            }
+            OPTIONAL MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
               AND (NOT $it_only OR coalesce(bid.is_it, false))
               AND (size($it_categories) = 0 OR any(it IN coalesce(bid.it_categories, []) WHERE it IN $it_categories))
@@ -405,6 +447,7 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
+                   total_bid_count,
                    bid.bid_key AS bid_key, bid.bid_notice_no AS bid_notice_no,
                    bid.title AS bid_title, bid.business_type AS business_type,
                    coalesce(bid.is_it, false) AS is_it,
@@ -422,9 +465,13 @@ class ProcurementQuestionAnalysisService:
         category_counts: Counter[str] = Counter()
         it_category_counts: Counter[str] = Counter()
         agency_key = None
+        analyzed_bid_count = 0
         for row in rows:
             agency_key = row.get("agency_key")
             agency_node = builder.node("Agency", agency_key, row.get("agency_name"))
+            if not row.get("bid_key"):
+                continue
+            analyzed_bid_count += 1
             bid_node = builder.node(
                 "BidNotice",
                 row.get("bid_key"),
@@ -483,12 +530,20 @@ class ProcurementQuestionAnalysisService:
             {
                 "agency_key": agency_key,
                 "agency_name": rows[0].get("agency_name") if rows else agency_name,
-                "bid_count": len(rows),
+                "bid_count": (
+                    int(rows[0]["total_bid_count"])
+                    if rows and rows[0].get("total_bid_count") is not None
+                    else analyzed_bid_count
+                ),
                 "top_categories": [
                     {"name": name, "count": count}
                     for name, count in category_counts.most_common(request.top_k)
                 ],
-                "it_bid_count": sum(1 for row in rows if row.get("is_it")),
+                "it_bid_count": (
+                    analyzed_bid_count
+                    if request.it_only or request.it_categories
+                    else sum(1 for row in rows if row.get("bid_key") and row.get("is_it"))
+                ),
                 "top_it_categories": [
                     {"name": name, "count": count}
                     for name, count in it_category_counts.most_common(request.top_k)

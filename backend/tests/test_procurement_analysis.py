@@ -141,6 +141,29 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(payload["query"], "AI 클라우드 사업")
         self.assertEqual(payload["candidates"][0]["id"], "A")
 
+    def test_reports_why_reranker_was_not_applied(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return []
+
+        service = ProcurementHybridSearchService(FakeGraph())
+        ollama_stub = types.ModuleType("app.services.ollama_service")
+        ollama_stub.embed_with_ollama = lambda *args, **kwargs: [[0.0] * 1024]
+        with patch.dict(sys.modules, {"app.services.ollama_service": ollama_stub}):
+            hits, metadata = service.search(
+                "AI 클라우드 사업",
+                start_year=2022,
+                end_year=2025,
+                business_types=["용역"],
+                it_only=True,
+                limit=5,
+            )
+
+        self.assertEqual(hits, [])
+        self.assertFalse(metadata["reranker_used"])
+        self.assertEqual(metadata["reranker_status"], "no_candidates")
+        self.assertIn("검색 후보", metadata["reranker_reason"])
+
     def test_builds_grounded_agency_analysis_response(self) -> None:
         class FakeGraph:
             call_count = 0
@@ -234,6 +257,59 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertEqual(response.rankings, [])
         self.assertEqual(graph.parameters["row_limit"], 10_000)
+
+    def test_it_only_analysis_keeps_total_and_it_counts_separate(self) -> None:
+        class FakeGraph:
+            call_count = 0
+
+            def run(self, query, parameters=None):
+                self.call_count += 1
+                if self.call_count == 1:
+                    return [
+                        {
+                            "agency_key": "B550928",
+                            "agency_name": "국민건강보험공단",
+                            "total_bid_count": 10,
+                            "bid_key": "IT-1",
+                            "bid_title": "AI 시스템 구축",
+                            "business_type": "용역",
+                            "is_it": True,
+                            "it_categories": ["AI"],
+                            "notice_date": "2024-01-01",
+                            "categories": [],
+                            "suppliers": [],
+                        },
+                        {
+                            "agency_key": "B550928",
+                            "agency_name": "국민건강보험공단",
+                            "total_bid_count": 10,
+                            "bid_key": "IT-2",
+                            "bid_title": "클라우드 운영",
+                            "business_type": "용역",
+                            "is_it": True,
+                            "it_categories": ["클라우드"],
+                            "notice_date": "2024-02-01",
+                            "categories": [],
+                            "suppliers": [],
+                        },
+                    ]
+                return []
+
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="국민건강보험공단 IT 사업",
+                question_type=ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                agency_name="국민건강보험공단",
+                it_only=True,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(response.metrics["bid_count"], 10)
+        self.assertEqual(response.metrics["it_bid_count"], 2)
 
     def test_searches_similar_businesses_separately_by_business_type(self) -> None:
         class FakeGraph:
@@ -413,6 +489,37 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(rows[0]["algorithm"], "PageRank")
         self.assertTrue(any("gds.graph.project" in query for query in graph.queries))
         self.assertTrue(any("gds.graph.drop" in query for query in graph.queries))
+
+    def test_gds_it_ranking_projects_only_selected_scope(self) -> None:
+        class FakeGraph:
+            queries: list[str] = []
+            parameters: list[dict] = []
+
+            def run(self, query, parameters=None):
+                self.queries.append(query)
+                self.parameters.append(parameters or {})
+                if "pageRank.stream" in query:
+                    return [{"key": "supplier-1", "name": "IT업체", "score": 0.2}]
+                return [{"graphName": (parameters or {}).get("graph_name", "test")}]
+
+        graph = FakeGraph()
+        rows = ProcurementGdsService(graph).supplier_centrality(
+            relationship_type="COMPETED_WITH",
+            limit=5,
+            business_types=["용역"],
+            start_year=2022,
+            end_year=2025,
+            it_only=True,
+            it_categories=["보안"],
+        )
+
+        projection_query = next(query for query in graph.queries if "gds.graph.project" in query)
+        self.assertIn("PARTICIPATED_IN", projection_query)
+        self.assertIn("coalesce(item.is_it, false)", projection_query)
+        self.assertIn("item.it_categories", projection_query)
+        self.assertEqual(graph.parameters[0]["business_types"], ["용역"])
+        self.assertEqual(graph.parameters[0]["it_categories"], ["보안"])
+        self.assertEqual(rows[0]["name"], "IT업체")
 
     def test_hybrid_search_accepts_iso_datetime_notice_dates(self) -> None:
         class FakeGraph:

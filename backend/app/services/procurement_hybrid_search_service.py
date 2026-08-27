@@ -230,11 +230,25 @@ class ProcurementHybridSearchService:
             limit=max(limit, settings.procurement_reranker_candidates),
         )
         reranker_used = False
-        if use_reranker and settings.procurement_reranker_enabled and hits:
+        reranker_status = "not_requested"
+        reranker_reason = "유사도 재정렬을 요청하지 않았습니다."
+        if not use_reranker:
+            pass
+        elif not settings.procurement_reranker_enabled:
+            reranker_status = "disabled"
+            reranker_reason = "Reranker 설정이 비활성화되어 있습니다."
+        elif not hits:
+            reranker_status = "no_candidates"
+            reranker_reason = "재정렬할 유사사업 검색 후보가 없습니다."
+        else:
+            reranker_status = "running"
+            reranker_reason = ""
             try:
                 scores = self._rerank(query, hits[: settings.procurement_reranker_candidates])
                 if scores:
                     reranker_used = True
+                    reranker_status = "applied"
+                    reranker_reason = ""
                     for hit in hits:
                         score = scores.get(hit["bid_key"])
                         if score is not None:
@@ -244,7 +258,12 @@ class ProcurementHybridSearchService:
                                 6,
                             )
                     hits.sort(key=lambda item: item["final_score"], reverse=True)
+                else:
+                    reranker_status = "no_scores"
+                    reranker_reason = "Reranker가 유효한 점수를 반환하지 않았습니다."
             except Exception as exc:
+                reranker_status = "error"
+                reranker_reason = str(exc)
                 warnings.append(f"Reranker 제외: {exc}")
 
         return hits[:limit], {
@@ -252,6 +271,8 @@ class ProcurementHybridSearchService:
             "lexical_candidates": len(lexical_rows),
             "fusion": "reciprocal_rank_fusion",
             "reranker_used": reranker_used,
+            "reranker_status": reranker_status,
+            "reranker_reason": reranker_reason,
             "reranker_model": settings.procurement_reranker_model,
             "warnings": warnings,
         }
