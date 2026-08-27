@@ -101,12 +101,18 @@ class ProcurementCollectionService:
             raise ValueError("대상 기관 코드와 기관명이 모두 필요합니다.")
 
     @staticmethod
-    def ensure_storage() -> None:
+    def ensure_storage(
+        *,
+        legacy_agency_code: str = "",
+        legacy_agency_name: str = "",
+    ) -> None:
         ddl_statements = (
             "CREATE SCHEMA IF NOT EXISTS procurement_graph",
             """
             CREATE TABLE IF NOT EXISTS procurement_graph.collection_jobs (
                 id BIGSERIAL PRIMARY KEY,
+                agency_code VARCHAR(50) NOT NULL,
+                agency_name VARCHAR(300) NOT NULL,
                 api_name VARCHAR(50) NOT NULL,
                 operation_name VARCHAR(120) NOT NULL,
                 business_type VARCHAR(20) NOT NULL,
@@ -121,7 +127,7 @@ class ProcurementCollectionService:
                 started_at TIMESTAMPTZ,
                 completed_at TIMESTAMPTZ,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                UNIQUE(operation_name, business_type, period_start, period_end, page_no)
+                UNIQUE(agency_code, operation_name, business_type, period_start, period_end, page_no)
             )
             """,
             """
@@ -149,6 +155,93 @@ class ProcurementCollectionService:
         with engine.begin() as connection:
             for statement in ddl_statements:
                 connection.execute(text(statement))
+            connection.execute(
+                text(
+                    """
+                    ALTER TABLE procurement_graph.collection_jobs
+                    ADD COLUMN IF NOT EXISTS agency_code VARCHAR(50)
+                    """
+                )
+            )
+            connection.execute(
+                text(
+                    """
+                    ALTER TABLE procurement_graph.collection_jobs
+                    ADD COLUMN IF NOT EXISTS agency_name VARCHAR(300)
+                    """
+                )
+            )
+            connection.execute(
+                text(
+                    """
+                    UPDATE procurement_graph.collection_jobs
+                    SET agency_code = COALESCE(NULLIF(agency_code, ''), :agency_code),
+                        agency_name = COALESCE(NULLIF(agency_name, ''), :agency_name)
+                    WHERE agency_code IS NULL OR agency_code = ''
+                       OR agency_name IS NULL OR agency_name = ''
+                    """
+                ),
+                {
+                    "agency_code": legacy_agency_code.strip(),
+                    "agency_name": legacy_agency_name.strip(),
+                },
+            )
+            missing_identity = connection.execute(
+                text(
+                    """
+                    SELECT count(*)
+                    FROM procurement_graph.collection_jobs
+                    WHERE agency_code IS NULL OR agency_code = ''
+                       OR agency_name IS NULL OR agency_name = ''
+                    """
+                )
+            ).scalar_one()
+            if missing_identity:
+                raise ValueError(
+                    "기존 수집 작업에 부여할 기관 코드와 기관명이 필요합니다."
+                )
+
+            old_constraints = connection.execute(
+                text(
+                    """
+                    SELECT conname
+                    FROM pg_constraint
+                    WHERE conrelid = 'procurement_graph.collection_jobs'::regclass
+                      AND contype = 'u'
+                      AND pg_get_constraintdef(oid) NOT ILIKE '%agency_code%'
+                      AND pg_get_constraintdef(oid) ILIKE '%operation_name%'
+                      AND pg_get_constraintdef(oid) ILIKE '%period_start%'
+                    """
+                )
+            ).scalars().all()
+            for constraint_name in old_constraints:
+                quoted_name = str(constraint_name).replace('"', '""')
+                connection.execute(
+                    text(
+                        "ALTER TABLE procurement_graph.collection_jobs "
+                        f'DROP CONSTRAINT "{quoted_name}"'
+                    )
+                )
+            connection.execute(
+                text(
+                    """
+                    ALTER TABLE procurement_graph.collection_jobs
+                    ALTER COLUMN agency_code SET NOT NULL,
+                    ALTER COLUMN agency_name SET NOT NULL
+                    """
+                )
+            )
+            connection.execute(
+                text(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS ux_collection_jobs_agency_operation_period_page
+                    ON procurement_graph.collection_jobs (
+                        agency_code, operation_name, business_type,
+                        period_start, period_end, page_no
+                    )
+                    """
+                )
+            )
 
     def collect(
         self,
@@ -257,8 +350,8 @@ class ProcurementCollectionService:
             )
             return PageCollectionResult(status="failed", total_count=0, item_count=0)
 
-    @staticmethod
     def _claim_job(
+        self,
         operation: ProcurementOperation,
         period: MonthPeriod,
         page_no: int,
@@ -267,18 +360,25 @@ class ProcurementCollectionService:
         insert_sql = text(
             """
             INSERT INTO procurement_graph.collection_jobs (
+                agency_code, agency_name,
                 api_name, operation_name, business_type,
                 period_start, period_end, page_no, status
             ) VALUES (
+                :agency_code, :agency_name,
                 :api_name, :operation_name, :business_type,
                 :period_start, :period_end, :page_no, 'pending'
             )
-            ON CONFLICT (operation_name, business_type, period_start, period_end, page_no)
-            DO UPDATE SET updated_at = NOW()
+            ON CONFLICT (
+                agency_code, operation_name, business_type,
+                period_start, period_end, page_no
+            )
+            DO UPDATE SET agency_name = EXCLUDED.agency_name, updated_at = NOW()
             RETURNING id, status, total_count
             """
         )
         params = {
+            "agency_code": self.agency_code,
+            "agency_name": self.agency_name,
             "api_name": operation.api_name,
             "operation_name": operation.job_operation_name,
             "business_type": operation.business_type,

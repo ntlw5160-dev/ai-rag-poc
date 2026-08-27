@@ -32,6 +32,16 @@ SUPPORTED_APIS = (
 SUPPORTED_BUSINESS_TYPES = ("물품", "공사", "용역")
 
 
+def parse_agency(value: str) -> tuple[str, str]:
+    try:
+        code, name = (item.strip() for item in value.split("=", 1))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("기관은 기관코드=기관명 형식이어야 합니다.") from exc
+    if not code or not name:
+        raise argparse.ArgumentTypeError("기관 코드와 기관명을 모두 입력하세요.")
+    return code, name
+
+
 def _configured_business_types() -> list[str]:
     values = [value.strip() for value in settings.procurement_business_types.split(",")]
     return [value for value in values if value]
@@ -40,6 +50,13 @@ def _configured_business_types() -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="나라장터 데이터를 기관별·월별로 수집해 PostgreSQL 원문 보관소에 저장합니다.",
+    )
+    parser.add_argument(
+        "--agency",
+        action="append",
+        type=parse_agency,
+        metavar="기관코드=기관명",
+        help="수집 기관입니다. 여러 번 지정할 수 있으며 생략하면 .env의 기관을 사용합니다.",
     )
     parser.add_argument(
         "--start-month",
@@ -89,6 +106,7 @@ def _print_plan(
     business_types: list[str],
     api_names: set[str] | None,
     workers: int,
+    agencies: list[tuple[str, str]],
 ) -> tuple[int, int]:
     periods = iter_month_periods(start_month, end_month)
     operations = build_procurement_operations(business_types)
@@ -97,11 +115,13 @@ def _print_plan(
 
     print("나라장터 월별 수집 계획")
     print(f"- 기간: {periods[0].start.isoformat()} ~ {periods[-1].end.isoformat()} ({len(periods)}개월)")
-    print(f"- 기관: {settings.procurement_target_agency_name} ({settings.procurement_target_agency_code})")
+    print(f"- 기관 수: {len(agencies)}개")
+    for agency_code, agency_name in agencies:
+        print(f"  · {agency_name} ({agency_code})")
     print(f"- 업무: {', '.join(business_types)}")
     print(f"- API: {', '.join(sorted(api_names or set(SUPPORTED_APIS)))}")
     print(f"- 월별 작업 유형: {len(operations)}개")
-    print(f"- 최초 페이지 작업: {len(periods) * len(operations)}개")
+    print(f"- 최초 페이지 작업: {len(periods) * len(operations) * len(agencies)}개")
     print(f"- 동시 작업: {max(1, workers)}개")
     print("  실제 페이지 수는 각 API의 totalCount 확인 후 자동으로 늘어납니다.")
     return len(periods), len(operations)
@@ -111,6 +131,12 @@ def main() -> int:
     args = build_parser().parse_args()
     business_types = args.business_type or _configured_business_types()
     api_names = set(args.api) if args.api else None
+    agencies = args.agency or [
+        (
+            settings.procurement_target_agency_code,
+            settings.procurement_target_agency_name,
+        )
+    ]
 
     try:
         _print_plan(
@@ -119,35 +145,42 @@ def main() -> int:
             business_types=business_types,
             api_names=api_names,
             workers=args.workers,
+            agencies=agencies,
         )
         if args.dry_run:
             print("드라이런 완료: API 호출과 DB 변경은 수행하지 않았습니다.")
             return 0
 
-        ProcurementCollectionService.ensure_storage()
+        ProcurementCollectionService.ensure_storage(
+            legacy_agency_code=settings.procurement_target_agency_code,
+            legacy_agency_name=settings.procurement_target_agency_name,
+        )
+        failed_pages = 0
         with ProcurementApiClient() as api_client:
-            service = ProcurementCollectionService(
-                api_client=api_client,
-                agency_code=settings.procurement_target_agency_code,
-                agency_name=settings.procurement_target_agency_name,
-                workers=args.workers,
-                progress=print,
-            )
-            summary = service.collect(
-                start_month=args.start_month,
-                end_month=args.end_month,
-                business_types=business_types,
-                api_names=api_names,
-                force=args.force,
-            )
-
-        print("수집 종료")
-        print(f"- 월별 API 작업: {summary.planned_month_operations}개")
-        print(f"- 완료 페이지: {summary.completed_pages}개")
-        print(f"- 건너뛴 페이지: {summary.skipped_pages}개")
-        print(f"- 실패 페이지: {summary.failed_pages}개")
-        print(f"- 이번 실행 저장 항목: {summary.collected_items}건")
-        return 1 if summary.failed_pages else 0
+            for agency_code, agency_name in agencies:
+                print(f"\n[{agency_name}] 수집을 시작합니다.")
+                service = ProcurementCollectionService(
+                    api_client=api_client,
+                    agency_code=agency_code,
+                    agency_name=agency_name,
+                    workers=args.workers,
+                    progress=print,
+                )
+                summary = service.collect(
+                    start_month=args.start_month,
+                    end_month=args.end_month,
+                    business_types=business_types,
+                    api_names=api_names,
+                    force=args.force,
+                )
+                failed_pages += summary.failed_pages
+                print(f"[{agency_name}] 수집 종료")
+                print(f"- 월별 API 작업: {summary.planned_month_operations}개")
+                print(f"- 완료 페이지: {summary.completed_pages}개")
+                print(f"- 건너뛴 페이지: {summary.skipped_pages}개")
+                print(f"- 실패 페이지: {summary.failed_pages}개")
+                print(f"- 이번 실행 저장 항목: {summary.collected_items}건")
+        return 1 if failed_pages else 0
     except KeyboardInterrupt:
         print("\n사용자가 수집을 중단했습니다. 다음 실행에서 완료 페이지는 자동으로 건너뜁니다.")
         return 130
