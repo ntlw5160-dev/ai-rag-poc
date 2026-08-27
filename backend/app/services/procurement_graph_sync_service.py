@@ -100,6 +100,27 @@ class ProcurementGraphSyncService:
             driver.close()
         return summary
 
+    def rebuild_supplier_relationships(self) -> GraphSyncSummary:
+        if not settings.neo4j_password:
+            raise ValueError("NEO4J_PASSWORD가 backend/.env에 설정되지 않았습니다.")
+        try:
+            from neo4j import GraphDatabase
+        except ImportError as exc:
+            raise RuntimeError("neo4j Python 패키지가 설치되지 않았습니다.") from exc
+
+        driver = GraphDatabase.driver(
+            settings.neo4j_uri,
+            auth=(settings.neo4j_username, settings.neo4j_password),
+        )
+        summary = GraphSyncSummary()
+        try:
+            driver.verify_connectivity()
+            with driver.session(database=settings.neo4j_database) as session:
+                self._rebuild_supplier_relationships(session, summary)
+        finally:
+            driver.close()
+        return summary
+
     @staticmethod
     def _ensure_graph_schema(session: Any) -> None:
         statements = (
@@ -547,40 +568,7 @@ class ProcurementGraphSyncService:
             ORDER BY entity_key
             """,
         )
-        self._run_relationship_batches(
-            session,
-            """
-            UNWIND $rows AS row
-            MATCH (bid:BidNotice {bid_key: row.entity_key})
-            MATCH (left:Supplier)-[:PARTICIPATED_IN]->(bid)
-                  <-[:PARTICIPATED_IN]-(right:Supplier)
-            WHERE left.supplier_key < right.supplier_key
-            WITH DISTINCT left, right, bid
-            MERGE (left)-[r:COMPETED_WITH]->(right)
-            ON CREATE SET
-                r.competition_count=1,
-                r.first_competed_at=bid.notice_date,
-                r.last_competed_at=bid.notice_date
-            ON MATCH SET
-                r.competition_count=coalesce(r.competition_count, 0) + 1,
-                r.first_competed_at=CASE
-                    WHEN bid.notice_date IS NULL THEN r.first_competed_at
-                    WHEN r.first_competed_at IS NULL
-                         OR bid.notice_date < r.first_competed_at
-                    THEN bid.notice_date
-                    ELSE r.first_competed_at
-                END,
-                r.last_competed_at=CASE
-                    WHEN bid.notice_date IS NULL THEN r.last_competed_at
-                    WHEN r.last_competed_at IS NULL
-                         OR bid.notice_date > r.last_competed_at
-                    THEN bid.notice_date
-                    ELSE r.last_competed_at
-                END
-            """,
-            bid_keys,
-            label="경쟁관계",
-        )
+        self._rebuild_competition_relationships(session, bid_keys)
         competition_count = session.run(
             "MATCH ()-[r:COMPETED_WITH]->() RETURN count(r) AS count"
         ).single()["count"]
@@ -636,6 +624,151 @@ class ProcurementGraphSyncService:
         self.progress(
             f"Neo4j 업체관계: 경쟁 {competition_count}개, 협력 {cooperation_count}개"
         )
+
+    def _rebuild_competition_relationships(
+        self,
+        session: Any,
+        bid_keys: list[str],
+    ) -> None:
+        merge_cypher = """
+            UNWIND $rows AS row
+            MATCH (left:Supplier {supplier_key: row.left_key})
+            MATCH (right:Supplier {supplier_key: row.right_key})
+            MERGE (left)-[r:COMPETED_WITH]->(right)
+            ON CREATE SET
+                r.competition_count=1,
+                r.first_competed_at=row.notice_date,
+                r.last_competed_at=row.notice_date,
+                r.competition_basis='winner_vs_participant'
+            ON MATCH SET
+                r.competition_count=coalesce(r.competition_count, 0) + 1,
+                r.first_competed_at=CASE
+                    WHEN row.notice_date IS NULL THEN r.first_competed_at
+                    WHEN r.first_competed_at IS NULL
+                         OR row.notice_date < r.first_competed_at
+                    THEN row.notice_date
+                    ELSE r.first_competed_at
+                END,
+                r.last_competed_at=CASE
+                    WHEN row.notice_date IS NULL THEN r.last_competed_at
+                    WHEN r.last_competed_at IS NULL
+                         OR row.notice_date > r.last_competed_at
+                    THEN row.notice_date
+                    ELSE r.last_competed_at
+                END,
+                r.competition_basis='winner_vs_participant'
+        """
+        total = len(bid_keys)
+        skipped_without_winner = 0
+        created_pair_events = 0
+        for processed, bid_key in enumerate(bid_keys, start=1):
+            participant_records = list(
+                session.run(
+                    """
+                    MATCH (bid:BidNotice {bid_key: $bid_key})
+                    MATCH (supplier:Supplier)-[participation:PARTICIPATED_IN]->(bid)
+                    WITH bid, supplier,
+                         max(CASE
+                             WHEN coalesce(participation.is_winner, false)
+                                  OR participation.participation_role='winner'
+                             THEN 1 ELSE 0
+                         END) AS won
+                    RETURN supplier.supplier_key AS supplier_key,
+                           (won=1) AS is_winner,
+                           bid.notice_date AS notice_date
+                    """,
+                    bid_key=bid_key,
+                )
+            )
+            participant_keys = {
+                str(record["supplier_key"])
+                for record in participant_records
+                if record.get("supplier_key") is not None
+            }
+            winner_keys = {
+                str(record["supplier_key"])
+                for record in participant_records
+                if record.get("supplier_key") is not None and record.get("is_winner")
+            }
+            if not winner_keys:
+                winner_keys = {
+                    str(record["supplier_key"])
+                    for record in session.run(
+                        """
+                        MATCH (bid:BidNotice {bid_key: $bid_key})
+                              -[:RESULTED_IN]->(:Contract)
+                              -[:AWARDED_TO]->(supplier:Supplier)
+                        RETURN DISTINCT supplier.supplier_key AS supplier_key
+                        """,
+                        bid_key=bid_key,
+                    )
+                    if record.get("supplier_key") is not None
+                }
+            competitor_keys = participant_keys - winner_keys
+            if not winner_keys or not competitor_keys:
+                if not winner_keys:
+                    skipped_without_winner += 1
+            else:
+                notice_date = next(
+                    (
+                        record.get("notice_date")
+                        for record in participant_records
+                        if record.get("notice_date") is not None
+                    ),
+                    None,
+                )
+                created_pair_events += self._run_row_stream_batches(
+                    session,
+                    merge_cypher,
+                    self._competition_pair_rows(
+                        winner_keys,
+                        competitor_keys,
+                        notice_date,
+                    ),
+                )
+            if processed == total or processed % 100 == 0:
+                self.progress(
+                    "Neo4j 경쟁관계: "
+                    f"{processed}/{total}개 공고 처리, "
+                    f"직접 경쟁 {created_pair_events}건, "
+                    f"낙찰업체 미확인 {skipped_without_winner}건"
+                )
+
+    @staticmethod
+    def _competition_pair_rows(
+        winner_keys: set[str],
+        competitor_keys: set[str],
+        notice_date: Any,
+    ) -> Iterable[dict[str, Any]]:
+        for winner_key in sorted(winner_keys):
+            for competitor_key in sorted(competitor_keys):
+                if winner_key == competitor_key:
+                    continue
+                left_key, right_key = sorted((winner_key, competitor_key))
+                yield {
+                    "left_key": left_key,
+                    "right_key": right_key,
+                    "notice_date": notice_date,
+                }
+
+    def _run_row_stream_batches(
+        self,
+        session: Any,
+        cypher: str,
+        rows: Iterable[dict[str, Any]],
+    ) -> int:
+        batch: list[dict[str, Any]] = []
+        processed = 0
+        for row in rows:
+            batch.append(row)
+            if len(batch) >= self.batch_size:
+                session.run(cypher, rows=batch).consume()
+                processed += len(batch)
+                batch = []
+        if batch:
+            session.run(cypher, rows=batch).consume()
+            processed += len(batch)
+        return processed
 
     def _delete_supplier_relationships(
         self,

@@ -95,6 +95,34 @@ class ProcurementGraphSyncTests(unittest.TestCase):
         )
         self.assertEqual(messages[-1], "Neo4j 경쟁관계: 3/3개 기준 처리")
 
+    def test_builds_only_winner_to_participant_competition_pairs(self) -> None:
+        rows = list(
+            ProcurementGraphSyncService._competition_pair_rows(
+                {"W1", "W2"},
+                {"P1", "P2"},
+                "2025-01-01",
+            )
+        )
+
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(
+            {(row["left_key"], row["right_key"]) for row in rows},
+            {("P1", "W1"), ("P2", "W1"), ("P1", "W2"), ("P2", "W2")},
+        )
+
+    def test_streams_competition_pairs_in_database_batches(self) -> None:
+        session = _Session()
+        service = ProcurementGraphSyncService(batch_size=2)
+
+        processed = service._run_row_stream_batches(
+            session,
+            "UNWIND $rows AS row RETURN row",
+            ({"value": value} for value in range(5)),
+        )
+
+        self.assertEqual(processed, 5)
+        self.assertEqual([len(call[1]["rows"]) for call in session.calls], [2, 2, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

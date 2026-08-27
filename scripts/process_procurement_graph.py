@@ -24,6 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--end-month", default=settings.procurement_end_month)
     parser.add_argument("--normalize-only", action="store_true")
     parser.add_argument("--neo4j-only", action="store_true")
+    parser.add_argument(
+        "--relationships-only",
+        action="store_true",
+        help="이미 적재된 Neo4j 데이터에서 업체 경쟁·협력 관계만 다시 생성합니다.",
+    )
     parser.add_argument("--skip-embeddings", action="store_true")
     parser.add_argument("--force-embeddings", action="store_true")
     parser.add_argument("--allow-incomplete", action="store_true")
@@ -33,8 +38,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    if args.normalize_only and args.neo4j_only:
-        print("--normalize-only와 --neo4j-only는 함께 사용할 수 없습니다.")
+    selected_modes = sum(
+        bool(value)
+        for value in (args.normalize_only, args.neo4j_only, args.relationships_only)
+    )
+    if selected_modes > 1:
+        print(
+            "--normalize-only, --neo4j-only, --relationships-only 중 "
+            "하나만 지정할 수 있습니다."
+        )
         return 2
 
     try:
@@ -55,20 +67,34 @@ def main() -> int:
                 "수집을 재실행하거나 --allow-incomplete를 지정하세요."
             )
 
-        if not args.neo4j_only:
+        if not args.neo4j_only and not args.relationships_only:
             summary = transform.normalize(start_month=start_month, end_month=end_month)
             print("정규화 완료")
             print(f"- 원본: {summary.raw_pages}페이지, {summary.raw_items}건")
 
         if not args.normalize_only:
             graph = ProcurementGraphSyncService(progress=print, batch_size=args.batch_size)
-            summary = graph.sync(
-                include_embeddings=not args.skip_embeddings,
-                force_embeddings=args.force_embeddings,
-            )
-            print("Neo4j 적재 완료")
-            print(f"- 노드: {sum(summary.nodes.values())}개")
-            print(f"- 임베딩: {summary.embedded_bid_notices}개")
+            if args.relationships_only:
+                summary = graph.rebuild_supplier_relationships()
+            else:
+                summary = graph.sync(
+                    include_embeddings=not args.skip_embeddings,
+                    force_embeddings=args.force_embeddings,
+                )
+            if args.relationships_only:
+                print("Neo4j 업체 경쟁·협력 관계 재생성 완료")
+                print(
+                    "- 경쟁관계: "
+                    f"{summary.relationships.get('COMPETED_WITH', 0)}개"
+                )
+                print(
+                    "- 협력관계: "
+                    f"{summary.relationships.get('COOPERATED_WITH', 0)}개"
+                )
+            else:
+                print("Neo4j 적재 완료")
+                print(f"- 노드: {sum(summary.nodes.values())}개")
+                print(f"- 임베딩: {summary.embedded_bid_notices}개")
         return 0
     except KeyboardInterrupt:
         print("\n작업을 중단했습니다. 다시 실행하면 UPSERT 방식으로 이어서 처리됩니다.")
