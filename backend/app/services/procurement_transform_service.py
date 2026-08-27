@@ -340,7 +340,10 @@ class ProcurementTransformService:
                 item.get("bidNtceDtlCn"),
             )
         )
-        it = classify_it_text(search_text, technologies)
+        it = classify_it_text(
+            search_text, technologies, raw_item=item,
+            product_codes=[category_code], product_names=[category_name],
+        )
         params = {
             **identity,
             "business_type": business_type,
@@ -447,7 +450,10 @@ class ProcurementTransformService:
                 item.get("baseDtls"),
             )
         )
-        it = classify_it_text(search_text, technologies)
+        it = classify_it_text(
+            search_text, technologies, raw_item=item,
+            product_codes=[category_code], product_names=[category_name],
+        )
         connection.execute(
             text(
                 """
@@ -686,7 +692,10 @@ class ProcurementTransformService:
                 item.get("rmrkCntnts"),
             )
         )
-        it = classify_it_text(search_text, technologies)
+        it = classify_it_text(
+            search_text, technologies, raw_item=item,
+            product_codes=[category_code], product_names=[category_name],
+        )
         connection.execute(
             text(
                 """
@@ -771,7 +780,10 @@ class ProcurementTransformService:
                 item.get("prdctDtlList"),
             )
         )
-        it = classify_it_text(search_text, technologies)
+        it = classify_it_text(
+            search_text, technologies, raw_item=item,
+            product_codes=[category_code], product_names=[category_name],
+        )
         connection.execute(
             text(
                 """

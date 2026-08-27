@@ -121,6 +121,70 @@ class ProcurementGraphSyncService:
             driver.close()
         return summary
 
+    def sync_it_classification(self) -> GraphSyncSummary:
+        """PostgreSQL의 IT 판정 속성만 Neo4j 기존 노드에 갱신합니다."""
+        if not settings.neo4j_password:
+            raise ValueError("NEO4J_PASSWORD가 backend/.env에 설정되지 않았습니다.")
+        try:
+            from neo4j import GraphDatabase
+        except ImportError as exc:
+            raise RuntimeError("neo4j Python 패키지가 설치되지 않았습니다.") from exc
+
+        driver = GraphDatabase.driver(
+            settings.neo4j_uri,
+            auth=(settings.neo4j_username, settings.neo4j_password),
+        )
+        summary = GraphSyncSummary()
+        try:
+            driver.verify_connectivity()
+            with driver.session(database=settings.neo4j_database) as session:
+                for table, label, key_column in (
+                    ("bid_notices", "BidNotice", "bid_key"),
+                    ("contracts", "Contract", "contract_key"),
+                    ("order_plans", "OrderPlan", "order_plan_key"),
+                    ("prespecs", "Prespec", "prespec_key"),
+                ):
+                    rows = self._fetch_rows(
+                        f"""
+                        SELECT {key_column} AS item_key, is_it, it_category,
+                               it_categories, classification_basis,
+                               it_classification_version
+                        FROM procurement_graph.{table}
+                        """
+                    )
+                    self._run_batches(
+                        session,
+                        f"""
+                        UNWIND $rows AS row
+                        MATCH (n:{label} {{{key_column}: row.item_key}})
+                        SET n.is_it=row.is_it,
+                            n.it_category=row.it_category,
+                            n.it_categories=row.it_categories,
+                            n.classification_basis=row.classification_basis,
+                            n.it_classification_version=row.it_classification_version
+                        WITH n, row
+                        OPTIONAL MATCH (n)-[old:IN_IT_DOMAIN]->(:ITDomain)
+                        DELETE old
+                        """,
+                        rows,
+                    )
+                    self._run_batches(
+                        session,
+                        f"""
+                        UNWIND $rows AS row
+                        MATCH (n:{label} {{{key_column}: row.item_key}})
+                        UNWIND row.it_categories AS category
+                        MERGE (domain:ITDomain {{name: category}})
+                        MERGE (n)-[:IN_IT_DOMAIN]->(domain)
+                        """,
+                        rows,
+                    )
+                    summary.nodes[label] = len(rows)
+                    self.progress(f"Neo4j {label} IT 분류: {len(rows)}개")
+        finally:
+            driver.close()
+        return summary
+
     @staticmethod
     def _ensure_graph_schema(session: Any) -> None:
         statements = (

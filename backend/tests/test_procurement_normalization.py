@@ -21,12 +21,54 @@ class ProcurementNormalizationTests(unittest.TestCase):
         self.assertTrue(result.is_it)
         self.assertEqual(result.it_category, "AI")
         self.assertEqual(result.it_categories, ["AI", "클라우드", "유지보수"])
-        self.assertTrue(any(value.startswith("클라우드:") for value in result.classification_basis))
+        self.assertIn("키워드:클라우드->클라우드", result.classification_basis)
 
     def test_does_not_classify_general_service_as_it(self) -> None:
         result = classify_it_text("청사 환경미화 및 시설관리 용역")
         self.assertFalse(result.is_it)
         self.assertIsNone(result.it_category)
+
+    def test_classifies_product_detail_code_without_keyword(self) -> None:
+        result = classify_it_text(product_codes=["8111159901"])
+        self.assertTrue(result.is_it)
+        self.assertEqual(result.it_category, "SW개발")
+        self.assertIn("물품·세부품명코드:8111159901->SW개발", result.classification_basis)
+
+    def test_classifies_maintenance_product_code(self) -> None:
+        result = classify_it_text(product_codes=["8111189901"])
+        self.assertEqual(result.it_categories, ["유지보수"])
+
+    def test_extracts_product_detail_code_and_name_from_raw_item(self) -> None:
+        result = classify_it_text(
+            raw_item={
+                "dtilPrdctClsfcNo": "8111229901",
+                "dtilPrdctClsfcNoNm": "소프트웨어유지및지원서비스",
+            }
+        )
+        self.assertIn("유지보수", result.it_categories)
+        self.assertIn("물품·세부품명코드:8111229901->유지보수", result.classification_basis)
+
+    def test_classifies_industry_and_license_codes(self) -> None:
+        software = classify_it_text(industry_codes=["1468"])
+        telecom = classify_it_text(industry_codes=["0036"])
+        self.assertEqual(software.it_categories, ["SW개발"])
+        self.assertEqual(telecom.it_categories, ["네트워크"])
+        self.assertIn("업종·면허코드:1468->SW개발", software.classification_basis)
+
+    def test_extracts_nested_industry_license_from_raw_item(self) -> None:
+        result = classify_it_text(
+            raw_item={
+                "qualification": [
+                    {"lmtIndstrytyCd": "1542", "lmtIndstrytyNm": "정보보호 전문서비스 기업"}
+                ]
+            }
+        )
+        self.assertEqual(result.it_categories, ["보안"])
+        self.assertTrue(any(value.startswith("업종·면허코드:1542") for value in result.classification_basis))
+
+    def test_arbitrary_procurement_code_is_not_it(self) -> None:
+        result = classify_it_text(product_codes=["9999999999"], industry_codes=["9999"])
+        self.assertFalse(result.is_it)
 
     def test_extracts_nested_response_items(self) -> None:
         payload = {"response": {"body": {"items": {"item": [{"id": 1}, {"id": 2}]}}}}

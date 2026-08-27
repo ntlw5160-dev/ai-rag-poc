@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 
-IT_CLASSIFICATION_VERSION = "it-rules-v1"
+IT_CLASSIFICATION_VERSION = "it-rules-v2"
 
 # 업무구분(물품/공사/용역)과 별개로 적용하는 IT 세부분야입니다.
 IT_CATEGORY_PATTERNS: dict[str, tuple[str, ...]] = {
@@ -47,7 +48,54 @@ IT_CATEGORY_PATTERNS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-_CATEGORY_PRIORITY = tuple(IT_CATEGORY_PATTERNS)
+# 나라장터 물품분류/세부품명번호(UNSPSC 계열)는 앞자리 계층을 사용합니다.
+PRODUCT_CODE_RULES: tuple[tuple[str, str], ...] = (
+    ("432332", "보안"),
+    ("811115", "SW개발"),
+    ("811118", "유지보수"),
+    ("811122", "유지보수"),
+    ("811516", "데이터"),
+    ("8111", "SW개발"),
+    ("4320", "하드웨어"),
+    ("4321", "하드웨어"),
+    ("4322", "네트워크"),
+    ("4323", "SW개발"),
+    ("8311", "네트워크"),
+)
+
+# 나라장터 입찰참가자격의 업종·면허 코드 중 확인된 IT 관련 코드입니다.
+INDUSTRY_CODE_RULES: dict[str, str] = {
+    "0036": "네트워크",  # 정보통신공사업
+    "1458": "네트워크",  # 기간통신사업
+    "1468": "SW개발",    # 소프트웨어사업자(컴퓨터관련서비스사업)
+    "1469": "SW개발",    # 소프트웨어사업자(디지털콘텐츠개발서비스사업)
+    "1542": "보안",      # 정보보호 전문서비스 기업
+}
+
+INDUSTRY_NAME_RULES: tuple[tuple[str, str], ...] = (
+    (r"정보\s*통신\s*공사업", "네트워크"),
+    (r"기간\s*통신\s*사업", "네트워크"),
+    (r"소프트웨어\s*사업자.*컴퓨터\s*관련\s*서비스", "SW개발"),
+    (r"소프트웨어\s*사업자.*디지털\s*콘텐츠\s*개발", "SW개발"),
+    (r"정보\s*보호\s*전문\s*서비스", "보안"),
+)
+
+IT_CATEGORY_ORDER = tuple(IT_CATEGORY_PATTERNS)
+_PRODUCT_CODE_KEYS = {
+    "pubprcrmntclsfcno", "dtilprdctclsfcno", "prdctclsfcno",
+    "prdctclsfcno1", "prdctclsfcno2", "prdctclsfcno3", "prdctclsfcno4", "prdctclsfcno5",
+}
+_PRODUCT_NAME_KEYS = {
+    "pubprcrmntmidclsfcnm", "pubprcrmntlrgclsfcnm", "pubprcrmntclsfcnm",
+    "dtilprdctclsfcnonm", "prdctclsfcnonm", "prdctdtllist",
+    "specitemnm1", "specitemnm2", "specitemnm3", "specitemnm4", "specitemnm5",
+}
+_INDUSTRY_CODE_KEYS = {
+    "indstrytycd", "lmtindstrytycd", "prtcptpsblindstrytycd", "licensecd", "lcnsno",
+}
+_INDUSTRY_NAME_KEYS = {
+    "indstrytynm", "lmtindstrytynm", "prtcptpsblindstrytynm", "licensenm", "lcnsnm",
+}
 
 
 @dataclass(frozen=True)
@@ -66,34 +114,156 @@ def _text(values: Iterable[Any]) -> str:
             continue
         if isinstance(value, (list, tuple, set)):
             parts.extend(str(item) for item in value if item)
+        elif isinstance(value, Mapping):
+            parts.append(json.dumps(value, ensure_ascii=False, default=str))
         else:
             parts.append(str(value))
     return " \n".join(parts)
 
 
-def classify_it_text(*values: Any) -> ITClassification:
-    source = _text(values)
-    matches: dict[str, list[str]] = {}
+def _field_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+def _code(value: Any) -> str:
+    return re.sub(r"[^0-9A-Za-z]", "", str(value or "")).upper()
+
+
+def _values(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return [item for item in value if item not in (None, "")]
+    return [value] if value != "" else []
+
+
+def _collect_raw_classification_fields(raw_item: Any) -> dict[str, list[Any]]:
+    found: dict[str, list[Any]] = {
+        "product_codes": [], "product_names": [],
+        "industry_codes": [], "industry_names": [],
+    }
+    if isinstance(raw_item, str):
+        try:
+            raw_item = json.loads(raw_item)
+        except (TypeError, ValueError):
+            return found
+
+    def visit(value: Any) -> None:
+        if isinstance(value, Mapping):
+            for key, child in value.items():
+                normalized = _field_key(key)
+                if normalized in _PRODUCT_CODE_KEYS or any(
+                    re.fullmatch(rf"{key}\d+", normalized) for key in _PRODUCT_CODE_KEYS
+                ):
+                    found["product_codes"].extend(_values(child))
+                elif normalized in _PRODUCT_NAME_KEYS:
+                    found["product_names"].extend(_values(child))
+                elif normalized in _INDUSTRY_CODE_KEYS or any(
+                    re.fullmatch(rf"{key}\d+", normalized) for key in _INDUSTRY_CODE_KEYS
+                ) or (
+                    normalized.endswith("cd") and "indstryty" in normalized
+                ):
+                    found["industry_codes"].extend(_values(child))
+                elif normalized in _INDUSTRY_NAME_KEYS or (
+                    normalized.endswith("nm") and "indstryty" in normalized
+                ):
+                    found["industry_names"].extend(_values(child))
+                visit(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                visit(child)
+
+    visit(raw_item)
+    return found
+
+
+def _append_match(matches: dict[str, list[str]], category: str, basis: str) -> None:
+    values = matches.setdefault(category, [])
+    if basis not in values:
+        values.append(basis)
+
+
+def _match_keyword_text(source: str, matches: dict[str, list[str]]) -> None:
     for category, patterns in IT_CATEGORY_PATTERNS.items():
-        found: list[str] = []
         for pattern in patterns:
             match = re.search(pattern, source, flags=re.IGNORECASE)
             if match:
-                value = re.sub(r"\s+", " ", match.group(0)).strip()
-                if value and value not in found:
-                    found.append(value)
-        if found:
-            matches[category] = found
+                keyword = re.sub(r"\s+", " ", match.group(0)).strip()
+                if keyword:
+                    _append_match(matches, category, f"키워드:{keyword}->{category}")
 
-    categories = [category for category in _CATEGORY_PRIORITY if category in matches]
+
+def _match_product_code(value: Any, matches: dict[str, list[str]]) -> None:
+    normalized = _code(value)
+    if not normalized:
+        return
+    for prefix, category in PRODUCT_CODE_RULES:
+        if normalized.startswith(prefix):
+            _append_match(matches, category, f"물품·세부품명코드:{normalized}->{category}")
+            return
+
+
+def _match_industry_code(value: Any, matches: dict[str, list[str]]) -> None:
+    normalized = _code(value)
+    category = INDUSTRY_CODE_RULES.get(normalized)
+    if category:
+        _append_match(matches, category, f"업종·면허코드:{normalized}->{category}")
+
+
+def _match_named_source(
+    value: Any, source_label: str, matches: dict[str, list[str]], *, industry: bool = False,
+) -> None:
+    source = str(value or "").strip()
+    if not source:
+        return
+    if industry:
+        for pattern, category in INDUSTRY_NAME_RULES:
+            if re.search(pattern, source, flags=re.IGNORECASE):
+                label = re.sub(r"\s+", " ", source)[:100]
+                _append_match(matches, category, f"{source_label}:{label}->{category}")
+    for category, patterns in IT_CATEGORY_PATTERNS.items():
+        if any(re.search(pattern, source, flags=re.IGNORECASE) for pattern in patterns):
+            label = re.sub(r"\s+", " ", source)[:100]
+            _append_match(matches, category, f"{source_label}:{label}->{category}")
+
+
+def classify_it_text(
+    *values: Any,
+    raw_item: Any = None,
+    product_codes: Iterable[Any] = (),
+    product_names: Iterable[Any] = (),
+    industry_codes: Iterable[Any] = (),
+    industry_names: Iterable[Any] = (),
+) -> ITClassification:
+    raw = _collect_raw_classification_fields(raw_item)
+    all_product_codes = [*product_codes, *raw["product_codes"]]
+    all_product_names = [*product_names, *raw["product_names"]]
+    all_industry_codes = [*industry_codes, *raw["industry_codes"]]
+    all_industry_names = [*industry_names, *raw["industry_names"]]
+
+    source = _text(values)
+    matches: dict[str, list[str]] = {}
+    _match_keyword_text(source, matches)
+
+    # 상세 내용에 코드가 문자열로만 들어 있는 경우도 놓치지 않습니다.
+    for embedded in re.findall(r"(?:세부품명(?:번호|코드)|물품분류번호)\s*[:：]?\s*(\d{6,10})", source):
+        all_product_codes.append(embedded)
+    for embedded in re.findall(r"(?:업종|면허)(?:코드)?\s*[:：]?\s*(\d{4})", source):
+        all_industry_codes.append(embedded)
+
+    for value in all_product_codes:
+        _match_product_code(value, matches)
+    for value in all_industry_codes:
+        _match_industry_code(value, matches)
+    for value in all_product_names:
+        _match_named_source(value, "물품·세부품명", matches)
+    for value in all_industry_names:
+        _match_named_source(value, "업종·면허", matches, industry=True)
+
+    categories = [category for category in IT_CATEGORY_ORDER if category in matches]
     if not categories:
         return ITClassification(False, None, [], [])
 
-    # 대표 분야는 상세 분야 배열의 고정 우선순위를 사용해 재실행 시 항상 동일하게 만듭니다.
     primary = categories[0]
-    basis = [
-        f"{category}:{keyword}"
-        for category in categories
-        for keyword in matches[category][:5]
-    ]
+    basis = [basis for category in categories for basis in matches[category]]
     return ITClassification(True, primary, categories, basis)

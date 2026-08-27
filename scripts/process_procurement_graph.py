@@ -29,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="이미 적재된 Neo4j 데이터에서 업체 경쟁·협력 관계만 다시 생성합니다.",
     )
+    parser.add_argument(
+        "--it-classification-only",
+        action="store_true",
+        help="PostgreSQL에서 재분류한 IT 속성과 ITDomain 관계만 Neo4j에 반영합니다.",
+    )
     parser.add_argument("--skip-embeddings", action="store_true")
     parser.add_argument("--force-embeddings", action="store_true")
     parser.add_argument("--allow-incomplete", action="store_true")
@@ -40,11 +45,17 @@ def main() -> int:
     args = build_parser().parse_args()
     selected_modes = sum(
         bool(value)
-        for value in (args.normalize_only, args.neo4j_only, args.relationships_only)
+        for value in (
+            args.normalize_only,
+            args.neo4j_only,
+            args.relationships_only,
+            args.it_classification_only,
+        )
     )
     if selected_modes > 1:
         print(
-            "--normalize-only, --neo4j-only, --relationships-only 중 "
+            "--normalize-only, --neo4j-only, --relationships-only, "
+            "--it-classification-only 중 "
             "하나만 지정할 수 있습니다."
         )
         return 2
@@ -67,21 +78,26 @@ def main() -> int:
                 "수집을 재실행하거나 --allow-incomplete를 지정하세요."
             )
 
-        if not args.neo4j_only and not args.relationships_only:
+        if not args.neo4j_only and not args.relationships_only and not args.it_classification_only:
             summary = transform.normalize(start_month=start_month, end_month=end_month)
             print("정규화 완료")
             print(f"- 원본: {summary.raw_pages}페이지, {summary.raw_items}건")
 
         if not args.normalize_only:
             graph = ProcurementGraphSyncService(progress=print, batch_size=args.batch_size)
-            if args.relationships_only:
+            if args.it_classification_only:
+                summary = graph.sync_it_classification()
+            elif args.relationships_only:
                 summary = graph.rebuild_supplier_relationships()
             else:
                 summary = graph.sync(
                     include_embeddings=not args.skip_embeddings,
                     force_embeddings=args.force_embeddings,
                 )
-            if args.relationships_only:
+            if args.it_classification_only:
+                print("Neo4j IT 분류 속성 반영 완료")
+                print(f"- 갱신 노드: {sum(summary.nodes.values())}개")
+            elif args.relationships_only:
                 print("Neo4j 업체 경쟁·협력 관계 재생성 완료")
                 print(
                     "- 경쟁관계: "
