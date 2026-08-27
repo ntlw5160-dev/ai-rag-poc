@@ -524,7 +524,7 @@ class ProcurementGraphSyncService:
                    bid_amount, bid_rate, result_status, bid_rank, bid_datetime,
                    price_score, technology_score, technology_raw_score,
                    total_score,
-                   CASE WHEN participation_role='winner' THEN TRUE ELSE is_winner END AS is_winner
+                   CASE WHEN participation_role='winner' THEN TRUE ELSE FALSE END AS is_winner
             FROM procurement_graph.bid_participations
             """
         )
@@ -559,6 +559,7 @@ class ProcurementGraphSyncService:
         session: Any,
         summary: GraphSyncSummary,
     ) -> None:
+        self._normalize_participation_winner_flags(session)
         self._delete_supplier_relationships(session, "COMPETED_WITH")
         bid_keys = self._relationship_source_keys(
             session,
@@ -669,8 +670,7 @@ class ProcurementGraphSyncService:
                     MATCH (supplier:Supplier)-[participation:PARTICIPATED_IN]->(bid)
                     WITH bid, supplier,
                          max(CASE
-                             WHEN coalesce(participation.is_winner, false)
-                                  OR participation.participation_role='winner'
+                             WHEN participation.participation_role='winner'
                              THEN 1 ELSE 0
                          END) AS won
                     RETURN supplier.supplier_key AS supplier_key,
@@ -795,6 +795,36 @@ class ProcurementGraphSyncService:
         if deleted_total:
             self.progress(
                 f"Neo4j {relationship_type} 기존 관계 삭제: {deleted_total}개"
+            )
+
+    def _normalize_participation_winner_flags(self, session: Any) -> None:
+        updated_total = 0
+        while True:
+            record = session.run(
+                """
+                MATCH ()-[r:PARTICIPATED_IN]->()
+                WHERE coalesce(r.is_winner, false)
+                      <> CASE
+                             WHEN r.participation_role='winner' THEN true
+                             ELSE false
+                         END
+                WITH r LIMIT $limit
+                SET r.is_winner = CASE
+                    WHEN r.participation_role='winner' THEN true
+                    ELSE false
+                END
+                RETURN count(*) AS updated
+                """,
+                limit=self.batch_size,
+            ).single()
+            updated = int(record["updated"] if record else 0)
+            updated_total += updated
+            if updated < self.batch_size:
+                break
+        if updated_total:
+            self.progress(
+                "Neo4j PARTICIPATED_IN 낙찰 표시 정리: "
+                f"{updated_total}개"
             )
 
     @staticmethod

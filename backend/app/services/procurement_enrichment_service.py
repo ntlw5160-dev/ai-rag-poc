@@ -597,7 +597,10 @@ class ProcurementEnrichmentService:
                     "technology_score": decimal_value(item.get("techEvlVal")),
                     "technology_raw_score": decimal_value(item.get("techEvlNaturVal")),
                     "total_score": decimal_value(item.get("totalEvlAmtVal")),
-                    "is_winner": "낙찰" in first_text(item, "rmrk"),
+                    # 개찰 상세 비고에는 '낙찰하한선 미달'처럼 낙찰자가 아닌
+                    # 항목에도 '낙찰'이라는 단어가 포함된다. 실제 낙찰 여부는
+                    # successful_bid 원천의 participation_role='winner'로만 판정한다.
+                    "is_winner": False,
                     "raw_item": _json(item),
                 },
             )

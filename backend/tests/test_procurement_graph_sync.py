@@ -42,8 +42,13 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, delete_counts: list[int] | None = None) -> None:
+    def __init__(
+        self,
+        delete_counts: list[int] | None = None,
+        update_counts: list[int] | None = None,
+    ) -> None:
         self.delete_counts = list(delete_counts or [])
+        self.update_counts = list(update_counts or [])
         self.calls: list[tuple[str, dict]] = []
 
     def run(self, cypher: str, **parameters):
@@ -51,6 +56,35 @@ class _Session:
         if "DELETE r" in cypher:
             deleted = self.delete_counts.pop(0)
             return _Result([{"deleted": deleted}])
+        if "RETURN count(*) AS updated" in cypher:
+            updated = self.update_counts.pop(0)
+            return _Result([{"updated": updated}])
+        return _Result()
+
+
+class _CompetitionSession:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def run(self, cypher: str, **parameters):
+        self.calls.append((cypher, parameters))
+        if "RETURN supplier.supplier_key AS supplier_key" in cypher:
+            return _Result(
+                [
+                    {
+                        "supplier_key": "FALSE_POSITIVE",
+                        "is_winner": False,
+                        "notice_date": "2025-01-01",
+                    },
+                    {
+                        "supplier_key": "PARTICIPANT",
+                        "is_winner": False,
+                        "notice_date": "2025-01-01",
+                    },
+                ]
+            )
+        if "RESULTED_IN" in cypher:
+            return _Result([{"supplier_key": "ACTUAL_WINNER"}])
         return _Result()
 
 
@@ -71,6 +105,17 @@ class ProcurementGraphSyncTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             service._delete_supplier_relationships(_Session(), "UNKNOWN")
+
+    def test_normalizes_legacy_winner_flags_in_small_transactions(self) -> None:
+        session = _Session(update_counts=[100, 12])
+        messages: list[str] = []
+        service = ProcurementGraphSyncService(progress=messages.append, batch_size=100)
+
+        service._normalize_participation_winner_flags(session)
+
+        self.assertEqual(len(session.calls), 2)
+        self.assertTrue(all(call[1]["limit"] == 100 for call in session.calls))
+        self.assertIn("112개", messages[-1])
 
     def test_runs_pair_expansion_one_source_at_a_time_by_default(self) -> None:
         session = _Session()
@@ -122,6 +167,31 @@ class ProcurementGraphSyncTests(unittest.TestCase):
 
         self.assertEqual(processed, 5)
         self.assertEqual([len(call[1]["rows"]) for call in session.calls], [2, 2, 1])
+
+    def test_competition_ignores_legacy_is_winner_flag(self) -> None:
+        session = _CompetitionSession()
+        service = ProcurementGraphSyncService(batch_size=100)
+
+        service._rebuild_competition_relationships(session, ["B1"])
+
+        participant_query = next(
+            cypher
+            for cypher, _parameters in session.calls
+            if "RETURN supplier.supplier_key AS supplier_key" in cypher
+        )
+        merge_rows = next(
+            parameters["rows"]
+            for cypher, parameters in session.calls
+            if "MERGE (left)-[r:COMPETED_WITH]->(right)" in cypher
+        )
+        self.assertNotIn("participation.is_winner", participant_query)
+        self.assertEqual(
+            {(row["left_key"], row["right_key"]) for row in merge_rows},
+            {
+                ("ACTUAL_WINNER", "FALSE_POSITIVE"),
+                ("ACTUAL_WINNER", "PARTICIPANT"),
+            },
+        )
 
 
 if __name__ == "__main__":
