@@ -34,10 +34,24 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="PostgreSQL에서 재분류한 IT 속성과 ITDomain 관계만 Neo4j에 반영합니다.",
     )
+    parser.add_argument(
+        "--rebuild-it-only",
+        action="store_true",
+        help=(
+            "RFP 데이터는 보존하고 기존 조달 그래프를 삭제한 뒤 "
+            "PostgreSQL의 IT 공고·계약만 다시 적재합니다."
+        ),
+    )
     parser.add_argument("--skip-embeddings", action="store_true")
     parser.add_argument("--force-embeddings", action="store_true")
     parser.add_argument("--allow-incomplete", action="store_true")
     parser.add_argument("--batch-size", type=int, default=100)
+    parser.add_argument(
+        "--agency-code",
+        action="append",
+        default=[],
+        help="IT 전용 재구성 대상 기관 코드입니다. 여러 번 지정할 수 있습니다.",
+    )
     return parser
 
 
@@ -50,12 +64,13 @@ def main() -> int:
             args.neo4j_only,
             args.relationships_only,
             args.it_classification_only,
+            args.rebuild_it_only,
         )
     )
     if selected_modes > 1:
         print(
             "--normalize-only, --neo4j-only, --relationships-only, "
-            "--it-classification-only 중 "
+            "--it-classification-only, --rebuild-it-only 중 "
             "하나만 지정할 수 있습니다."
         )
         return 2
@@ -78,7 +93,12 @@ def main() -> int:
                 "수집을 재실행하거나 --allow-incomplete를 지정하세요."
             )
 
-        if not args.neo4j_only and not args.relationships_only and not args.it_classification_only:
+        if (
+            not args.neo4j_only
+            and not args.relationships_only
+            and not args.it_classification_only
+            and not args.rebuild_it_only
+        ):
             summary = transform.normalize(start_month=start_month, end_month=end_month)
             print("정규화 완료")
             print(f"- 원본: {summary.raw_pages}페이지, {summary.raw_items}건")
@@ -89,6 +109,20 @@ def main() -> int:
                 summary = graph.sync_it_classification()
             elif args.relationships_only:
                 summary = graph.rebuild_supplier_relationships()
+            elif args.rebuild_it_only:
+                agency_codes = args.agency_code or [
+                    "B550928",
+                    "B553991",
+                    "B410004",
+                    "1741054",
+                ]
+                summary = graph.sync(
+                    include_embeddings=not args.skip_embeddings,
+                    force_embeddings=args.force_embeddings,
+                    it_only=True,
+                    rebuild_procurement=True,
+                    agency_codes=agency_codes,
+                )
             else:
                 summary = graph.sync(
                     include_embeddings=not args.skip_embeddings,

@@ -27,6 +27,30 @@ NODE_LABELS = {
     "Technology": "기술",
     "Region": "지역",
 }
+RELATIONSHIP_LABELS = {
+    "ANNOUNCED_AS": "공고로 전환",
+    "AWARDED_TO": "수주",
+    "BELONGS_TO": "소속",
+    "COMPETED_WITH": "경쟁",
+    "COOPERATED_WITH": "협력",
+    "DEMANDED": "수요",
+    "DEMANDED_CONTRACT": "계약 수요",
+    "DEMANDED_PRESPEC": "사전규격 수요",
+    "IN_CATEGORY": "사업 분류",
+    "IN_BUSINESS_TYPE": "업무구분",
+    "IN_IT_DOMAIN": "IT 분야",
+    "ISSUED": "발주",
+    "ISSUED_OR_DEMANDED": "발주 또는 수요",
+    "MAINTENANCE_PROJECT": "유지보수 사업",
+    "PARTICIPATED_IN": "투찰 참여",
+    "PLANS": "발주 계획",
+    "PUBLISHED_PRESPEC": "사전규격 공개",
+    "REQUIRES_TECH": "요구 기술",
+    "RESULTED_IN": "계약 결과",
+    "SIGNED": "계약 체결",
+    "SIGNED_OR_DEMANDED": "계약 또는 수요",
+    "USES_TECH": "사용 기술",
+}
 LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "ITDomain", "Technology", "Region", "Category"]
 LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "ITDomain": 8, "Category": 0, "Technology": 4, "Region": 4}
 
@@ -196,7 +220,11 @@ def relationship_graph_html(
             continue
         x1, y1 = positions[source]
         x2, y2 = positions[target]
-        relationship = html.escape(str(edge.get("relationship") or "관계"), quote=True)
+        relationship_code = str(edge.get("relationship") or "")
+        relationship = html.escape(
+            RELATIONSHIP_LABELS.get(relationship_code, "관계"),
+            quote=True,
+        )
         edge_svg.append(
             f'<line class="edge" data-source="{html.escape(source, quote=True)}" data-target="{html.escape(target, quote=True)}" '
             f'x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" marker-end="url(#arrow)"><title>{relationship}</title></line>'

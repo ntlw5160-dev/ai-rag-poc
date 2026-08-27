@@ -21,6 +21,56 @@ METRIC_LABELS = {
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "winner_count": "수주업체 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "gds_scope": "네트워크 분석 범위",
+}
+
+QUESTION_TYPE_LABELS = {
+    "agency_relationship": "기관 중심 사업관계",
+    "supplier_expansion": "업체 사업영역 확장",
+    "competition_landscape": "특정 사업 경쟁구도",
+    "maintenance_relationship": "유지보수 경쟁·협력",
+    "market_ecosystem": "신규사업 시장 생태계",
+    "auto": "자동 판별",
+}
+
+INTERNAL_TERM_LABELS = {
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "bid_count": "전체 공고 수",
+    "agency_key": "기관명",
+    "agency_name": "기관명",
+    "it_bid_count": "IT 분석 공고 수",
+    "repeat_award_suppliers": "반복 수주업체 수",
+    "similar_bid_count": "유사 공고 수",
+    "winner_count": "수주업체 수",
+    "supplier_count": "업체 수",
+    "maintenance_bid_count": "유지보수 공고 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "primary_scope": "질문 대상 범위",
+    "other_agency_scope": "다른 공공기관 범위",
+    "rankings": "순위",
+    "top_categories": "주요 사업 분야",
+    "top_it_categories": "주요 IT 분야",
+    "new_agencies": "신규 거래기관",
+    "new_categories": "신규 사업 분야",
+    "new_technologies": "신규 기술 분야",
+    "category_timeline": "사업 분야 연도별 변화",
+    "technology_timeline": "기술 분야 연도별 변화",
+    "other_agency_business": "다른 공공기관 수행사업",
+    "project_titles": "관련 사업명",
+    "award_count": "수주 건수",
+    "win_count": "수주 건수",
+    "participation_count": "참여 건수",
+    "active_years": "활동 연도",
+    "reranker_status": "유사도 재정렬 상태",
+    "reranker_used": "유사도 재정렬 적용 여부",
+    "final_score": "종합 유사도",
 }
 
 SOURCE_TYPE_LABELS = {
@@ -32,17 +82,23 @@ SOURCE_TYPE_LABELS = {
     "Prespec": "사전규격",
     "Category": "사업 분류",
     "Technology": "기술 분야",
+    "BusinessType": "업무구분",
+    "ITDomain": "IT 세부분야",
+    "Region": "지역",
+    "Project": "프로젝트",
+    "Document": "문서",
+    "Chunk": "문서 근거",
 }
 
 
 def _metric_label(key: str) -> str:
-    return METRIC_LABELS.get(key, key.replace("_", " "))
+    return METRIC_LABELS.get(key, "분석 지표")
 
 
 def _source_type_label(source_type: str | None) -> str:
     if not source_type:
         return "-"
-    return SOURCE_TYPE_LABELS.get(source_type, source_type)
+    return SOURCE_TYPE_LABELS.get(source_type, "분석 근거")
 
 
 def _display_metrics(result: dict) -> list[tuple[str, object]]:
@@ -62,13 +118,34 @@ def _display_metrics(result: dict) -> list[tuple[str, object]]:
             None,
         )
 
+    supplier_name = metrics.get("supplier_name") or (result.get("filters") or {}).get("supplier_name")
+    if not supplier_name:
+        supplier_key = metrics.get("supplier_key")
+        expected_id = f"Supplier:{supplier_key}" if supplier_key else None
+        supplier_name = next(
+            (
+                node.get("name")
+                for node in (result.get("graph_nodes") or [])
+                if node.get("label") == "Supplier"
+                and (expected_id is None or node.get("id") == expected_id)
+                and node.get("name")
+            ),
+            None,
+        )
+
     items: list[tuple[str, object]] = []
     agency_added = False
+    supplier_added = False
     for key, value in metrics.items():
         if key in {"agency_key", "agency_name"}:
             if not agency_added:
                 items.append(("agency_name", agency_name or value))
                 agency_added = True
+            continue
+        if key in {"supplier_key", "supplier_name"}:
+            if not supplier_added:
+                items.append(("supplier_name", supplier_name or value))
+                supplier_added = True
             continue
         if isinstance(value, (str, int, float, bool)):
             items.append((key, value))
@@ -96,12 +173,21 @@ def _display_answer(answer: str | None) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(
+    text = re.sub(
         r"`?\bfinal_score\b`?\s*[:=]\s*",
         "",
         text,
         flags=re.IGNORECASE,
     )
+    text = re.sub(r"\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
+    for internal_name, korean_name in INTERNAL_TERM_LABELS.items():
+        text = re.sub(
+            rf"`?\b{re.escape(internal_name)}\b`?",
+            korean_name,
+            text,
+            flags=re.IGNORECASE,
+        )
+    return text
 
 
 def _project_text(metrics: dict, *, limit: int = 6) -> str:
@@ -230,7 +316,7 @@ def _render_similar_and_rankings(
                     "업무": item.get("business_type"),
                     "IT 여부": "IT" if item.get("is_it") else "-",
                     "IT 분야": " · ".join(item.get("it_categories") or []),
-                    "Vector": item.get("vector_score"),
+                    "벡터 유사도": item.get("vector_score"),
                     "키워드": item.get("lexical_score"),
                     "재정렬 점수": item.get("reranker_score"),
                     "종합 유사도": item.get("final_score"),
@@ -315,7 +401,11 @@ except Exception as exc:
     show_api_error(exc)
     st.stop()
 
-st.caption(f"분석 ID #{analysis_run_id} · 유형 {result.get('question_type')} · 생성 {result.get('generated_at')}")
+question_type_code = str(result.get("question_type") or "")
+st.caption(
+    f"분석 ID #{analysis_run_id} · 유형 {QUESTION_TYPE_LABELS.get(question_type_code, '공공조달 관계분석')} "
+    f"· 생성 {result.get('generated_at')}"
+)
 st.markdown(f"### {result.get('question') or ''}")
 
 elapsed_seconds = st.session_state.pop("procurement_analysis_elapsed_seconds", None)

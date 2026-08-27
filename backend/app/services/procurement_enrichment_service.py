@@ -95,11 +95,17 @@ class ProcurementEnrichmentService:
         force: bool = False,
         limit: int | None = None,
         all_supplier_profiles: bool = False,
+        it_only: bool = False,
+        agency_codes: list[str] | None = None,
     ) -> EnrichmentSummary:
         self.ensure_storage()
         summary = EnrichmentSummary()
         if include_participants:
-            bid_targets = self._bid_targets(limit)
+            bid_targets = self._bid_targets(
+                limit,
+                it_only=it_only,
+                agency_codes=agency_codes,
+            )
             summary.participant_targets = len(bid_targets)
             self.progress(f"전체 투찰업체 수집 대상: {len(bid_targets)}개 공고")
             self._run_targets(
@@ -165,14 +171,31 @@ class ProcurementEnrichmentService:
                     self.progress(f"{label}: {processed}/{total}개 처리")
 
     @staticmethod
-    def _bid_targets(limit: int | None) -> list[dict[str, Any]]:
+    def _bid_targets(
+        limit: int | None,
+        *,
+        it_only: bool = False,
+        agency_codes: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         sql = """
             SELECT bid_key, bid_notice_no, bid_notice_ord
             FROM procurement_graph.bid_notices
             WHERE bid_notice_no <> ''
-            ORDER BY bid_key
         """
         params: dict[str, Any] = {}
+        if it_only:
+            sql += " AND COALESCE(is_it, FALSE)=TRUE"
+        normalized_codes = sorted(
+            {
+                str(code).strip()
+                for code in (agency_codes or [])
+                if str(code).strip()
+            }
+        )
+        if normalized_codes:
+            sql += " AND (notice_agency_key = ANY(:agency_codes) OR demand_agency_key = ANY(:agency_codes))"
+            params["agency_codes"] = normalized_codes
+        sql += " ORDER BY bid_key"
         if limit:
             sql += " LIMIT :limit"
             params["limit"] = max(1, limit)

@@ -37,6 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--skip-neo4j", action="store_true")
     parser.add_argument("--batch-size", type=int, default=500)
+    parser.add_argument(
+        "--it-only",
+        action="store_true",
+        help="IT로 분류된 공고만 투찰 참여업체 수집 대상으로 사용합니다.",
+    )
+    parser.add_argument(
+        "--agency-code",
+        action="append",
+        default=[],
+        help="발주 또는 수요기관 코드로 대상을 제한합니다. 여러 번 지정할 수 있습니다.",
+    )
     return parser
 
 
@@ -59,6 +70,8 @@ def main() -> int:
                 force=args.force,
                 limit=args.limit,
                 all_supplier_profiles=args.all_supplier_profiles,
+                it_only=args.it_only,
+                agency_codes=args.agency_code,
             )
         print("조달 데이터 보강 완료")
         print(f"- 투찰업체 대상: {summary.participant_targets}개 공고")

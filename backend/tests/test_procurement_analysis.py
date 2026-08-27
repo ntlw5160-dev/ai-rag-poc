@@ -446,6 +446,57 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertNotIn("ORDER BY bid.notice_date", "\n".join(graph.queries))
         self.assertNotIn("ORDER BY contract.contract_date", "\n".join(graph.queries))
 
+    def test_supplier_expansion_counts_duplicate_it_domains_as_one_contract(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                base = {
+                    "supplier_key": "2148886449",
+                    "supplier_name": "주식회사 인지테크",
+                    "contract_title": "데이터분석 소프트웨어 라이선스 갱신",
+                    "unified_contract_no": "CN-2025-001",
+                    "decision_contract_no": None,
+                    "contract_date": "2025-03-01T00:00:00+09:00",
+                    "amount": 1000000,
+                    "business_type": "물품",
+                    "is_it": True,
+                    "agencies": [{"key": "B550928", "name": "국민건강보험공단"}],
+                    "technologies": ["소프트웨어"],
+                }
+                return [
+                    {
+                        **base,
+                        "contract_key": "API-A",
+                        "it_categories": ["SW개발"],
+                        "categories": ["소프트웨어"],
+                    },
+                    {
+                        **base,
+                        "contract_key": "API-B",
+                        "it_categories": ["데이터"],
+                        "categories": ["데이터"],
+                    },
+                ]
+
+        builder = ResultBuilder()
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service._supplier_expansion(
+            builder,
+            ProcurementAnalysisRequest(
+                question="인지테크의 사업영역 확장을 보여줘",
+                supplier_name="주식회사 인지테크",
+                generate_summary=False,
+                use_gds=False,
+            ),
+            "주식회사 인지테크",
+        )
+
+        self.assertEqual(builder.metrics["supplier_name"], "주식회사 인지테크")
+        self.assertEqual(builder.metrics["contract_count"], 1)
+        contract_nodes = [
+            node for node in builder.nodes.values() if node.get("label") == "Contract"
+        ]
+        self.assertEqual(len(contract_nodes), 1)
+
     def test_analysis_queries_handle_iso_datetime_strings(self) -> None:
         source = inspect.getsource(ProcurementQuestionAnalysisService)
         self.assertNotIn("date(bid.notice_date)", source)

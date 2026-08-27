@@ -57,12 +57,16 @@ class ProcurementGraphSyncService:
         # Supplier-pair expansion grows quadratically with the number of
         # participants in a notice. Keep these transactions deliberately small.
         self.relationship_batch_size = max(1, relationship_batch_size)
+        self._sync_agency_codes: tuple[str, ...] = ()
 
     def sync(
         self,
         *,
         include_embeddings: bool = True,
         force_embeddings: bool = False,
+        it_only: bool = False,
+        rebuild_procurement: bool = False,
+        agency_codes: list[str] | None = None,
     ) -> GraphSyncSummary:
         if not settings.neo4j_password:
             raise ValueError("NEO4J_PASSWORD가 backend/.env에 설정되지 않았습니다.")
@@ -71,6 +75,16 @@ class ProcurementGraphSyncService:
         except ImportError as exc:
             raise RuntimeError("neo4j Python 패키지가 설치되지 않았습니다.") from exc
 
+        self._sync_agency_codes = tuple(
+            sorted(
+                {
+                    str(code).strip()
+                    for code in (agency_codes or [])
+                    if str(code).strip()
+                    and all(character.isalnum() or character in "-_" for character in str(code).strip())
+                }
+            )
+        )
         driver = GraphDatabase.driver(
             settings.neo4j_uri,
             auth=(settings.neo4j_username, settings.neo4j_password),
@@ -83,22 +97,103 @@ class ProcurementGraphSyncService:
             driver.verify_connectivity()
             with driver.session(database=settings.neo4j_database) as session:
                 self._ensure_graph_schema(session)
+                if rebuild_procurement:
+                    self._delete_procurement_graph(session)
                 self._sync_agencies(session, summary)
-                self._sync_suppliers(session, summary)
-                self._sync_bid_notices(session, summary)
-                self._sync_contracts(session, summary)
-                self._sync_participations(session, summary)
+                self._sync_suppliers(session, summary, it_only=it_only)
+                self._sync_bid_notices(session, summary, it_only=it_only)
+                self._sync_contracts(session, summary, it_only=it_only)
+                self._sync_participations(session, summary, it_only=it_only)
                 self._rebuild_supplier_relationships(session, summary)
-                self._sync_order_plans(session, summary)
-                self._sync_prespecs(session, summary)
+                self._sync_order_plans(session, summary, it_only=it_only)
+                self._sync_prespecs(session, summary, it_only=it_only)
                 if include_embeddings:
                     summary.embedded_bid_notices = self._sync_embeddings(
                         session,
                         force=force_embeddings,
+                        it_only=it_only,
                     )
         finally:
             driver.close()
         return summary
+
+    def _agency_sql_values(self) -> str:
+        return ", ".join(f"'{code}'" for code in self._sync_agency_codes)
+
+    def _agency_column_filter(self, *columns: str) -> str:
+        if not self._sync_agency_codes:
+            return ""
+        values = self._agency_sql_values()
+        return "(" + " OR ".join(f"{column} IN ({values})" for column in columns) + ")"
+
+    def _delete_procurement_graph(self, session: Any) -> None:
+        """Delete second-PoC procurement nodes while preserving RFP data."""
+        label_predicate = " OR ".join(
+            f"n:{label}"
+            for label in (
+                "Agency",
+                "BidNotice",
+                "BusinessType",
+                "Category",
+                "Contract",
+                "ITDomain",
+                "OrderPlan",
+                "Prespec",
+                "Region",
+                "Supplier",
+                "Technology",
+            )
+        )
+        # DETACH DELETE on a densely connected supplier node can put millions
+        # of relationships in one transaction and exhaust Neo4j's transaction
+        # memory. Remove procurement relationships first in bounded batches,
+        # then delete the now-lightweight nodes in bounded batches.
+        relationship_delete_batch_size = min(max(self.batch_size, 1000), 5000)
+        node_delete_batch_size = min(self.batch_size, 100)
+        deleted_relationships = 0
+        while True:
+            record = session.run(
+                f"""
+                MATCH (left)-[r]-(right)
+                WHERE ({label_predicate.replace('n:', 'left:')})
+                   OR ({label_predicate.replace('n:', 'right:')})
+                WITH DISTINCT r LIMIT $limit
+                DELETE r
+                RETURN count(*) AS deleted
+                """,
+                limit=relationship_delete_batch_size,
+            ).single()
+            deleted = int(record["deleted"] if record else 0)
+            deleted_relationships += deleted
+            if deleted == 0:
+                break
+            if deleted_relationships % 1000 == 0:
+                self.progress(
+                    f"Neo4j 기존 조달 관계 삭제: {deleted_relationships}개"
+                )
+        self.progress(
+            f"Neo4j 기존 조달 관계 삭제 완료: {deleted_relationships}개"
+        )
+
+        deleted_total = 0
+        while True:
+            record = session.run(
+                f"""
+                MATCH (n)
+                WHERE {label_predicate}
+                WITH n LIMIT $limit
+                DETACH DELETE n
+                RETURN count(*) AS deleted
+                """,
+                limit=node_delete_batch_size,
+            ).single()
+            deleted = int(record["deleted"] if record else 0)
+            deleted_total += deleted
+            if deleted == 0:
+                break
+            if deleted_total % 1000 == 0:
+                self.progress(f"Neo4j 기존 조달 노드 삭제: {deleted_total}개")
+        self.progress(f"Neo4j 기존 조달 노드 삭제 완료: {deleted_total}개")
 
     def rebuild_supplier_relationships(self) -> GraphSyncSummary:
         if not settings.neo4j_password:
@@ -230,8 +325,9 @@ class ProcurementGraphSyncService:
             session.run(cypher, rows=batch).consume()
 
     def _sync_agencies(self, session: Any, summary: GraphSyncSummary) -> None:
+        agency_filter = self._agency_column_filter("a.agency_key", "a.agency_code")
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT a.agency_key, a.agency_code, a.name, a.normalized_name, a.source_roles,
                    p.business_no, p.corporation_registration_no, p.abbreviation_name,
                    p.english_name, p.jurisdiction_name, p.institution_type_large,
@@ -242,6 +338,7 @@ class ProcurementGraphSyncService:
                    p.top_level_agency_name
             FROM procurement_graph.agencies a
             LEFT JOIN procurement_graph.agency_profiles p ON p.agency_key=a.agency_key
+            {f'WHERE {agency_filter}' if agency_filter else ''}
             """
         )
         self._run_batches(
@@ -295,9 +392,51 @@ class ProcurementGraphSyncService:
         summary.nodes["Agency"] = len(rows)
         self.progress(f"Neo4j Agency: {len(rows)}개")
 
-    def _sync_suppliers(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_suppliers(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        bid_scope = self._agency_column_filter("b.notice_agency_key", "b.demand_agency_key")
+        contract_scope = self._agency_column_filter("c.contract_agency_key")
+        demand_scope = (
+            " OR EXISTS (SELECT 1 FROM procurement_graph.contract_demands cd "
+            "WHERE cd.contract_key=c.contract_key "
+            f"AND cd.agency_key IN ({self._agency_sql_values()}))"
+            if self._sync_agency_codes
+            else ""
+        )
+        linked_bid_scope = (
+            " OR EXISTS (SELECT 1 FROM procurement_graph.bid_notices linked_bid "
+            "WHERE (linked_bid.bid_notice_no=c.bid_notice_no "
+            "OR linked_bid.bid_notice_no || linked_bid.bid_notice_ord=c.bid_notice_no) "
+            f"AND (linked_bid.notice_agency_key IN ({self._agency_sql_values()}) "
+            f"OR linked_bid.demand_agency_key IN ({self._agency_sql_values()})))"
+            if self._sync_agency_codes
+            else ""
+        )
+        supplier_filter = f"""
+            WHERE EXISTS (
+                SELECT 1
+                FROM procurement_graph.contract_suppliers cs
+                JOIN procurement_graph.contracts c ON c.contract_key=cs.contract_key
+                WHERE cs.supplier_key=s.supplier_key
+                  AND COALESCE(c.is_it, FALSE)=TRUE
+                  {f'AND ({contract_scope}{demand_scope}{linked_bid_scope})' if contract_scope else ''}
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM procurement_graph.bid_participations bp
+                JOIN procurement_graph.bid_notices b ON b.bid_key=bp.bid_key
+                WHERE bp.supplier_key=s.supplier_key
+                  AND COALESCE(b.is_it, FALSE)=TRUE
+                  {f'AND {bid_scope}' if bid_scope else ''}
+            )
+        """ if it_only else ""
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT s.supplier_key, s.business_no, s.name, s.normalized_name, s.ceo_name,
                    p.english_name, p.opening_date, p.region_code, p.region_name,
                    p.postal_code, p.address, p.detail_address, p.phone, p.fax,
@@ -319,6 +458,7 @@ class ProcurementGraphSyncService:
             FROM procurement_graph.suppliers s
             LEFT JOIN procurement_graph.supplier_profiles p
               ON p.supplier_key=s.supplier_key
+            {supplier_filter}
             """
         )
         self._run_batches(
@@ -355,15 +495,27 @@ class ProcurementGraphSyncService:
         summary.nodes["Supplier"] = len(rows)
         self.progress(f"Neo4j Supplier: {len(rows)}개")
 
-    def _sync_bid_notices(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_bid_notices(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        conditions = ["COALESCE(is_it, FALSE)=TRUE"] if it_only else []
+        agency_scope = self._agency_column_filter("notice_agency_key", "demand_agency_key")
+        if agency_scope:
+            conditions.append(agency_scope)
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT bid_key, bid_notice_no, bid_notice_ord, business_type, title,
                    notice_date, close_date, notice_agency_key, demand_agency_key,
                    category_code, category_name, budget_amount, estimated_price,
                    search_text, technologies, is_it, it_category, it_categories,
                    classification_basis, it_classification_version, detail_url
             FROM procurement_graph.bid_notices
+            {where_clause}
             """
         )
         for row in rows:
@@ -444,16 +596,39 @@ class ProcurementGraphSyncService:
         summary.relationships["ISSUED/DEMANDED/IN_CATEGORY/REQUIRES_TECH/IN_IT_DOMAIN"] = len(rows)
         self.progress(f"Neo4j BidNotice: {len(rows)}개")
 
-    def _sync_contracts(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_contracts(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        conditions = ["COALESCE(c.is_it, FALSE)=TRUE"] if it_only else []
+        contract_scope = self._agency_column_filter("c.contract_agency_key")
+        if contract_scope:
+            values = self._agency_sql_values()
+            conditions.append(
+                "(" + contract_scope
+                + " OR EXISTS (SELECT 1 FROM procurement_graph.contract_demands cd "
+                + "WHERE cd.contract_key=c.contract_key "
+                + f"AND cd.agency_key IN ({values}))"
+                + " OR EXISTS (SELECT 1 FROM procurement_graph.bid_notices b "
+                + "WHERE (b.bid_notice_no=c.bid_notice_no "
+                + "OR b.bid_notice_no || b.bid_notice_ord=c.bid_notice_no) "
+                + f"AND (b.notice_agency_key IN ({values}) OR b.demand_agency_key IN ({values})))"
+                + ")"
+            )
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT contract_key, unified_contract_no, decision_contract_no,
                    bid_notice_no, business_type, title, contract_date, amount,
                    total_amount, contract_agency_key, category_code, category_name,
                    contract_method, search_text, technologies, is_it, it_category,
                    it_categories, classification_basis, it_classification_version, detail_url,
                    source_operations
-            FROM procurement_graph.contracts
+            FROM procurement_graph.contracts c
+            {where_clause}
             """
         )
         for row in rows:
@@ -545,7 +720,12 @@ class ProcurementGraphSyncService:
             self._run_batches(session, query, rows)
 
         demand_rows = self._fetch_rows(
-            "SELECT contract_key, agency_key FROM procurement_graph.contract_demands"
+            """
+            SELECT d.contract_key, d.agency_key
+            FROM procurement_graph.contract_demands d
+            JOIN procurement_graph.contracts c ON c.contract_key=d.contract_key
+            """
+            + (" WHERE COALESCE(c.is_it, FALSE)=TRUE" if it_only else "")
         )
         self._run_batches(
             session,
@@ -559,9 +739,12 @@ class ProcurementGraphSyncService:
         )
         supplier_rows = self._fetch_rows(
             """
-            SELECT contract_key, supplier_key, supplier_role, joint_method, share_rate
-            FROM procurement_graph.contract_suppliers
+            SELECT cs.contract_key, cs.supplier_key, cs.supplier_role,
+                   cs.joint_method, cs.share_rate
+            FROM procurement_graph.contract_suppliers cs
+            JOIN procurement_graph.contracts c ON c.contract_key=cs.contract_key
             """
+            + (" WHERE COALESCE(c.is_it, FALSE)=TRUE" if it_only else "")
         )
         self._run_batches(
             session,
@@ -581,15 +764,28 @@ class ProcurementGraphSyncService:
         summary.relationships["DEMANDED_CONTRACT"] = len(demand_rows)
         self.progress(f"Neo4j Contract: {len(rows)}개")
 
-    def _sync_participations(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_participations(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        conditions = ["COALESCE(b.is_it, FALSE)=TRUE"] if it_only else []
+        agency_scope = self._agency_column_filter("b.notice_agency_key", "b.demand_agency_key")
+        if agency_scope:
+            conditions.append(agency_scope)
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
-            """
-            SELECT bid_key, supplier_key, source_kind, participation_role,
-                   bid_amount, bid_rate, result_status, bid_rank, bid_datetime,
-                   price_score, technology_score, technology_raw_score,
-                   total_score,
-                   CASE WHEN participation_role='winner' THEN TRUE ELSE FALSE END AS is_winner
-            FROM procurement_graph.bid_participations
+            f"""
+            SELECT p.bid_key, p.supplier_key, p.source_kind, p.participation_role,
+                   p.bid_amount, p.bid_rate, p.result_status, p.bid_rank, p.bid_datetime,
+                   p.price_score, p.technology_score, p.technology_raw_score,
+                   p.total_score,
+                   CASE WHEN p.participation_role='winner' THEN TRUE ELSE FALSE END AS is_winner
+            FROM procurement_graph.bid_participations p
+            JOIN procurement_graph.bid_notices b ON b.bid_key=p.bid_key
+            {where_clause}
             """
         )
         self._run_batches(
@@ -918,14 +1114,26 @@ class ProcurementGraphSyncService:
             if processed == total or processed % 100 == 0:
                 self.progress(f"Neo4j {label}: {processed}/{total}개 기준 처리")
 
-    def _sync_order_plans(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_order_plans(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        conditions = ["COALESCE(is_it, FALSE)=TRUE"] if it_only else []
+        agency_scope = self._agency_column_filter("agency_key")
+        if agency_scope:
+            conditions.append(agency_scope)
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT order_plan_key, business_type, agency_key, title, order_year,
                    order_month, planned_amount, category_code, category_name,
                    bid_notice_numbers, search_text, technologies, is_it, it_category,
                    it_categories, classification_basis, it_classification_version
             FROM procurement_graph.order_plans
+            {where_clause}
             """
         )
         for row in rows:
@@ -994,15 +1202,27 @@ class ProcurementGraphSyncService:
         summary.nodes["OrderPlan"] = len(rows)
         self.progress(f"Neo4j OrderPlan: {len(rows)}개")
 
-    def _sync_prespecs(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_prespecs(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
+        conditions = ["COALESCE(is_it, FALSE)=TRUE"] if it_only else []
+        agency_scope = self._agency_column_filter("order_agency_key", "demand_agency_key")
+        if agency_scope:
+            conditions.append(agency_scope)
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
-            """
+            f"""
             SELECT prespec_key, business_type, order_agency_key, demand_agency_key,
                    title, receipt_date, budget_amount, category_code, category_name,
                    bid_notice_numbers, search_text, technologies, is_it, it_category,
                    it_categories, classification_basis, it_classification_version,
                    source_operations
             FROM procurement_graph.prespecs
+            {where_clause}
             """
         )
         self._run_batches(
@@ -1074,9 +1294,22 @@ class ProcurementGraphSyncService:
         summary.nodes["Prespec"] = len(rows)
         self.progress(f"Neo4j Prespec: {len(rows)}개")
 
-    def _sync_embeddings(self, session: Any, *, force: bool) -> int:
+    def _sync_embeddings(
+        self,
+        session: Any,
+        *,
+        force: bool,
+        it_only: bool = False,
+    ) -> int:
+        conditions = ["search_text <> ''"]
+        if it_only:
+            conditions.append("COALESCE(is_it, FALSE)=TRUE")
+        agency_scope = self._agency_column_filter("notice_agency_key", "demand_agency_key")
+        if agency_scope:
+            conditions.append(agency_scope)
         bid_rows = self._fetch_rows(
-            "SELECT bid_key, search_text FROM procurement_graph.bid_notices WHERE search_text <> ''"
+            "SELECT bid_key, search_text FROM procurement_graph.bid_notices "
+            f"WHERE {' AND '.join(conditions)}"
         )
         if not force:
             missing = {
