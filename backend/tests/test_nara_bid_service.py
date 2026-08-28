@@ -95,3 +95,30 @@ def test_collect_applies_estimated_price_without_dropping_past_close_dates():
     )
 
     assert [item["bid_notice_no"] for item in matches] == ["R26BK00000003"]
+
+
+def test_collect_excludes_notices_below_minimum_estimated_price():
+    pages = [
+        {
+            "item_type": "공사",
+            "items": [
+                _raw_notice("R26BK00000005", "000", price="49796000"),
+                _raw_notice("R26BK00000006", "000", price="100000000"),
+                _raw_notice("R26BK00000007", "000", price="4479023127"),
+            ],
+        }
+    ]
+
+    matches = _collect_matching_notices(
+        pages,
+        None,
+        None,
+        None,
+        {"공사"},
+        min_estimated_price=100_000_000,
+    )
+
+    assert [item["bid_notice_no"] for item in matches] == [
+        "R26BK00000006",
+        "R26BK00000007",
+    ]

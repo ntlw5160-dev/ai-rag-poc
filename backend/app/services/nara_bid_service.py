@@ -268,13 +268,12 @@ def search_bid_notices(
     exclude_closed: bool = False,
     latest_only: bool = True,
     page_no: int = 1,
-    num_of_rows: int = 10,
+    num_of_rows: int = 100,
 ) -> dict[str, Any]:
     api_key = settings.nara_api_key or os.getenv("PUBLIC_DATA_API_KEY", "")
     if not api_key:
         raise ValueError("NARA_API_KEY 또는 PUBLIC_DATA_API_KEY를 backend/.env에 설정하세요.")
 
-    private_requested = bool(business_types and "민간" in business_types)
     if business_types is not None:
         selected_types = [item for item in business_types if item in BID_OPERATION_BY_TYPE]
     elif not business_type or business_type == "전체":
@@ -295,10 +294,6 @@ def search_bid_notices(
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
     max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
     errors: list[str] = []
-    if private_requested:
-        errors.append(
-            "민간 공고는 누리장터 민간입찰공고서비스의 별도 활용승인이 필요하여 현재 검색에서 제외되었습니다."
-        )
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
 

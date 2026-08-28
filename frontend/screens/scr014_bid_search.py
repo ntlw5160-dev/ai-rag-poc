@@ -1,6 +1,8 @@
 import calendar
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import math
+import re
 import time
 
 import site_setup  # noqa: F401
@@ -17,8 +19,8 @@ require_login()
 
 hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분석 후보를 확인합니다.")
 
-business_type_options = ["전체", "물품", "일반용역", "기술용역", "공사", "기타", "민간"]
-public_business_types = [item for item in business_type_options if item not in {"전체", "민간"}]
+public_business_types = ["물품", "일반용역", "기술용역", "공사", "기타"]
+business_type_options = ["전체", *public_business_types]
 page_size_options = [10, 30, 50, 100]
 
 if "bid_search_page_no" not in st.session_state:
@@ -45,27 +47,46 @@ def _reset_search() -> None:
     st.session_state.bid_search_demand_org = ""
     st.session_state.bid_search_start_date = _months_ago(1)
     st.session_state.bid_search_end_date = date.today()
-    st.session_state.bid_search_min_price = None
-    st.session_state.bid_search_max_price = None
-    st.session_state.bid_search_business_types = ["전체"]
+    st.session_state.bid_search_min_price = ""
+    st.session_state.bid_search_max_price = ""
+    st.session_state.bid_search_business_types = business_type_options.copy()
+    st.session_state.bid_search_business_types_previous = business_type_options.copy()
     st.session_state.bid_search_exclude_closed = True
-    st.session_state.bid_search_page_size = 10
+    st.session_state.bid_search_page_size = 100
     st.session_state.bid_search_page_no = 1
     st.session_state.bid_search_result = None
-    st.session_state.bid_search_status = None
     st.session_state.selected_bid_notice_id = None
 
 
 search_defaults = {
     "bid_search_keyword": "",
     "bid_search_demand_org": "",
-    "bid_search_business_types": ["전체"],
+    "bid_search_min_price": "",
+    "bid_search_max_price": "",
+    "bid_search_business_types": business_type_options.copy(),
+    "bid_search_business_types_previous": business_type_options.copy(),
     "bid_search_exclude_closed": True,
-    "bid_search_page_size": 10,
+    "bid_search_page_size": 100,
 }
 for state_key, default_value in search_defaults.items():
     if state_key not in st.session_state:
         st.session_state[state_key] = default_value
+
+# 이전 화면에서 저장된 숫자/민간 선택 상태를 새 입력 형식으로 안전하게 전환한다.
+for price_state_key in ("bid_search_min_price", "bid_search_max_price"):
+    previous_price = st.session_state.get(price_state_key)
+    if previous_price is None:
+        st.session_state[price_state_key] = ""
+    elif isinstance(previous_price, (int, float)):
+        st.session_state[price_state_key] = f"{int(previous_price):,}원"
+
+saved_types = list(st.session_state.get("bid_search_business_types") or [])
+if "전체" in saved_types:
+    saved_types = business_type_options.copy()
+else:
+    saved_types = [item for item in saved_types if item in public_business_types]
+st.session_state.bid_search_business_types = saved_types
+st.session_state.bid_search_business_types_previous = saved_types.copy()
 
 
 def _amount(value: str | None) -> str:
@@ -75,6 +96,40 @@ def _amount(value: str | None) -> str:
         return f"{int(float(value)):,}"
     except Exception:
         return str(value)
+
+
+def _parse_price(value: str | int | None) -> int | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    normalized = re.sub(r"[\s,원]", "", text)
+    if not normalized.isdigit():
+        raise ValueError("추정가격은 숫자로 입력하세요.")
+    return int(normalized)
+
+
+def _format_price_input(state_key: str) -> None:
+    try:
+        value = _parse_price(st.session_state.get(state_key))
+    except ValueError:
+        return
+    st.session_state[state_key] = f"{value:,}원" if value is not None else ""
+
+
+def _sync_business_types() -> None:
+    current = list(st.session_state.get("bid_search_business_types") or [])
+    previous = list(st.session_state.get("bid_search_business_types_previous") or [])
+    all_options = set(business_type_options)
+
+    if "전체" in current and "전체" not in previous:
+        current = business_type_options.copy()
+    elif "전체" not in current and "전체" in previous:
+        current = []
+    elif "전체" in current and set(current) != all_options:
+        current = [item for item in current if item != "전체"]
+
+    st.session_state.bid_search_business_types = current
+    st.session_state.bid_search_business_types_previous = current.copy()
 
 
 def _safe(value: str | None) -> str:
@@ -107,95 +162,139 @@ with st.container(border=True):
     with name_cols[1]:
         demand_org_name = st.text_input("수요기관", placeholder="수요기관명을 입력하세요", key="bid_search_demand_org")
 
-    date_price_cols = st.columns([1.1, 1.1, 0.72, 0.72, 0.95, 0.95], gap="small")
-    with date_price_cols[0]:
-        start_date = korean_date_picker("공고시작일", _months_ago(1), "bid_search_start_date")
-    with date_price_cols[1]:
-        end_date = korean_date_picker("공고종료일", date.today(), "bid_search_end_date")
-    with date_price_cols[2]:
-        st.write("")
-        st.button("최근1개월", on_click=_set_period, args=(1,), use_container_width=True)
-    with date_price_cols[3]:
-        st.write("")
-        st.button("최근3개월", on_click=_set_period, args=(3,), use_container_width=True)
-    with date_price_cols[4]:
-        min_estimated_price = st.number_input(
-            "추정가격 최소", min_value=0, value=None, step=1_000_000,
-            placeholder="최소 금액", key="bid_search_min_price",
-        )
-    with date_price_cols[5]:
-        max_estimated_price = st.number_input(
-            "추정가격 최대", min_value=0, value=None, step=1_000_000,
-            placeholder="최대 금액", key="bid_search_max_price",
-        )
+    filter_cols = st.columns([1, 1], gap="large")
+    with filter_cols[0]:
+        date_cols = st.columns([1, 1, 0.72, 0.72], gap="small")
+        with date_cols[0]:
+            start_date = korean_date_picker("공고시작일", _months_ago(1), "bid_search_start_date")
+        with date_cols[1]:
+            end_date = korean_date_picker("공고종료일", date.today(), "bid_search_end_date")
+        with date_cols[2]:
+            st.write("")
+            st.button("최근1개월", on_click=_set_period, args=(1,), use_container_width=True)
+        with date_cols[3]:
+            st.write("")
+            st.button("최근3개월", on_click=_set_period, args=(3,), use_container_width=True)
+    with filter_cols[1]:
+        price_cols = st.columns([1, 1], gap="large")
+        with price_cols[0]:
+            st.text_input(
+                "추정가격 최소",
+                placeholder="최소 금액",
+                key="bid_search_min_price",
+                on_change=_format_price_input,
+                args=("bid_search_min_price",),
+            )
+        with price_cols[1]:
+            st.text_input(
+                "추정가격 최대",
+                placeholder="최대 금액",
+                key="bid_search_max_price",
+                on_change=_format_price_input,
+                args=("bid_search_max_price",),
+            )
 
-    option_cols = st.columns([3.9, 0.9, 0.65, 0.65, 0.65], gap="small")
-    with option_cols[0]:
-        selected_business_types = st.pills(
-            "업무구분",
-            business_type_options,
-            selection_mode="multi",
-            key="bid_search_business_types",
-        ) or []
-    with option_cols[1]:
-        num_of_rows = st.selectbox(
-            "페이지당 건수", page_size_options, key="bid_search_page_size"
-        )
-    with option_cols[2]:
-        st.write("")
-        apply_page_size = st.button("적용", use_container_width=True)
-    with option_cols[3]:
-        st.write("")
-        st.button("초기화", on_click=_reset_search, use_container_width=True)
-    with option_cols[4]:
-        st.write("")
-        submitted = st.button("검색", type="primary", use_container_width=True)
+    action_cols = st.columns([1, 1], gap="large")
+    with action_cols[0]:
+        type_cols = st.columns([5, 1.15], gap="small")
+        with type_cols[0]:
+            selected_business_types = st.pills(
+                "업무구분",
+                business_type_options,
+                selection_mode="multi",
+                key="bid_search_business_types",
+                on_change=_sync_business_types,
+            ) or []
+        with type_cols[1]:
+            st.write("")
+            exclude_closed = st.checkbox(
+                "입찰마감제외",
+                key="bid_search_exclude_closed",
+                help="나라장터와 같이 입찰마감일이 지난 공고를 제외합니다.",
+            )
+    with action_cols[1]:
+        page_action_cols = st.columns([1.15, 0.8, 0.9, 0.9], gap="small")
+        with page_action_cols[0]:
+            num_of_rows = st.selectbox(
+                "페이지당 건수", page_size_options, key="bid_search_page_size"
+            )
+        with page_action_cols[1]:
+            st.write("")
+            apply_page_size = st.button("적용", use_container_width=True)
+        with page_action_cols[2]:
+            st.write("")
+            st.button("초기화", on_click=_reset_search, use_container_width=True)
+        with page_action_cols[3]:
+            st.write("")
+            submitted = st.button("검색", type="primary", use_container_width=True)
 
-    exclude_closed = st.checkbox(
-        "입찰마감제외", key="bid_search_exclude_closed",
-        help="나라장터와 같이 조회 날짜 기준에서 입찰마감일을 제외하고 게시일자로 검색합니다.",
-    )
+try:
+    min_estimated_price = _parse_price(st.session_state.get("bid_search_min_price"))
+    max_estimated_price = _parse_price(st.session_state.get("bid_search_max_price"))
+    price_input_error = None
+except ValueError as exc:
+    min_estimated_price = None
+    max_estimated_price = None
+    price_input_error = str(exc)
 
 
 def run_bid_search(target_page_no: int) -> None:
+    if price_input_error:
+        st.error(price_input_error)
+        return
     if start_date > end_date:
         st.error("공고시작일은 공고종료일보다 늦을 수 없습니다.")
         return
     if min_estimated_price is not None and max_estimated_price is not None and min_estimated_price > max_estimated_price:
         st.error("추정가격 최소 금액은 최대 금액보다 클 수 없습니다.")
         return
-    chosen_types = list(selected_business_types)
+    chosen_types = [item for item in selected_business_types if item != "전체"]
     if not chosen_types:
         st.error("업무구분을 하나 이상 선택하세요.")
         return
-    if "전체" in chosen_types:
-        chosen_types = public_business_types + ["민간"]
 
     started_at = time.perf_counter()
     status_box = st.empty()
     status_box.info("검색중 · 경과 0초")
     try:
-        st.session_state.bid_search_result = api.search_bids(
-            keyword=keyword.strip(),
-            demand_org_name=demand_org_name.strip(),
-            start_date=start_date.isoformat(),
-            end_date=end_date.isoformat(),
-            business_types=",".join(chosen_types),
-            min_estimated_price=min_estimated_price,
-            max_estimated_price=max_estimated_price,
-            exclude_closed=exclude_closed,
-            latest_only=True,
-            page_no=int(target_page_no),
-            num_of_rows=int(num_of_rows),
-        )
+        request_params = {
+            "keyword": keyword.strip(),
+            "demand_org_name": demand_org_name.strip(),
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "business_types": ",".join(chosen_types),
+            "min_estimated_price": min_estimated_price,
+            "max_estimated_price": max_estimated_price,
+            "exclude_closed": exclude_closed,
+            "latest_only": True,
+            "page_no": int(target_page_no),
+            "num_of_rows": int(num_of_rows),
+        }
+        clean_params = {key: value for key, value in request_params.items() if value not in (None, "")}
+        request_headers = api._headers()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                api._request,
+                "GET",
+                "/bids/search",
+                params=clean_params,
+                headers=request_headers,
+                timeout=120,
+            )
+            displayed_elapsed = -1
+            while not future.done():
+                elapsed = int(time.perf_counter() - started_at)
+                if elapsed != displayed_elapsed:
+                    status_box.info(f"검색중 · 경과 {elapsed}초")
+                    displayed_elapsed = elapsed
+                time.sleep(0.2)
+            st.session_state.bid_search_result = future.result()
         st.session_state.bid_search_page_no = int(target_page_no)
         st.session_state.selected_bid_notice_id = None
         elapsed = int(time.perf_counter() - started_at)
-        st.session_state.bid_search_status = {"status": "COMPLETED", "elapsed_seconds": elapsed}
         status_box.success(f"검색완료 · 경과 {elapsed}초")
     except Exception as exc:
         elapsed = int(time.perf_counter() - started_at)
-        st.session_state.bid_search_status = {"status": "FAILED", "elapsed_seconds": elapsed}
         status_box.error(f"검색실패 · 경과 {elapsed}초")
         show_api_error(exc)
 
@@ -204,11 +303,6 @@ if submitted:
     run_bid_search(1)
 elif apply_page_size and st.session_state.get("bid_search_result"):
     run_bid_search(1)
-
-search_status = st.session_state.get("bid_search_status")
-if search_status:
-    label = "검색완료" if search_status.get("status") == "COMPLETED" else "검색실패"
-    st.caption(f"{label} · 경과 {search_status.get('elapsed_seconds') or 0}초")
 
 result = st.session_state.get("bid_search_result")
 if not result:
@@ -261,7 +355,7 @@ for item in items:
             "입찰마감일시": item.get("bid_close_datetime"),
             "공고상태": item.get("notice_status"),
             "업무구분": item.get("business_type"),
-            "예산/추정가격": _amount(item.get("budget_amount") or item.get("estimated_price")),
+            "추정가격": _amount(item.get("estimated_price")),
             "상세 링크": item.get("detail_url"),
         }
     )
@@ -304,7 +398,7 @@ st.caption(f"{_notice_number(selected_item)} · {selected_item.get('notice_name'
 info_cols = st.columns(3)
 info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
 info_cols[1].metric("공고상태", selected_item.get("notice_status") or "-")
-info_cols[2].metric("예산/추정가격", _amount(selected_item.get("budget_amount") or selected_item.get("estimated_price")) or "-")
+info_cols[2].metric("추정가격", _amount(selected_item.get("estimated_price")) or "-")
 
 detail_rows = [
     {"항목": "공고명", "내용": selected_item.get("notice_name")},
