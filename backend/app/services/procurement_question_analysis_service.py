@@ -647,27 +647,25 @@ class ProcurementQuestionAnalysisService:
         # One procurement contract can be connected to multiple IT domains or
         # can arrive through multiple contract API views. Count the business
         # once, while preserving the union of its classifications and agencies.
+        #
+        # API views do not always agree on amount/agency, so those fields must
+        # not be part of the fallback identity. The same supplier/title/date is
+        # the stable business fact used by the evidence table as well.
         unique_rows: list[dict[str, Any]] = []
         identity_to_row: dict[str, dict[str, Any]] = {}
         for row in rows:
-            agency_keys = sorted(
-                str(item.get("key"))
-                for item in (row.get("agencies") or [])
-                if item and item.get("key")
-            )
             official_key = str(
                 row.get("unified_contract_no")
                 or row.get("decision_contract_no")
                 or row.get("contract_key")
                 or ""
             )
-            business_fingerprint = "|".join(
-                (
-                    normalized_name(row.get("contract_title")),
-                    str(row.get("contract_date") or "")[:10],
-                    str(row.get("amount") or ""),
-                    ",".join(agency_keys),
-                )
+            title_key = normalized_name(row.get("contract_title"))
+            date_key = str(row.get("contract_date") or "")[:10]
+            business_fingerprint = (
+                "|".join((title_key, date_key, str(row.get("business_type") or "")))
+                if title_key and date_key
+                else ""
             )
             existing = identity_to_row.get(official_key) or identity_to_row.get(business_fingerprint)
             if existing is None:
@@ -676,6 +674,7 @@ class ProcurementQuestionAnalysisService:
                 existing["categories"] = list(dict.fromkeys(row.get("categories") or []))
                 existing["technologies"] = list(dict.fromkeys(row.get("technologies") or []))
                 existing["it_categories"] = list(dict.fromkeys(row.get("it_categories") or []))
+                existing["analysis_contract_id"] = official_key or business_fingerprint
                 unique_rows.append(existing)
             else:
                 agency_by_key = {
@@ -694,6 +693,7 @@ class ProcurementQuestionAnalysisService:
                 identity_to_row[business_fingerprint] = existing
         rows = unique_rows
         agency_years: dict[str, set[int]] = defaultdict(set)
+        agency_contracts: dict[str, set[str]] = defaultdict(set)
         agency_projects: dict[str, set[str]] = defaultdict(set)
         category_years: dict[str, set[int]] = defaultdict(set)
         technology_years: dict[str, set[int]] = defaultdict(set)
@@ -703,10 +703,13 @@ class ProcurementQuestionAnalysisService:
             supplier_key = row.get("supplier_key")
             supplier_display_name = row.get("supplier_name") or supplier_display_name
             year = int(str(row.get("contract_date") or "0000")[:4] or 0)
+            analysis_contract_id = str(
+                row.get("analysis_contract_id") or row.get("contract_key") or ""
+            )
             supplier_node = builder.node("Supplier", supplier_key, row.get("supplier_name"))
             contract_node = builder.node(
                 "Contract",
-                row.get("contract_key"),
+                analysis_contract_id,
                 row.get("contract_title"),
                 contract_date=row.get("contract_date"),
                 amount=row.get("amount"),
@@ -726,6 +729,7 @@ class ProcurementQuestionAnalysisService:
             for agency in agencies:
                 agency_name = agency.get("name") or agency["key"]
                 agency_years[agency_name].add(year)
+                agency_contracts[agency_name].add(analysis_contract_id)
                 if row.get("contract_title"):
                     agency_projects[agency_name].add(str(row["contract_title"]))
                 agency_node = builder.node("Agency", agency["key"], agency.get("name"))
@@ -740,7 +744,7 @@ class ProcurementQuestionAnalysisService:
                 builder.edge(contract_node, technology_node, "USES_TECH")
             builder.evidence_item(
                 "Contract",
-                row.get("contract_key"),
+                analysis_contract_id,
                 row.get("contract_title"),
                 f"{row.get('contract_date') or '-'} · {', '.join(a.get('name') or '' for a in agencies)}",
                 amount=row.get("amount"),
@@ -756,9 +760,9 @@ class ProcurementQuestionAnalysisService:
                 (
                     name,
                     name,
-                    len(years),
+                    len(agency_contracts[name]),
                     {
-                        "active_years": sorted(years),
+                        "contract_count": len(agency_contracts[name]),
                         "project_titles": sorted(agency_projects[name]),
                     },
                 )

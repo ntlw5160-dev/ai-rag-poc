@@ -510,7 +510,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
                     "supplier_key": "2148886449",
                     "supplier_name": "주식회사 인지테크",
                     "contract_title": "데이터분석 소프트웨어 라이선스 갱신",
-                    "unified_contract_no": "CN-2025-001",
+                    "unified_contract_no": None,
                     "decision_contract_no": None,
                     "contract_date": "2025-03-01T00:00:00+09:00",
                     "amount": 1000000,
@@ -523,12 +523,14 @@ class ProcurementAnalysisTests(unittest.TestCase):
                     {
                         **base,
                         "contract_key": "API-A",
+                        "amount": 1000000,
                         "it_categories": ["SW개발"],
                         "categories": ["소프트웨어"],
                     },
                     {
                         **base,
                         "contract_key": "API-B",
+                        "amount": 1200000,
                         "it_categories": ["데이터"],
                         "categories": ["데이터"],
                     },
@@ -553,6 +555,12 @@ class ProcurementAnalysisTests(unittest.TestCase):
             node for node in builder.nodes.values() if node.get("label") == "Contract"
         ]
         self.assertEqual(len(contract_nodes), 1)
+        self.assertEqual(len(builder.evidence), 1)
+        self.assertEqual(len(builder.rankings), 1)
+        self.assertEqual(builder.rankings[0]["name"], "국민건강보험공단")
+        self.assertEqual(builder.rankings[0]["score"], 1)
+        self.assertEqual(builder.rankings[0]["metrics"]["contract_count"], 1)
+        self.assertNotIn("active_years", builder.rankings[0]["metrics"])
 
     def test_analysis_queries_handle_iso_datetime_strings(self) -> None:
         source = inspect.getsource(ProcurementQuestionAnalysisService)

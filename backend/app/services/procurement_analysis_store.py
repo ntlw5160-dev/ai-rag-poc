@@ -57,7 +57,6 @@ INTERNAL_TERM_LABELS = {
     "award_count": "수주 건수",
     "win_count": "수주 건수",
     "participation_count": "참여 건수",
-    "active_years": "활동 연도",
     "reranker_status": "유사도 재정렬 상태",
     "reranker_used": "유사도 재정렬 적용 여부",
     "final_score": "종합 유사도",
@@ -285,12 +284,17 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 
     def ranking_html(items: list[dict[str, Any]]) -> str:
         return table(
-            ["순위", "대상", "수주 건수", "참여 건수", "관련 사업"],
+            ["순위", "대상", "계약·수주 건수", "참여 건수", "관련 사업"],
             [
                 [
                     item.get("rank"),
                     item.get("name"),
-                    (item.get("metrics") or {}).get("award_count", (item.get("metrics") or {}).get("win_count", 0)),
+                    (item.get("metrics") or {}).get(
+                        "contract_count",
+                        (item.get("metrics") or {}).get(
+                            "award_count", (item.get("metrics") or {}).get("win_count", 0)
+                        ),
+                    ),
                     (item.get("metrics") or {}).get("participation_count", 0),
                     project_titles(item),
                 ]

@@ -66,7 +66,6 @@ INTERNAL_TERM_LABELS = {
     "award_count": "수주 건수",
     "win_count": "수주 건수",
     "participation_count": "참여 건수",
-    "active_years": "활동 연도",
     "reranker_status": "유사도 재정렬 상태",
     "reranker_used": "유사도 재정렬 적용 여부",
     "final_score": "종합 유사도",
@@ -235,7 +234,7 @@ def _ranking_rows(question_type: str, rankings: list[dict]) -> tuple[str, list[d
                 {
                     "순위": item.get("rank"),
                     "기관": item.get("name"),
-                    "활동연도 수": len(detail.get("active_years") or []),
+                    "계약 건수": detail.get("contract_count", 0),
                     "관련 사업": _project_text(detail),
                 }
             )
