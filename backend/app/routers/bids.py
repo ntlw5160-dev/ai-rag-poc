@@ -45,17 +45,17 @@ def search_bids(
     start_date: date | None = Query(None, description="공고 시작일"),
     end_date: date | None = Query(None, description="공고 종료일"),
     business_type: str = Query("전체", description="전체/서비스/물품/공사/외자"),
-    business_types: str | None = Query(None, description="물품,일반용역,기술용역,공사,기타,민간 복수 선택"),
+    business_types: str | None = Query(None, description="물품,일반용역,기술용역,공사,기타 복수 선택"),
     notice_type: str | None = Query(None, description="등록공고/정정공고/재공고 등"),
     min_estimated_price: int | None = Query(None, ge=0, description="최소 추정가격"),
     max_estimated_price: int | None = Query(None, ge=0, description="최대 추정가격"),
     exclude_closed: bool = Query(False, description="조회 날짜 기준에서 입찰마감일 제외"),
     latest_only: bool = Query(True, description="공고번호별 최신 차수만 표시"),
     page_no: int = Query(1, ge=1),
-    num_of_rows: int = Query(10, ge=1, le=100),
+    num_of_rows: int = Query(100, ge=1, le=100),
 ):
     selected_business_types = [item.strip() for item in (business_types or "").split(",") if item.strip()]
-    allowed_types = set(BID_OPERATION_BY_TYPE) | {"민간"}
+    allowed_types = set(BID_OPERATION_BY_TYPE)
     if business_type != "전체" and business_type not in BID_OPERATION_BY_TYPE:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="업무구분이 올바르지 않습니다.")
     if any(item not in allowed_types for item in selected_business_types):
