@@ -49,7 +49,7 @@ def search_bids(
     notice_type: str | None = Query(None, description="등록공고/정정공고/재공고 등"),
     min_estimated_price: int | None = Query(None, ge=0, description="최소 추정가격"),
     max_estimated_price: int | None = Query(None, ge=0, description="최대 추정가격"),
-    exclude_closed: bool = Query(False, description="조회 날짜 기준에서 입찰마감일 제외"),
+    exclude_closed: bool = Query(False, description="현재 한국시간 기준 입찰마감 공고 제외"),
     latest_only: bool = Query(True, description="공고번호별 최신 차수만 표시"),
     page_no: int = Query(1, ge=1),
     num_of_rows: int = Query(100, ge=1, le=100),

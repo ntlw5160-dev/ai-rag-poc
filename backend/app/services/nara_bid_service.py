@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import math
 import os
+from threading import Lock
+import time
 from typing import Any
 
 import httpx
@@ -23,6 +25,10 @@ BID_OPERATION_BY_TYPE = {
 }
 
 PUBLIC_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사", "기타"]
+KOREA_TIMEZONE = timezone(timedelta(hours=9))
+_RAW_SEARCH_CACHE_MAX_ENTRIES = 16
+_raw_search_cache: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]], int]] = {}
+_raw_search_cache_lock = Lock()
 
 
 def _date_param(value: date | None, suffix: str) -> str | None:
@@ -93,6 +99,29 @@ def _number(value: Any) -> int | None:
         return None
 
 
+def _parse_bid_datetime(value: Any) -> datetime | None:
+    text = _text(value)
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(KOREA_TIMEZONE).replace(tzinfo=None)
+    return parsed
+
+
+def _is_bid_closed(value: Any, now: datetime | None = None) -> bool:
+    close_at = _parse_bid_datetime(value)
+    if close_at is None:
+        return False
+    comparison_time = now or datetime.now(KOREA_TIMEZONE).replace(tzinfo=None)
+    if comparison_time.tzinfo is not None:
+        comparison_time = comparison_time.astimezone(KOREA_TIMEZONE).replace(tzinfo=None)
+    return close_at <= comparison_time
+
+
 def _matches_filter(
     notice: dict[str, Any],
     keyword: str | None,
@@ -119,9 +148,8 @@ def _matches_filter(
         return False
     if max_estimated_price is not None and (price is None or price > max_estimated_price):
         return False
-    # 나라장터의 '입찰마감제외'는 이미 마감된 공고를 제거하는 상태 필터가
-    # 아니라 조회 날짜 기준에서 입찰마감일을 제외하고 게시일자를 쓰는 옵션이다.
-    # 이 서비스는 inqryDiv=1(공고 게시일)로 조회하므로 추가 행 필터는 하지 않는다.
+    if exclude_closed and _is_bid_closed(notice.get("bid_close_datetime")):
+        return False
     return True
 
 
@@ -178,6 +206,38 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
     return windows
 
 
+def _get_cached_raw_search(
+    cache_key: tuple[Any, ...],
+) -> tuple[list[dict[str, Any]], int] | None:
+    ttl_seconds = max(int(settings.nara_bid_search_cache_ttl_seconds or 0), 0)
+    if ttl_seconds == 0:
+        return None
+    now = time.monotonic()
+    with _raw_search_cache_lock:
+        cached = _raw_search_cache.get(cache_key)
+        if cached is None:
+            return None
+        cached_at, pages, total_count = cached
+        if now - cached_at > ttl_seconds:
+            _raw_search_cache.pop(cache_key, None)
+            return None
+        return list(pages), total_count
+
+
+def _set_cached_raw_search(
+    cache_key: tuple[Any, ...],
+    pages: list[dict[str, Any]],
+    total_count: int,
+) -> None:
+    if int(settings.nara_bid_search_cache_ttl_seconds or 0) <= 0:
+        return
+    with _raw_search_cache_lock:
+        if len(_raw_search_cache) >= _RAW_SEARCH_CACHE_MAX_ENTRIES:
+            oldest_key = min(_raw_search_cache, key=lambda key: _raw_search_cache[key][0])
+            _raw_search_cache.pop(oldest_key, None)
+        _raw_search_cache[cache_key] = (time.monotonic(), list(pages), total_count)
+
+
 def _fetch_bid_page(
     api_key: str,
     item_type: str,
@@ -188,10 +248,14 @@ def _fetch_bid_page(
     end_date: date | None,
     keyword: str | None,
     demand_org_name: str | None,
+    client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     url = f"{settings.nara_api_base_url.rstrip('/')}/{operation}"
     params = _base_params(api_key, start_date, end_date, page_no, rows, keyword, demand_org_name)
-    response = httpx.get(url, params=params, timeout=settings.nara_api_timeout_seconds)
+    if client is None:
+        response = httpx.get(url, params=params, timeout=settings.nara_api_timeout_seconds)
+    else:
+        response = client.get(url, params=params)
     response.raise_for_status()
     payload = response.json()
     header = payload.get("response", {}).get("header", {})
@@ -290,7 +354,7 @@ def search_bid_notices(
     for item_type in selected_types:
         operation = BID_OPERATION_BY_TYPE[item_type]
         operation_items.setdefault(operation, "서비스" if "Servc" in operation else item_type)
-    api_rows = 100
+    api_rows = max(min(int(settings.nara_api_page_size or 999), 999), 100)
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
     max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
     errors: list[str] = []
@@ -298,60 +362,81 @@ def search_bid_notices(
     fetched_pages: list[dict[str, Any]] = []
 
     date_windows = _date_windows(start_date, end_date)
-    first_page_jobs = [
-        (item_type, operation, 1, window_start, window_end)
-        for operation, item_type in operation_items.items()
-        for window_start, window_end in date_windows
-    ]
+    cache_key = (
+        settings.nara_api_base_url.rstrip("/"),
+        tuple(sorted(operation_items.items())),
+        tuple(date_windows),
+        _text(keyword).lower(),
+        _text(demand_org_name).lower(),
+        api_rows,
+        max_scan_pages,
+    )
+    cached_search = _get_cached_raw_search(cache_key)
+    if cached_search is not None:
+        fetched_pages, api_total_count = cached_search
+    else:
+        first_page_jobs = [
+            (item_type, operation, 1, window_start, window_end)
+            for operation, item_type in operation_items.items()
+            for window_start, window_end in date_windows
+        ]
+        limits = httpx.Limits(
+            max_connections=max_workers,
+            max_keepalive_connections=max_workers,
+        )
+        with (
+            httpx.Client(timeout=settings.nara_api_timeout_seconds, limits=limits) as client,
+            ThreadPoolExecutor(max_workers=max_workers) as executor,
+        ):
+            future_map = {
+                executor.submit(
+                    _fetch_bid_page, api_key, item_type, operation, api_page, api_rows,
+                    window_start, window_end, keyword, demand_org_name, client,
+                ): (
+                    item_type,
+                    operation,
+                    api_page,
+                    window_start,
+                    window_end,
+                )
+                for item_type, operation, api_page, window_start, window_end in first_page_jobs
+            }
+            remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
+            for future in as_completed(future_map):
+                item_type, operation, api_page, window_start, window_end = future_map[future]
+                try:
+                    page = future.result()
+                    fetched_pages.append(page)
+                    total_count = int(page.get("total_count") or 0)
+                    api_total_count += total_count
+                    total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
+                    for next_page in range(2, min(total_pages, max_scan_pages) + 1):
+                        remaining_jobs.append((item_type, operation, next_page, window_start, window_end))
+                except Exception as exc:
+                    range_label = f"{window_start or '-'}~{window_end or '-'}"
+                    errors.append(f"{item_type} {range_label}: {exc}")
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_map = {
-            executor.submit(
-                _fetch_bid_page, api_key, item_type, operation, api_page, api_rows,
-                window_start, window_end, keyword, demand_org_name,
-            ): (
-                item_type,
-                operation,
-                api_page,
-                window_start,
-                window_end,
-            )
-            for item_type, operation, api_page, window_start, window_end in first_page_jobs
-        }
-        remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
-        for future in as_completed(future_map):
-            item_type, operation, api_page, window_start, window_end = future_map[future]
-            try:
-                page = future.result()
-                fetched_pages.append(page)
-                total_count = int(page.get("total_count") or 0)
-                api_total_count += total_count
-                total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
-                for next_page in range(2, min(total_pages, max_scan_pages) + 1):
-                    remaining_jobs.append((item_type, operation, next_page, window_start, window_end))
-            except Exception as exc:
-                range_label = f"{window_start or '-'}~{window_end or '-'}"
-                errors.append(f"{item_type} {range_label}: {exc}")
-
-        future_map = {
-            executor.submit(
-                _fetch_bid_page, api_key, item_type, operation, api_page, api_rows,
-                window_start, window_end, keyword, demand_org_name,
-            ): (
-                item_type,
-                api_page,
-                window_start,
-                window_end,
-            )
-            for item_type, operation, api_page, window_start, window_end in remaining_jobs
-        }
-        for future in as_completed(future_map):
-            item_type, api_page, window_start, window_end = future_map[future]
-            try:
-                fetched_pages.append(future.result())
-            except Exception as exc:
-                range_label = f"{window_start or '-'}~{window_end or '-'}"
-                errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
+            future_map = {
+                executor.submit(
+                    _fetch_bid_page, api_key, item_type, operation, api_page, api_rows,
+                    window_start, window_end, keyword, demand_org_name, client,
+                ): (
+                    item_type,
+                    api_page,
+                    window_start,
+                    window_end,
+                )
+                for item_type, operation, api_page, window_start, window_end in remaining_jobs
+            }
+            for future in as_completed(future_map):
+                item_type, api_page, window_start, window_end = future_map[future]
+                try:
+                    fetched_pages.append(future.result())
+                except Exception as exc:
+                    range_label = f"{window_start or '-'}~{window_end or '-'}"
+                    errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
+        if not errors:
+            _set_cached_raw_search(cache_key, fetched_pages, api_total_count)
 
     all_matches = _collect_matching_notices(
         fetched_pages,

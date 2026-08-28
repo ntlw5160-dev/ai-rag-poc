@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from app.services.nara_bid_service import _base_params, _collect_matching_notices
 
@@ -72,7 +72,7 @@ def test_collect_matches_splits_service_types_and_keeps_latest_order():
     assert {item["business_type"] for item in matches} == {"일반용역", "기술용역"}
 
 
-def test_collect_applies_estimated_price_without_dropping_past_close_dates():
+def test_collect_applies_estimated_price_when_deadline_filter_is_disabled():
     pages = [
         {
             "item_type": "물품",
@@ -91,10 +91,46 @@ def test_collect_applies_estimated_price_without_dropping_past_close_dates():
         {"물품"},
         min_estimated_price=10_000_000,
         max_estimated_price=100_000_000,
-        exclude_closed=True,
+        exclude_closed=False,
     )
 
     assert [item["bid_notice_no"] for item in matches] == ["R26BK00000003"]
+
+
+def test_collect_excludes_closed_notices_and_keeps_missing_deadlines():
+    now = datetime.now()
+    pages = [
+        {
+            "item_type": "일반용역",
+            "items": [
+                _raw_notice(
+                    "R26BK00000008",
+                    "000",
+                    close_date=(now - timedelta(minutes=1)).isoformat(sep=" ", timespec="seconds"),
+                ),
+                _raw_notice(
+                    "R26BK00000009",
+                    "000",
+                    close_date=(now + timedelta(days=1)).isoformat(sep=" ", timespec="seconds"),
+                ),
+                _raw_notice("R26BK00000010", "000", close_date=""),
+            ],
+        }
+    ]
+
+    matches = _collect_matching_notices(
+        pages,
+        None,
+        None,
+        None,
+        {"일반용역"},
+        exclude_closed=True,
+    )
+
+    assert [item["bid_notice_no"] for item in matches] == [
+        "R26BK00000009",
+        "R26BK00000010",
+    ]
 
 
 def test_collect_excludes_notices_below_minimum_estimated_price():
