@@ -7,7 +7,9 @@ import time
 
 import site_setup  # noqa: F401
 
+import pandas as pd
 import streamlit as st
+from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
 
 from api_client import api
 from navigation import P
@@ -22,6 +24,7 @@ hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분�
 public_business_types = ["물품", "일반용역", "기술용역", "공사", "기타"]
 business_type_options = ["전체", *public_business_types]
 page_size_options = [10, 30, 50, 100]
+notice_type_options = ["전체", "등록공고", "정정공고", "재공고"]
 
 if "bid_search_page_no" not in st.session_state:
     st.session_state.bid_search_page_no = 1
@@ -45,6 +48,7 @@ def _set_period(months: int) -> None:
 def _reset_search() -> None:
     st.session_state.bid_search_keyword = ""
     st.session_state.bid_search_demand_org = ""
+    st.session_state.bid_search_notice_type = "전체"
     st.session_state.bid_search_start_date = _months_ago(1)
     st.session_state.bid_search_end_date = date.today()
     st.session_state.bid_search_min_price = ""
@@ -61,6 +65,7 @@ def _reset_search() -> None:
 search_defaults = {
     "bid_search_keyword": "",
     "bid_search_demand_org": "",
+    "bid_search_notice_type": "전체",
     "bid_search_min_price": "",
     "bid_search_max_price": "",
     "bid_search_business_types": business_type_options.copy(),
@@ -149,6 +154,15 @@ def _notice_number(item: dict) -> str:
     return f"{number}-{order}" if number and order else number
 
 
+def _notice_type_label(item: dict) -> str:
+    status = _safe(item.get("notice_status"))
+    if "변경" in status or "정정" in status:
+        return "정정공고"
+    if "재공고" in status:
+        return "재공고"
+    return "등록공고" if status else "-"
+
+
 def _raw_value(item: dict, *keys: str) -> str:
     raw = item.get("raw") or {}
     for key in keys:
@@ -158,29 +172,38 @@ def _raw_value(item: dict, *keys: str) -> str:
     return ""
 
 
-def _notice_name_link(item: dict) -> str:
-    url = _safe(item.get("detail_url") or item.get("original_url"))
-    title = _safe(item.get("notice_name")).replace("\n", " ").replace("\r", " ")
-    return f"{url}#notice-title={title}" if url else ""
+def _flag_label(value: str, true_label: str, false_label: str) -> str:
+    normalized = _safe(value).upper()
+    if normalized == "Y":
+        return true_label
+    if normalized == "N":
+        return false_label
+    return _safe(value)
 
 
-def _posted_and_closed(item: dict) -> str:
-    posted_at = _safe(item.get("notice_date")) or "-"
-    closed_at = _safe(item.get("bid_close_datetime")) or "-"
-    return f"{posted_at}\n({closed_at})"
+def _won(value: str | None) -> str:
+    amount = _amount(value)
+    return f"{amount}원" if amount else ""
 
 
 def _notice_summary(item: dict) -> str:
+    rebid = _flag_label(_raw_value(item, "rbidPermsnYn"), "허용", "불허")
+    international = _flag_label(
+        _raw_value(item, "intrntnlBidYn", "intrntnlBidYnNm"), "국제입찰", "국내입찰"
+    )
+    drawing_disclosure = _flag_label(
+        _raw_value(item, "drwtNoOthbcYn", "drwtNoOthbcYnNm"), "공개", "비공개"
+    )
     summary_items = [
         ("공고명", _safe(item.get("notice_name"))),
         ("용역구분", _raw_value(item, "srvceDivNm") or _safe(item.get("business_type"))),
         ("낙찰방법", _safe(item.get("award_method"))),
-        ("재입찰", _raw_value(item, "rbidPermsnYn")),
-        ("국내/국제입찰", _raw_value(item, "intrntnlBidYn", "intrntnlBidYnNm")),
+        ("재입찰", rebid),
+        ("국내/국제 입찰사유", international),
         ("예가방법", _raw_value(item, "prearngPrceDcsnMthdNm")),
-        ("수첩번호등록여부", _raw_value(item, "indstrytyLmtYn", "bidPrtcptLmtYn")),
-        ("배정예산", _amount(item.get("budget_amount"))),
-        ("추정가격", _amount(item.get("estimated_price"))),
+        ("추첨번호공개여부", drawing_disclosure),
+        ("배정예산", _won(item.get("budget_amount"))),
+        ("추정가격", _won(item.get("estimated_price"))),
     ]
     return "\n".join(f"{label}: {value or '-'}" for label, value in summary_items)
 
@@ -199,11 +222,17 @@ st.markdown(
 )
 
 with st.container(border=True):
-    name_cols = st.columns([1, 1], gap="large")
+    name_cols = st.columns([1.35, 0.85, 0.6], gap="large")
     with name_cols[0]:
         keyword = st.text_input("공고명", placeholder="공고명을 입력하세요", key="bid_search_keyword")
     with name_cols[1]:
         demand_org_name = st.text_input("수요기관", placeholder="수요기관명을 입력하세요", key="bid_search_demand_org")
+    with name_cols[2]:
+        notice_type = st.selectbox(
+            "공고유형",
+            notice_type_options,
+            key="bid_search_notice_type",
+        )
 
     filter_cols = st.columns([1, 1], gap="large")
     with filter_cols[0]:
@@ -312,6 +341,11 @@ def run_bid_search(target_page_no: int) -> None:
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
             "business_types": ",".join(chosen_types),
+            "notice_type": (
+                None
+                if notice_type == "전체"
+                else "변경공고" if notice_type == "정정공고" else notice_type
+            ),
             "min_estimated_price": min_estimated_price,
             "max_estimated_price": max_estimated_price,
             "exclude_closed": exclude_closed,
@@ -400,66 +434,102 @@ for row_offset, item in enumerate(items):
             "업무구분": item.get("business_type"),
             "구분": item.get("notice_status"),
             "입찰공고번호": _notice_number(item),
-            "공고명": _notice_name_link(item),
+            "공고명": item.get("notice_name"),
             "수요기관": item.get("demand_org_name"),
-            "게시일시\n(입찰마감일시)": _posted_and_closed(item),
-            "단계": "입찰공고",
-            "요약": _notice_summary(item),
+            "게시일시": item.get("notice_date"),
+            "마감일시": item.get("bid_close_datetime"),
+            "공고유형": _notice_type_label(item),
+            "추정가격": _amount(item.get("estimated_price")),
+            "_notice_id": item.get("notice_id"),
+            "_detail_url": item.get("detail_url") or item.get("original_url"),
+            "_summary": _notice_summary(item),
         }
     )
 
 st.caption(
-    "공고명을 클릭하면 나라장터 원문이 열립니다. 요약 셀에 마우스를 올리면 전체 요약을 확인할 수 있으며, "
+    "공고명에 마우스를 올리면 공고 요약이 표시되고, 클릭하면 나라장터 원문이 열립니다. "
     "왼쪽 체크박스를 선택하면 아래에 해당 공고의 상세조회가 표시됩니다."
 )
-table_event = st.dataframe(
-    rows,
-    use_container_width=True,
-    hide_index=True,
-    row_height=38,
-    column_config={
-        "No": st.column_config.NumberColumn("No", width="small", format="%d"),
-        "업무구분": st.column_config.TextColumn("업무구분", width="small"),
-        "구분": st.column_config.TextColumn("구분", width="small"),
-        "입찰공고번호": st.column_config.TextColumn("입찰공고번호", width="medium"),
-        "공고명": st.column_config.LinkColumn(
-            "공고명",
-            width="large",
-            display_text=r".*#notice-title=(.*)$",
-            help="클릭하면 나라장터의 해당 공고 페이지가 열립니다.",
-        ),
-        "수요기관": st.column_config.TextColumn("수요기관", width="medium"),
-        "게시일시\n(입찰마감일시)": st.column_config.TextColumn(
-            "게시일시\n(입찰마감일시)", width="medium"
-        ),
-        "단계": st.column_config.TextColumn("단계", width="small"),
-        "요약": st.column_config.TextColumn(
-            "요약",
-            width="small",
-            help="셀에 마우스를 올리면 공고 요약 전체가 표시됩니다.",
-        ),
-    },
-    on_select="rerun",
-    selection_mode="single-row",
+result_frame = pd.DataFrame(rows)
+grid_builder = GridOptionsBuilder.from_dataframe(result_frame)
+grid_builder.configure_default_column(
+    sortable=True,
+    filter=True,
+    resizable=True,
+    suppressMovable=True,
+)
+column_widths = {
+    "No": 58,
+    "업무구분": 92,
+    "구분": 92,
+    "입찰공고번호": 178,
+    "공고명": 310,
+    "수요기관": 165,
+    "게시일시": 165,
+    "마감일시": 165,
+    "공고유형": 100,
+    "추정가격": 130,
+}
+for column_name, width in column_widths.items():
+    grid_builder.configure_column(column_name, width=width, minWidth=width)
+for hidden_column in ("_notice_id", "_detail_url", "_summary"):
+    grid_builder.configure_column(hidden_column, hide=True)
+
+notice_link_renderer = JsCode(
+    """
+    function(params) {
+      if (!params.value) return '';
+      const link = document.createElement('a');
+      link.textContent = params.value;
+      link.href = params.data._detail_url || '#';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.color = '#2563eb';
+      link.style.textDecoration = 'none';
+      link.addEventListener('click', function(event) { event.stopPropagation(); });
+      return link;
+    }
+    """
+)
+grid_builder.configure_column(
+    "공고명",
+    cellRenderer=notice_link_renderer,
+    tooltipField="_summary",
+)
+grid_builder.configure_column(
+    "추정가격",
+    cellStyle={"textAlign": "right"},
+)
+grid_builder.configure_selection(
+    selection_mode="single",
+    use_checkbox=True,
+    pre_selected_rows=[],
+)
+grid_options = grid_builder.build()
+grid_options["tooltipShowDelay"] = 100
+grid_options["tooltipHideDelay"] = 10000
+grid_options["enableBrowserTooltips"] = True
+
+grid_response = AgGrid(
+    result_frame,
+    gridOptions=grid_options,
+    theme="streamlit",
+    height=min(620, 48 + (len(rows) * 38)),
+    allow_unsafe_jscode=True,
+    update_mode=GridUpdateMode.SELECTION_CHANGED,
     key="bid_search_result_table",
 )
 
-selected_rows: list[int] = []
-try:
-    selected_rows = list(table_event.selection.rows)
-except Exception:
-    try:
-        selected_rows = list((table_event.get("selection") or {}).get("rows") or [])
-    except Exception:
-        selected_rows = []
+selected_records: list[dict] = []
+selected_grid_rows = grid_response.get("selected_rows")
+if isinstance(selected_grid_rows, pd.DataFrame):
+    selected_records = selected_grid_rows.to_dict("records")
+elif isinstance(selected_grid_rows, list):
+    selected_records = selected_grid_rows
 
 current_notice_ids = {item.get("notice_id") for item in items}
-if selected_rows:
-    selected_index = selected_rows[0]
-    if 0 <= selected_index < len(items):
-        st.session_state.selected_bid_notice_id = items[selected_index].get("notice_id")
-    else:
-        st.session_state.selected_bid_notice_id = None
+if selected_records:
+    st.session_state.selected_bid_notice_id = selected_records[0].get("_notice_id")
 else:
     st.session_state.selected_bid_notice_id = None
 
