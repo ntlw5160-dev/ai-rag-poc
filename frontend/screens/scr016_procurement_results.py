@@ -11,7 +11,6 @@ from procurement_ui import (
     analysis_context_html,
     filter_relationship_graph,
     relationship_graph_html,
-    search_supplier_nodes,
 )
 from utils import init_session, require_login, show_api_error
 
@@ -578,29 +577,29 @@ with graph_tab:
         ),
         key=lambda node: str(node.get("name") or ""),
     )
-    supplier_keyword = st.text_input(
-        "업체 검색",
-        placeholder="업체명 일부를 입력하세요. 예: 인지테크",
-        key=f"graph_supplier_keyword_{analysis_run_id}_{graph_type}",
-    )
-    matched_suppliers = search_supplier_nodes(supplier_nodes, supplier_keyword, limit=50)
-    supplier_options = {"전체 주요업체": None}
-    supplier_options.update(
-        {
-            str(node.get("name") or node.get("id")): str(node.get("id"))
-            for node in matched_suppliers
-        }
-    )
-    supplier_label = st.selectbox(
+    supplier_by_id = {
+        str(node.get("id")): node
+        for node in supplier_nodes
+        if node.get("id") is not None
+    }
+    supplier_options: list[str | None] = [None, *supplier_by_id]
+
+    def _supplier_option_label(supplier_id: str | None) -> str:
+        if supplier_id is None:
+            return f"전체 관련업체 ({len(supplier_by_id)}개)"
+        supplier = supplier_by_id[supplier_id]
+        return str(supplier.get("name") or supplier_id)
+
+    selected_supplier_id = st.selectbox(
         "업체 선택",
-        list(supplier_options),
-        key=f"graph_supplier_{analysis_run_id}_{graph_type}_{supplier_keyword}",
+        supplier_options,
+        format_func=_supplier_option_label,
+        key=f"graph_supplier_{analysis_run_id}_{graph_type}",
+        help="선택창을 열어 전체 관련 업체를 확인하거나 업체명을 입력해 목록 안에서 검색할 수 있습니다.",
     )
-    if supplier_keyword and not matched_suppliers:
-        st.caption("검색어와 일치하는 업체가 없습니다.")
-    elif len(matched_suppliers) == 50:
-        st.caption("검색 결과가 많아 앞의 50개 업체만 표시합니다. 검색어를 더 구체적으로 입력하세요.")
-    selected_supplier_id = supplier_options[supplier_label]
+    st.caption(
+        f"관련 업체 {len(supplier_by_id)}개를 모두 제공합니다. 선택창에서 목록을 확인하거나 업체명을 입력해 검색하세요."
+    )
     display_nodes, display_edges = filter_relationship_graph(
         nodes,
         edges,

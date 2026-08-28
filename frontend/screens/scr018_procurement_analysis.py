@@ -41,7 +41,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.caption("분석 데이터 범위 · 2022~2025년 · 물품·공사·용역 · IT 분야 독립 분류")
+st.caption("분석 데이터 범위 · 2022~2025년 · IT 공고 · 용역·물품·공사")
 
 st.markdown("#### 질문 입력")
 example_questions = [
@@ -90,15 +90,10 @@ with st.form("procurement_question_form", clear_on_submit=False):
             default=["용역", "물품", "공사"],
             help="나라장터 원래 업무구분입니다.",
         )
-        it_only = st.checkbox(
-            "IT 사업만 분석",
-            value=False,
-            help="업무구분과 별개로 IT로 판정된 사업만 조회합니다.",
-        )
         it_categories = st.multiselect(
-            "IT 세부분야",
-            ["AI", "클라우드", "데이터", "보안", "네트워크", "SW개발", "유지보수", "하드웨어"],
-            help="선택하지 않으면 IT 세부분야를 제한하지 않습니다.",
+            "IT 세부분야(선택)",
+            ["AI", "클라우드", "보안", "데이터", "네트워크", "SW개발", "유지보수", "하드웨어"],
+            help="선택하지 않으면 모든 IT 세부분야를 분석합니다.",
         )
     submitted = st.form_submit_button(
         "질문 분석",
@@ -114,7 +109,7 @@ st.markdown(
                 "start_year": 2022,
                 "end_year": 2025,
                 "business_types": business_types,
-                "it_only": it_only or bool(it_categories),
+                "it_only": True,
                 "it_categories": it_categories,
                 "use_gds": True,
             },
@@ -143,7 +138,7 @@ if submitted:
                     "start_year": 2022,
                     "end_year": 2025,
                     "business_types": business_types,
-                    "it_only": it_only or bool(it_categories),
+                    "it_only": True,
                     "it_categories": it_categories,
                     "top_k": 10,
                     "generate_summary": True,
