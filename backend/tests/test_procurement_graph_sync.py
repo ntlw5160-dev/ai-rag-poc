@@ -134,16 +134,24 @@ class ProcurementGraphSyncTests(unittest.TestCase):
                 it_only=True,
                 agency_codes=["B550928", "B553991", "B410004", "1741054"],
             )
+            self.assertIn("COALESCE(is_it, FALSE)=TRUE", fake_engine.connection.query)
+            self.assertIn("notice_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
+            self.assertIn("demand_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
+            self.assertEqual(
+                fake_engine.connection.parameters["agency_codes"],
+                ["1741054", "B410004", "B550928", "B553991"],
+            )
+
+            ProcurementEnrichmentService._bid_targets(
+                None,
+                it_only=True,
+                agency_codes=["B550928"],
+                missing_participants_only=True,
+            )
+            self.assertIn("NOT EXISTS", fake_engine.connection.query)
+            self.assertIn("procurement_graph.bid_participations", fake_engine.connection.query)
         finally:
             enrichment_module.engine = original_engine
-
-        self.assertIn("COALESCE(is_it, FALSE)=TRUE", fake_engine.connection.query)
-        self.assertIn("notice_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
-        self.assertIn("demand_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
-        self.assertEqual(
-            fake_engine.connection.parameters["agency_codes"],
-            ["1741054", "B410004", "B550928", "B553991"],
-        )
 
     def test_it_only_bid_sync_is_scoped_to_target_agencies(self) -> None:
         service = ProcurementGraphSyncService(batch_size=100)

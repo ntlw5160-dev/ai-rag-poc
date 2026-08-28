@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--participants-only", action="store_true")
     mode.add_argument("--profiles-only", action="store_true")
+    parser.add_argument(
+        "--missing-participants-only",
+        action="store_true",
+        help="참여업체가 아직 한 건도 연결되지 않은 공고만 다시 조회합니다.",
+    )
     parser.add_argument("--force", action="store_true")
     parser.add_argument(
         "--all-supplier-profiles",
@@ -55,6 +60,9 @@ def main() -> int:
     args = build_parser().parse_args()
     include_participants = not args.profiles_only
     include_profiles = not args.participants_only
+    if args.missing_participants_only:
+        include_participants = True
+        include_profiles = False
     try:
         with ProcurementApiClient(
             page_size=settings.procurement_enrichment_page_size,
@@ -72,6 +80,7 @@ def main() -> int:
                 all_supplier_profiles=args.all_supplier_profiles,
                 it_only=args.it_only,
                 agency_codes=args.agency_code,
+                missing_participants_only=args.missing_participants_only,
             )
         print("조달 데이터 보강 완료")
         print(f"- 투찰업체 대상: {summary.participant_targets}개 공고")

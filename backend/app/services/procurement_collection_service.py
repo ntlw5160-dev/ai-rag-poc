@@ -251,6 +251,7 @@ class ProcurementCollectionService:
         business_types: list[str],
         api_names: set[str] | None = None,
         force: bool = False,
+        retry_empty: bool = False,
     ) -> CollectionSummary:
         periods = iter_month_periods(start_month, end_month)
         operations = build_procurement_operations(business_types)
@@ -270,7 +271,14 @@ class ProcurementCollectionService:
 
         with ThreadPoolExecutor(max_workers=self.workers) as executor:
             futures = {
-                executor.submit(self._collect_month_operation, operation, period, force, summary): (
+                executor.submit(
+                    self._collect_month_operation,
+                    operation,
+                    period,
+                    force,
+                    retry_empty,
+                    summary,
+                ): (
                     operation,
                     period,
                 )
@@ -294,9 +302,10 @@ class ProcurementCollectionService:
         operation: ProcurementOperation,
         period: MonthPeriod,
         force: bool,
+        retry_empty: bool,
         summary: CollectionSummary,
     ) -> None:
-        first_page = self._collect_page(operation, period, 1, force)
+        first_page = self._collect_page(operation, period, 1, force, retry_empty)
         summary.add_page(first_page.status, first_page.item_count)
         if first_page.status == "failed":
             return
@@ -304,7 +313,7 @@ class ProcurementCollectionService:
         page_size = self.api_client.page_size
         total_pages = max(1, (first_page.total_count + page_size - 1) // page_size)
         for page_no in range(2, total_pages + 1):
-            result = self._collect_page(operation, period, page_no, force)
+            result = self._collect_page(operation, period, page_no, force, False)
             summary.add_page(result.status, result.item_count)
 
         self.progress(
@@ -318,8 +327,15 @@ class ProcurementCollectionService:
         period: MonthPeriod,
         page_no: int,
         force: bool,
+        retry_empty: bool,
     ) -> PageCollectionResult:
-        job_id, current_status, total_count = self._claim_job(operation, period, page_no, force)
+        job_id, current_status, total_count = self._claim_job(
+            operation,
+            period,
+            page_no,
+            force,
+            retry_empty,
+        )
         if current_status == "completed" and not force:
             return PageCollectionResult(
                 status="skipped",
@@ -356,6 +372,7 @@ class ProcurementCollectionService:
         period: MonthPeriod,
         page_no: int,
         force: bool,
+        retry_empty: bool,
     ) -> tuple[int, str, int | None]:
         insert_sql = text(
             """
@@ -388,7 +405,12 @@ class ProcurementCollectionService:
         }
         with engine.begin() as connection:
             row = connection.execute(insert_sql, params).mappings().one()
-            if row["status"] == "completed" and not force:
+            should_retry_empty = (
+                retry_empty
+                and page_no == 1
+                and int(row["total_count"] or 0) == 0
+            )
+            if row["status"] == "completed" and not force and not should_retry_empty:
                 return int(row["id"]), str(row["status"]), row["total_count"]
 
             connection.execute(

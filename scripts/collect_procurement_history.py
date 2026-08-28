@@ -92,6 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="이미 완료된 페이지도 다시 요청해 덮어씁니다.",
     )
     parser.add_argument(
+        "--retry-empty",
+        action="store_true",
+        help="완료 처리됐지만 결과가 0건인 월별 API의 첫 페이지만 다시 확인합니다.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="DB 저장과 API 호출 없이 작업 범위만 확인합니다.",
@@ -172,6 +177,7 @@ def main() -> int:
                     business_types=business_types,
                     api_names=api_names,
                     force=args.force,
+                    retry_empty=args.retry_empty,
                 )
                 failed_pages += summary.failed_pages
                 print(f"[{agency_name}] 수집 종료")
