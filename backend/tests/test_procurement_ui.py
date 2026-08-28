@@ -39,6 +39,8 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertEqual(len(visible_edges), 3)
         self.assertFalse(any(node["label"] == "Category" for node in visible_nodes))
         self.assertIn("zoomIn", rendered)
+        self.assertIn("cytoscape.min.js", rendered)
+        self.assertIn("cytoscape({", rendered)
         self.assertIn("직접 연결 강조", rendered)
         self.assertIn("공고·사업", rendered)
         self.assertIn("업무구분", rendered)
@@ -113,8 +115,8 @@ class ProcurementUiTests(unittest.TestCase):
             canvas_height=340,
         )
 
-        self.assertIn('viewBox="0 0 1240 340"', rendered)
         self.assertIn("height:340px", rendered)
+        self.assertIn("layout:{name:'preset'", rendered)
 
 
 if __name__ == "__main__":

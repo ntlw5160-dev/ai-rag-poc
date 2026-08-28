@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -251,102 +252,176 @@ def relationship_graph_html(
     max_bid_nodes: int = 18,
     canvas_height: int = 720,
 ) -> str:
-    max_nodes = max(60, max_bid_nodes + 20)
+    compact = canvas_height <= 400
+    max_nodes = max_bid_nodes + (10 if compact else 32)
     visible, visible_edges = _visible_graph(
         nodes,
         edges,
         max_nodes=max_nodes,
-        max_edges=max(160, max_bid_nodes * 5),
+        max_edges=max(48 if compact else 120, max_bid_nodes * 5),
         priority_node_ids=priority_node_ids,
         max_bid_nodes=max_bid_nodes,
     )
     if not visible:
         return '<div style="padding:2rem;color:#68736d">표시할 관계 데이터가 없습니다.</div>'
 
-    width, height = 1240, max(300, canvas_height)
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for node in visible:
-        grouped[str(node.get("label") or "Other")].append(node)
-    active_labels = [label for label in LAYER_ORDER if grouped.get(label)]
-    active_labels.extend(sorted(set(grouped) - set(active_labels)))
-    column_gap = width / max(1, len(active_labels))
-    positions: dict[str, tuple[float, float]] = {}
-    headings: list[str] = []
-    for column, label in enumerate(active_labels):
-        x = column_gap * column + column_gap / 2
-        headings.append(f'<text x="{x:.1f}" y="30" text-anchor="middle" class="layer-title">{html.escape(NODE_LABELS.get(label, label))}</text>')
-        layer_nodes = grouped[label]
-        step = (height - 90) / max(1, len(layer_nodes))
-        for index, node in enumerate(layer_nodes):
-            positions[str(node.get("id"))] = (x, 65 + step * index + step / 2)
-
-    edge_svg: list[str] = []
+    node_by_id = {str(node.get("id")): node for node in visible}
+    degree: Counter[str] = Counter()
     for edge in visible_edges:
-        source, target = str(edge.get("source")), str(edge.get("target"))
-        if source not in positions or target not in positions:
-            continue
-        x1, y1 = positions[source]
-        x2, y2 = positions[target]
-        relationship_code = str(edge.get("relationship") or "")
-        relationship = html.escape(
-            RELATIONSHIP_LABELS.get(relationship_code, "관계"),
-            quote=True,
-        )
-        edge_svg.append(
-            f'<line class="edge" data-source="{html.escape(source, quote=True)}" data-target="{html.escape(target, quote=True)}" '
-            f'x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" marker-end="url(#arrow)"><title>{relationship}</title></line>'
-        )
+        degree[str(edge.get("source"))] += 1
+        degree[str(edge.get("target"))] += 1
 
-    node_svg: list[str] = []
+    agencies = [node for node in visible if str(node.get("label")) == "Agency"]
+    primary_agency_id = ""
+    if agencies:
+        priority_agencies = [node for node in agencies if str(node.get("id")) in (priority_node_ids or set())]
+        primary = max(priority_agencies or agencies, key=lambda node: degree[str(node.get("id"))])
+        primary_agency_id = str(primary.get("id"))
+
+    columns: list[tuple[str, list[dict[str, Any]]]] = [
+        ("분석 기관", [node for node in visible if str(node.get("id")) == primary_agency_id]),
+        ("공고·계약", [node for node in visible if str(node.get("label")) in {"BidNotice", "Contract"}]),
+        ("수행 업체", [node for node in visible if str(node.get("label")) == "Supplier"]),
+        (
+            "연관 정보",
+            [
+                node
+                for node in visible
+                if str(node.get("id")) != primary_agency_id
+                and str(node.get("label")) not in {"BidNotice", "Contract", "Supplier"}
+            ],
+        ),
+    ]
+    columns = [(title, items) for title, items in columns if items]
+    plot_width = 1120
+    plot_height = max(260, canvas_height - 58)
+    positions: dict[str, dict[str, float]] = {}
+    headings: list[dict[str, Any]] = []
+    for column_index, (title, column_nodes) in enumerate(columns):
+        x = (column_index + 1) * plot_width / (len(columns) + 1)
+        headings.append({"title": title, "x": round(x, 1)})
+        ordered = sorted(column_nodes, key=lambda node: (-degree[str(node.get("id"))], str(node.get("name") or "")))
+        usable_height = max(170, plot_height - 60)
+        spacing = usable_height / max(1, len(ordered))
+        for index, node in enumerate(ordered):
+            positions[str(node.get("id"))] = {
+                "x": round(x, 1),
+                "y": round(48 + spacing * index + spacing / 2, 1),
+            }
+
+    elements: list[dict[str, Any]] = []
     for node in visible:
         node_id = str(node.get("id"))
-        x, y = positions[node_id]
+        if node_id not in positions:
+            continue
         label = str(node.get("label") or "Other")
         name = str(node.get("name") or node_id)
-        short = name if len(name) <= 18 else f"{name[:17]}…"
-        node_svg.append(
-            f'<g class="node" data-node-id="{html.escape(node_id, quote=True)}" tabindex="0">'
-            f'<rect x="{x-75:.1f}" y="{y-17:.1f}" width="150" height="34" rx="10" fill="{NODE_COLORS.get(label, "#79a6bd")}" />'
-            f'<text x="{x:.1f}" y="{y+4:.1f}" text-anchor="middle">{html.escape(short)}</text>'
-            f'<title>{html.escape(name)} · {html.escape(NODE_LABELS.get(label, label))}</title></g>'
+        max_chars = 12 if compact else 16
+        short_name = name if len(name) <= max_chars else f"{name[:max_chars - 1]}…"
+        elements.append(
+            {
+                "data": {
+                    "id": node_id,
+                    "name": name,
+                    "display_name": short_name,
+                    "label": label,
+                    "type_name": NODE_LABELS.get(label, label),
+                    "color": NODE_COLORS.get(label, "#79a6bd"),
+                    "degree": degree[node_id],
+                },
+                "position": positions[node_id],
+                "classes": "primary" if node_id == primary_agency_id else "",
+            }
+        )
+    visible_ids = {item["data"]["id"] for item in elements}
+    for index, edge in enumerate(visible_edges):
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if source not in visible_ids or target not in visible_ids:
+            continue
+        relationship_code = str(edge.get("relationship") or "")
+        elements.append(
+            {
+                "data": {
+                    "id": f"edge-{index}",
+                    "source": source,
+                    "target": target,
+                    "relationship": RELATIONSHIP_LABELS.get(relationship_code, "관계"),
+                }
+            }
         )
 
+    active_labels = [label for label in LAYER_ORDER if any(str(node.get("label")) == label for node in visible)]
     legend = "".join(
         f'<span><i style="background:{NODE_COLORS.get(label, "#79a6bd")}"></i>{html.escape(NODE_LABELS.get(label, label))}</span>'
         for label in active_labels
     )
+    elements_json = json.dumps(elements, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    headings_json = json.dumps(headings, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return f"""
 <div class="graph-shell">
-  <div class="graph-toolbar"><div class="legend">{legend}</div><div class="buttons"><button id="zoomIn">＋</button><button id="zoomOut">－</button><button id="reset">초기화</button></div></div>
+  <div class="graph-toolbar">
+    <div class="legend">{legend}</div>
+    <div class="buttons"><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
+  </div>
   <div class="hint">마우스 휠: 확대·축소 · 빈 공간 드래그: 이동 · 노드 선택: 직접 연결 강조</div>
-  <svg id="graph" viewBox="0 0 {width} {height}" role="img" aria-label="공공조달 관계 그래프">
-    <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#a5b3ac"/></marker></defs>
-    <g id="viewport">{''.join(headings)}{''.join(edge_svg)}{''.join(node_svg)}</g>
-  </svg>
+  <div class="graph-stage">
+    <div id="columnHeadings" class="column-headings"></div>
+    <div id="cy" role="img" aria-label="공공조달 관계 그래프"></div>
+    <div id="nodeInfo" class="node-info">노드를 선택하면 전체 이름과 직접 연결 관계를 확인할 수 있습니다.</div>
+    <div id="loadError" class="load-error" hidden>동적 그래프 라이브러리를 불러오지 못했습니다. 네트워크 연결 후 새로고침해 주세요.</div>
+  </div>
 </div>
 <style>
   .graph-shell{{background:#fff;border:1px solid #ddd8c8;border-radius:10px;font-family:Arial,'Malgun Gothic',sans-serif;overflow:hidden}}
-  .graph-toolbar{{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #ece8dc;gap:12px}}
+  .graph-toolbar{{display:flex;justify-content:space-between;align-items:center;padding:9px 14px;border-bottom:1px solid #ece8dc;gap:12px}}
   .legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#46534d}} .legend span{{display:flex;align-items:center;gap:5px}} .legend i{{width:10px;height:10px;border-radius:3px}}
-  .buttons{{white-space:nowrap}} .buttons button{{border:1px solid #c9d2cd;background:#fff;border-radius:6px;padding:4px 9px;margin-left:4px;cursor:pointer}}
-  .hint{{padding:7px 14px;background:#f6f7f3;color:#6b756f;font-size:12px}} #graph{{display:block;width:100%;height:{height}px;cursor:grab;touch-action:none}} #graph.dragging{{cursor:grabbing}}
-  .layer-title{{font-size:15px;font-weight:700;fill:#34443c}} .edge{{stroke:#a5b3ac;stroke-width:1.25;opacity:.52;transition:.15s}}
-  .node rect{{stroke:#fff;stroke-width:2;filter:drop-shadow(0 1px 1px rgba(0,0,0,.14));transition:.15s}} .node text{{font-size:10px;font-weight:700;fill:#17211d;pointer-events:none}}
-  .node{{cursor:pointer;transition:.15s}} .dim{{opacity:.12!important}} .active-edge{{opacity:1!important;stroke:#285e4d;stroke-width:2.4}} .active-node rect{{stroke:#163f34;stroke-width:3}}
+  .buttons{{white-space:nowrap}} .buttons button{{border:1px solid #c9d2cd;background:#fff;border-radius:8px;padding:4px 10px;margin-left:4px;cursor:pointer;font-weight:700;color:#34443c}}
+  .buttons button:hover{{background:#eef6f3;border-color:#78a99a}}
+  .hint{{padding:6px 14px;background:#f6f7f3;color:#6b756f;font-size:12px}}
+  .graph-stage{{position:relative;height:{canvas_height}px;background:radial-gradient(circle at 50% 45%,#fff 0,#fff 58%,#f7faf9 100%);overflow:hidden}}
+  #cy{{position:absolute;inset:34px 0 34px 0;cursor:grab}}
+  .column-headings{{position:absolute;left:0;right:0;top:8px;height:25px;z-index:3;pointer-events:none}}
+  .column-headings span{{position:absolute;transform:translateX(-50%);font-size:12px;font-weight:800;color:#52625b;white-space:nowrap}}
+  .node-info{{position:absolute;left:12px;right:12px;bottom:8px;z-index:4;padding:5px 9px;border-radius:8px;background:rgba(247,249,247,.94);color:#637169;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #e5ebe7}}
+  .load-error{{position:absolute;inset:45% 16%;z-index:5;text-align:center;color:#a23b35;background:#fff3f1;border:1px solid #edc7c2;border-radius:10px;padding:14px}}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/cytoscape@3.33.1/dist/cytoscape.min.js"></script>
 <script>
 (() => {{
-  const svg=document.getElementById('graph'), viewport=document.getElementById('viewport');
-  const nodes=[...svg.querySelectorAll('.node')], edges=[...svg.querySelectorAll('.edge')];
-  let scale=1, tx=0, ty=0, dragging=false, startX=0, startY=0;
-  const apply=()=>viewport.setAttribute('transform',`translate(${{tx}} ${{ty}}) scale(${{scale}})`);
-  const zoom=(factor)=>{{scale=Math.min(2.5,Math.max(.45,scale*factor));apply();}};
-  const clear=()=>{{nodes.forEach(n=>n.classList.remove('dim','active-node'));edges.forEach(e=>e.classList.remove('dim','active-edge'));}};
-  document.getElementById('zoomIn').onclick=()=>zoom(1.2); document.getElementById('zoomOut').onclick=()=>zoom(.8); document.getElementById('reset').onclick=()=>{{scale=1;tx=0;ty=0;apply();clear();}};
-  svg.addEventListener('wheel',e=>{{e.preventDefault();zoom(e.deltaY<0?1.12:.89);}},{{passive:false}});
-  svg.addEventListener('pointerdown',e=>{{if(e.target.closest('.node'))return;dragging=true;startX=e.clientX-tx;startY=e.clientY-ty;svg.classList.add('dragging');svg.setPointerCapture(e.pointerId);}});
-  svg.addEventListener('pointermove',e=>{{if(!dragging)return;tx=e.clientX-startX;ty=e.clientY-startY;apply();}}); svg.addEventListener('pointerup',()=>{{dragging=false;svg.classList.remove('dragging');}});
-  nodes.forEach(node=>node.addEventListener('click',e=>{{e.stopPropagation();clear();const id=node.dataset.nodeId,linked=new Set([id]);edges.forEach(edge=>{{if(edge.dataset.source===id||edge.dataset.target===id){{edge.classList.add('active-edge');linked.add(edge.dataset.source);linked.add(edge.dataset.target);}}else edge.classList.add('dim');}});nodes.forEach(item=>{{if(linked.has(item.dataset.nodeId))item.classList.add('active-node');else item.classList.add('dim');}});}}));
-  svg.addEventListener('click',e=>{{if(!e.target.closest('.node'))clear();}});
+  if(typeof cytoscape==='undefined'){{document.getElementById('loadError').hidden=false;return;}}
+  const elements={elements_json};
+  const headings={headings_json};
+  const headingHost=document.getElementById('columnHeadings');
+  headings.forEach(item=>{{const el=document.createElement('span');el.textContent=item.title;el.style.left=`${{item.x/1120*100}}%`;headingHost.appendChild(el);}});
+  const cy=cytoscape({{
+    container:document.getElementById('cy'),elements,
+    layout:{{name:'preset',fit:true,padding:{38 if compact else 54}}},
+    minZoom:.3,maxZoom:2.8,wheelSensitivity:.18,boxSelectionEnabled:false,
+    style:[
+      {{selector:'node',style:{{'background-color':'data(color)','label':'data(display_name)','width':{52 if compact else 66},'height':{52 if compact else 66},'shape':'ellipse','font-size':{9 if compact else 10},'font-weight':700,'color':'#17211d','text-wrap':'wrap','text-max-width':{58 if compact else 76},'text-valign':'center','text-halign':'center','border-width':3,'border-color':'#fff','text-outline-width':2,'text-outline-color':'#fff','overlay-opacity':0,'shadow-blur':10,'shadow-opacity':.14,'shadow-offset-y':2}}}},
+      {{selector:'node[label = "BidNotice"], node[label = "Contract"]',style:{{'shape':'round-rectangle','width':{78 if compact else 102},'height':{38 if compact else 48},'text-max-width':{72 if compact else 94}}}}},
+      {{selector:'node[label = "Supplier"]',style:{{'shape':'round-rectangle','width':{72 if compact else 92},'height':{40 if compact else 48},'text-max-width':{66 if compact else 84}}}}},
+      {{selector:'node.primary',style:{{'width':{70 if compact else 88},'height':{70 if compact else 88},'border-color':'#217b68','border-width':4,'font-size':{10 if compact else 12}}}}},
+      {{selector:'edge',style:{{'width':1.4,'line-color':'#aebdb6','target-arrow-color':'#aebdb6','target-arrow-shape':'triangle','curve-style':'bezier','opacity':.48,'arrow-scale':.72,'overlay-opacity':0}}}},
+      {{selector:'.faded',style:{{'opacity':.07}}}},
+      {{selector:'node.focused',style:{{'border-color':'#124f40','border-width':5,'z-index':20}}}},
+      {{selector:'edge.focused',style:{{'opacity':1,'width':3,'line-color':'#247c67','target-arrow-color':'#247c67','label':'data(relationship)','font-size':9,'color':'#17493d','text-background-color':'#fff','text-background-opacity':.92,'text-background-padding':3,'text-rotation':'autorotate','z-index':10}}}}
+    ]
+  }});
+  const info=document.getElementById('nodeInfo');
+  const clearFocus=()=>{{cy.elements().removeClass('faded focused');info.textContent='노드를 선택하면 전체 이름과 직접 연결 관계를 확인할 수 있습니다.';}};
+  cy.on('tap','node',event=>{{
+    const node=event.target, neighborhood=node.closedNeighborhood();
+    cy.elements().addClass('faded');neighborhood.removeClass('faded').addClass('focused');
+    const relations=node.connectedEdges().map(edge=>edge.data('relationship')).filter(Boolean);
+    const relationText=[...new Set(relations)].slice(0,4).join(' · ');
+    info.textContent=`${{node.data('type_name')}} · ${{node.data('name')}} · 직접 연결 ${{node.degree()}}건${{relationText?' · '+relationText:''}}`;
+  }});
+  cy.on('tap',event=>{{if(event.target===cy)clearFocus();}});
+  const fit=()=>{{clearFocus();cy.animate({{fit:{{eles:cy.elements(),padding:{38 if compact else 54}}},duration:220}});}};
+  document.getElementById('zoomIn').onclick=()=>cy.zoom({{level:Math.min(2.8,cy.zoom()*1.2),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
+  document.getElementById('zoomOut').onclick=()=>cy.zoom({{level:Math.max(.3,cy.zoom()*.82),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
+  document.getElementById('reset').onclick=fit;
+  cy.ready(()=>setTimeout(fit,0));
 }})();
 </script>"""
