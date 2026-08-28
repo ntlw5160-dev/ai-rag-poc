@@ -16,13 +16,14 @@ from utils import init_session, require_login, show_api_error
 
 
 METRIC_LABELS = {
-    "bid_count": "전체 공고 수",
+    "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 분석 공고 수",
+    "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
-    "supplier_count": "업체 수",
+    "supplier_count": "참여업체 수",
+    "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
     "supplier_key": "업체명",
     "supplier_name": "업체명",
@@ -45,14 +46,15 @@ INTERNAL_TERM_LABELS = {
     "supplier_key": "업체명",
     "supplier_name": "업체명",
     "contract_count": "계약 수",
-    "bid_count": "전체 공고 수",
+    "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 분석 공고 수",
+    "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "winner_count": "수주업체 수",
-    "supplier_count": "업체 수",
+    "supplier_count": "참여업체 수",
+    "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
     "incumbent_supplier_count": "기존 사업자 수",
     "primary_scope": "질문 대상 범위",
@@ -134,6 +136,32 @@ def _display_metrics(result: dict) -> list[tuple[str, object]]:
             ),
             None,
         )
+
+    if str(result.get("question_type") or "") == "agency_relationship":
+        graph_nodes = result.get("graph_nodes") or []
+        values = {
+            "bid_count": metrics.get("bid_count", metrics.get("it_bid_count", 0)),
+            "agency_name": agency_name or metrics.get("agency_key") or "-",
+            "contract_count": metrics.get(
+                "contract_count",
+                len({node.get("id") for node in graph_nodes if node.get("label") == "Contract"}),
+            ),
+            "participant_supplier_count": metrics.get(
+                "participant_supplier_count",
+                metrics.get(
+                    "supplier_count",
+                    len({node.get("id") for node in graph_nodes if node.get("label") == "Supplier"}),
+                ),
+            ),
+            "repeat_award_suppliers": metrics.get("repeat_award_suppliers", 0),
+        }
+        return [(key, values[key]) for key in (
+            "bid_count",
+            "agency_name",
+            "contract_count",
+            "participant_supplier_count",
+            "repeat_award_suppliers",
+        )]
 
     items: list[tuple[str, object]] = []
     agency_added = False
@@ -437,7 +465,7 @@ if elapsed_seconds is not None:
 st.markdown(analysis_context_html(result), unsafe_allow_html=True)
 
 metrics = result.get("metrics") or {}
-metric_items = _display_metrics(result)[:4]
+metric_items = _display_metrics(result)[:5]
 search_metadata = result.get("search_metadata") or {}
 reranker_status_labels = {
     "applied": "적용",
@@ -582,24 +610,45 @@ with graph_tab:
         for node in supplier_nodes
         if node.get("id") is not None
     }
-    supplier_options: list[str | None] = [None, *supplier_by_id]
+    supplier_search = st.text_input(
+        "업체 검색",
+        placeholder="업체명 일부를 입력하세요. 예: 인지테크",
+        key=f"graph_supplier_search_{analysis_run_id}_{graph_type}",
+    ).strip()
+    normalized_supplier_search = supplier_search.replace(" ", "").lower()
+    filtered_supplier_ids = [
+        supplier_id
+        for supplier_id, supplier in supplier_by_id.items()
+        if not normalized_supplier_search
+        or normalized_supplier_search
+        in str(supplier.get("name") or supplier_id).replace(" ", "").lower()
+    ]
+    supplier_options: list[str | None] = [None, *filtered_supplier_ids]
 
     def _supplier_option_label(supplier_id: str | None) -> str:
         if supplier_id is None:
+            if supplier_search and not filtered_supplier_ids:
+                return "검색 결과 없음"
+            if supplier_search:
+                return f"검색 결과 전체 ({len(filtered_supplier_ids)}개)"
             return f"전체 관련업체 ({len(supplier_by_id)}개)"
         supplier = supplier_by_id[supplier_id]
         return str(supplier.get("name") or supplier_id)
 
+    supplier_select_key = f"graph_supplier_{analysis_run_id}_{graph_type}"
+    if st.session_state.get(supplier_select_key) not in supplier_options:
+        st.session_state[supplier_select_key] = None
     selected_supplier_id = st.selectbox(
         "업체 선택",
         supplier_options,
         format_func=_supplier_option_label,
-        key=f"graph_supplier_{analysis_run_id}_{graph_type}",
-        help="선택창을 열어 전체 관련 업체를 확인하거나 업체명을 입력해 목록 안에서 검색할 수 있습니다.",
+        key=supplier_select_key,
+        help="전체 관련 업체 중 검색 결과에 해당하는 업체를 선택합니다.",
     )
-    st.caption(
-        f"관련 업체 {len(supplier_by_id)}개를 모두 제공합니다. 선택창에서 목록을 확인하거나 업체명을 입력해 검색하세요."
-    )
+    if supplier_search:
+        st.caption(f"업체 검색 결과 {len(filtered_supplier_ids)}개 · 전체 관련업체 {len(supplier_by_id)}개")
+    else:
+        st.caption(f"관련 업체 {len(supplier_by_id)}개를 모두 제공합니다. 검색 후 원하는 업체를 선택하세요.")
     display_nodes, display_edges = filter_relationship_graph(
         nodes,
         edges,

@@ -499,12 +499,32 @@ class ProcurementQuestionAnalysisService:
                OR agency.source_code = $agency_name
             WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
             CALL (agency) {
-                MATCH (agency)-[:ISSUED|DEMANDED]->(all_bid:BidNotice)
-                WHERE all_bid.business_type IN $business_types
-                  AND all_bid.notice_date IS NOT NULL
-                  AND left(toString(all_bid.notice_date), 10) >= $start_date
-                  AND left(toString(all_bid.notice_date), 10) <= $end_date
-                RETURN count(DISTINCT all_bid) AS total_bid_count
+                MATCH (agency)-[:ISSUED|DEMANDED]->(metric_bid:BidNotice)
+                WHERE metric_bid.business_type IN $business_types
+                  AND (NOT $it_only OR coalesce(metric_bid.is_it, false))
+                  AND (
+                      size($it_categories) = 0
+                      OR any(it IN coalesce(metric_bid.it_categories, []) WHERE it IN $it_categories)
+                  )
+                  AND metric_bid.notice_date IS NOT NULL
+                  AND left(toString(metric_bid.notice_date), 10) >= $start_date
+                  AND left(toString(metric_bid.notice_date), 10) <= $end_date
+                OPTIONAL MATCH (participant:Supplier)-[:PARTICIPATED_IN]->(metric_bid)
+                RETURN count(DISTINCT metric_bid) AS analyzed_bid_total,
+                       count(DISTINCT participant) AS participant_supplier_count
+            }
+            CALL (agency) {
+                OPTIONAL MATCH (agency)-[:SIGNED|DEMANDED_CONTRACT]->(metric_contract:Contract)
+                WHERE metric_contract.business_type IN $business_types
+                  AND (NOT $it_only OR coalesce(metric_contract.is_it, false))
+                  AND (
+                      size($it_categories) = 0
+                      OR any(it IN coalesce(metric_contract.it_categories, []) WHERE it IN $it_categories)
+                  )
+                  AND metric_contract.contract_date IS NOT NULL
+                  AND left(toString(metric_contract.contract_date), 10) >= $start_date
+                  AND left(toString(metric_contract.contract_date), 10) <= $end_date
+                RETURN count(DISTINCT metric_contract) AS analyzed_contract_count
             }
             OPTIONAL MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
@@ -516,7 +536,7 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
-                   total_bid_count,
+                   analyzed_bid_total, analyzed_contract_count, participant_supplier_count,
                    bid.bid_key AS bid_key, bid.bid_notice_no AS bid_notice_no,
                    bid.title AS bid_title, bid.business_type AS business_type,
                    coalesce(bid.is_it, false) AS is_it,
@@ -600,19 +620,24 @@ class ProcurementQuestionAnalysisService:
                 "agency_key": agency_key,
                 "agency_name": rows[0].get("agency_name") if rows else agency_name,
                 "bid_count": (
-                    int(rows[0]["total_bid_count"])
-                    if rows and rows[0].get("total_bid_count") is not None
+                    int(rows[0]["analyzed_bid_total"])
+                    if rows and rows[0].get("analyzed_bid_total") is not None
                     else analyzed_bid_count
+                ),
+                "contract_count": (
+                    int(rows[0]["analyzed_contract_count"])
+                    if rows and rows[0].get("analyzed_contract_count") is not None
+                    else 0
+                ),
+                "participant_supplier_count": (
+                    int(rows[0]["participant_supplier_count"])
+                    if rows and rows[0].get("participant_supplier_count") is not None
+                    else len(supplier_counts)
                 ),
                 "top_categories": [
                     {"name": name, "count": count}
                     for name, count in category_counts.most_common(request.top_k)
                 ],
-                "it_bid_count": (
-                    analyzed_bid_count
-                    if request.it_only or request.it_categories
-                    else sum(1 for row in rows if row.get("bid_key") and row.get("is_it"))
-                ),
                 "top_it_categories": [
                     {"name": name, "count": count}
                     for name, count in it_category_counts.most_common(request.top_k)
