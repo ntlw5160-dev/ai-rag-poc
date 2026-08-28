@@ -479,15 +479,20 @@ notice_link_renderer = JsCode(
     """
     function(params) {
       if (!params.value) return '';
-      const link = document.createElement('a');
-      link.textContent = params.value;
-      link.href = params.data._detail_url || '#';
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.style.color = '#2563eb';
-      link.style.textDecoration = 'none';
-      link.addEventListener('click', function(event) { event.stopPropagation(); });
-      return link;
+      const escapeHtml = function(value) {
+        return String(value)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+          .replaceAll("'", '&#039;');
+      };
+      const title = escapeHtml(params.value);
+      const url = escapeHtml((params.data && params.data._detail_url) || '');
+      if (!url) return title;
+      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" ' +
+        'style="color:#2563eb;text-decoration:none" ' +
+        'onclick="event.stopPropagation()">' + title + '</a>';
     }
     """
 )
