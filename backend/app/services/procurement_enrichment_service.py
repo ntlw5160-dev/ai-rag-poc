@@ -97,6 +97,7 @@ class ProcurementEnrichmentService:
         all_supplier_profiles: bool = False,
         it_only: bool = False,
         agency_codes: list[str] | None = None,
+        missing_participants_only: bool = False,
     ) -> EnrichmentSummary:
         self.ensure_storage()
         summary = EnrichmentSummary()
@@ -105,12 +106,16 @@ class ProcurementEnrichmentService:
                 limit,
                 it_only=it_only,
                 agency_codes=agency_codes,
+                missing_participants_only=missing_participants_only,
             )
             summary.participant_targets = len(bid_targets)
             self.progress(f"전체 투찰업체 수집 대상: {len(bid_targets)}개 공고")
             self._run_targets(
                 bid_targets,
-                worker=lambda target: self._collect_participants(target, force),
+                worker=lambda target: self._collect_participants(
+                    target,
+                    force or missing_participants_only,
+                ),
                 summary=summary,
                 label="투찰업체",
             )
@@ -176,6 +181,7 @@ class ProcurementEnrichmentService:
         *,
         it_only: bool = False,
         agency_codes: list[str] | None = None,
+        missing_participants_only: bool = False,
     ) -> list[dict[str, Any]]:
         sql = """
             SELECT bid_key, bid_notice_no, bid_notice_ord
@@ -195,6 +201,14 @@ class ProcurementEnrichmentService:
         if normalized_codes:
             sql += " AND (notice_agency_key = ANY(:agency_codes) OR demand_agency_key = ANY(:agency_codes))"
             params["agency_codes"] = normalized_codes
+        if missing_participants_only:
+            sql += """
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM procurement_graph.bid_participations participation
+                    WHERE participation.bid_key = procurement_graph.bid_notices.bid_key
+                )
+            """
         sql += " ORDER BY bid_key"
         if limit:
             sql += " LIMIT :limit"

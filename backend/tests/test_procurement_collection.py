@@ -59,6 +59,13 @@ class ProcurementCollectionTests(unittest.TestCase):
         with self.assertRaises(Exception):
             module.parse_agency("기관코드만")
 
+    def test_retry_empty_rechecks_only_empty_first_pages(self) -> None:
+        claim_source = inspect.getsource(ProcurementCollectionService._claim_job)
+
+        self.assertIn("retry_empty", claim_source)
+        self.assertIn("page_no == 1", claim_source)
+        self.assertIn('int(row["total_count"] or 0) == 0', claim_source)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ from procurement_ui import (  # noqa: E402
     analysis_context_html,
     filter_relationship_graph,
     relationship_graph_html,
+    search_supplier_nodes,
 )
 
 
@@ -87,6 +88,18 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertEqual(sum(node["label"] == "BidNotice" for node in filtered_nodes), 9)
         self.assertEqual(sum(edge["relationship"] == "AWARDED_TO" for edge in filtered_edges), 9)
+
+    def test_supplier_search_matches_partial_name_and_ignores_spaces(self) -> None:
+        nodes = [
+            {"id": "Supplier:1", "label": "Supplier", "name": "주식회사 인지테크"},
+            {"id": "Supplier:2", "label": "Supplier", "name": "한국전산감리원"},
+            {"id": "Agency:A", "label": "Agency", "name": "인지테크 기관"},
+        ]
+
+        matches = search_supplier_nodes(nodes, "인지 테크")
+
+        self.assertEqual([node["id"] for node in matches], ["Supplier:1"])
+        self.assertEqual(search_supplier_nodes(nodes, ""), [])
 
     def test_analysis_context_uses_real_filters_and_escapes_values(self) -> None:
         rendered = analysis_context_html(

@@ -85,6 +85,27 @@ QUESTION_TYPE_LABELS = {
 }
 
 
+def search_supplier_nodes(
+    nodes: list[dict[str, Any]],
+    keyword: str,
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Return connected supplier choices matching a user-entered keyword."""
+    query = "".join(str(keyword or "").split()).casefold()
+    if not query:
+        return []
+    matches = []
+    for node in nodes:
+        if node.get("label") != "Supplier":
+            continue
+        name = str(node.get("name") or node.get("id") or "")
+        normalized_name = "".join(name.split()).casefold()
+        if query in normalized_name:
+            matches.append(node)
+    return sorted(matches, key=lambda node: str(node.get("name") or ""))[: max(1, limit)]
+
+
 def analysis_context_html(result: dict[str, Any]) -> str:
     """Render the interpreted question scope and actual execution stages."""
     filters = result.get("filters") or {}
