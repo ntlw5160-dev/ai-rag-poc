@@ -104,6 +104,14 @@ class ProcurementAnalysisTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_classifies_repeat_winners_other_agencies_as_agency_relationship(self) -> None:
+        question = "국민건강보험공단의 반복 수주업체가 다른 공공기관에서 수행한 IT 사업도 함께 보여줘."
+
+        self.assertEqual(
+            classify_question(question, ProcurementQuestionType.AUTO),
+            ProcurementQuestionType.AGENCY_RELATIONSHIP,
+        )
+
     def test_explicit_question_type_takes_precedence(self) -> None:
         self.assertEqual(
             classify_question(
