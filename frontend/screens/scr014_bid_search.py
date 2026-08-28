@@ -51,7 +51,7 @@ def _reset_search() -> None:
     st.session_state.bid_search_max_price = ""
     st.session_state.bid_search_business_types = business_type_options.copy()
     st.session_state.bid_search_business_types_previous = business_type_options.copy()
-    st.session_state.bid_search_exclude_closed = True
+    st.session_state.bid_search_exclude_closed_selection = ["마감제외"]
     st.session_state.bid_search_page_size = 100
     st.session_state.bid_search_page_no = 1
     st.session_state.bid_search_result = None
@@ -65,7 +65,9 @@ search_defaults = {
     "bid_search_max_price": "",
     "bid_search_business_types": business_type_options.copy(),
     "bid_search_business_types_previous": business_type_options.copy(),
-    "bid_search_exclude_closed": True,
+    "bid_search_exclude_closed_selection": (
+        ["마감제외"] if st.session_state.get("bid_search_exclude_closed", True) else []
+    ),
     "bid_search_page_size": 100,
 }
 for state_key, default_value in search_defaults.items():
@@ -207,11 +209,15 @@ with st.container(border=True):
             ) or []
         with type_cols[1]:
             st.write("")
-            exclude_closed = st.checkbox(
-                "입찰마감제외",
-                key="bid_search_exclude_closed",
-                help="나라장터와 같이 입찰마감일이 지난 공고를 제외합니다.",
-            )
+            close_filter_selection = st.pills(
+                "마감제외",
+                ["마감제외"],
+                selection_mode="multi",
+                key="bid_search_exclude_closed_selection",
+                label_visibility="collapsed",
+                help="나라장터의 입찰마감제외 조건을 적용합니다.",
+            ) or []
+            exclude_closed = "마감제외" in close_filter_selection
     with action_cols[1]:
         page_action_cols = st.columns([1.15, 0.8, 0.9, 0.9], gap="small")
         with page_action_cols[0]:
