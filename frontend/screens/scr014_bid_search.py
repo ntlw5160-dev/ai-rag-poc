@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+import calendar
+from datetime import date
 import math
 import time
 
@@ -16,11 +17,55 @@ require_login()
 
 hero("입찰공고 검색", "나라장터 입찰공고를 검색하고 RFP 분석 후보를 확인합니다.")
 
-business_types = ["전체", "서비스", "물품", "공사", "외자"]
-notice_types = ["전체", "등록공고", "정정공고", "재공고"]
+business_type_options = ["전체", "물품", "일반용역", "기술용역", "공사", "기타", "민간"]
+public_business_types = [item for item in business_type_options if item not in {"전체", "민간"}]
+page_size_options = [10, 30, 50, 100]
 
 if "bid_search_page_no" not in st.session_state:
     st.session_state.bid_search_page_no = 1
+
+
+def _months_ago(months: int) -> date:
+    today = date.today()
+    month_index = today.year * 12 + today.month - 1 - months
+    year, zero_based_month = divmod(month_index, 12)
+    month = zero_based_month + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _set_period(months: int) -> None:
+    st.session_state.bid_search_start_date = _months_ago(months)
+    st.session_state.bid_search_end_date = date.today()
+    st.session_state.bid_search_page_no = 1
+
+
+def _reset_search() -> None:
+    st.session_state.bid_search_keyword = ""
+    st.session_state.bid_search_demand_org = ""
+    st.session_state.bid_search_start_date = _months_ago(1)
+    st.session_state.bid_search_end_date = date.today()
+    st.session_state.bid_search_min_price = None
+    st.session_state.bid_search_max_price = None
+    st.session_state.bid_search_business_types = ["전체"]
+    st.session_state.bid_search_exclude_closed = True
+    st.session_state.bid_search_page_size = 10
+    st.session_state.bid_search_page_no = 1
+    st.session_state.bid_search_result = None
+    st.session_state.bid_search_status = None
+    st.session_state.selected_bid_notice_id = None
+
+
+search_defaults = {
+    "bid_search_keyword": "",
+    "bid_search_demand_org": "",
+    "bid_search_business_types": ["전체"],
+    "bid_search_exclude_closed": True,
+    "bid_search_page_size": 10,
+}
+for state_key, default_value in search_defaults.items():
+    if state_key not in st.session_state:
+        st.session_state[state_key] = default_value
 
 
 def _amount(value: str | None) -> str:
@@ -36,32 +81,96 @@ def _safe(value: str | None) -> str:
     return str(value or "").strip()
 
 
-def _date_text_input(label: str, value: date, key: str) -> date:
-    raw = st.text_input(label, value=value.strftime("%Y/%m/%d"), placeholder="YYYY/MM/DD", key=key)
-    normalized = raw.strip().replace(".", "/").replace("-", "/")
-    try:
-        year, month, day = [int(part) for part in normalized.split("/")]
-        return date(year, month, day)
-    except Exception:
-        st.warning(f"{label}은 YYYY/MM/DD 형식으로 입력하세요. 예: 2026/07/21")
-        return value
+def _notice_number(item: dict) -> str:
+    number = _safe(item.get("bid_notice_no"))
+    order = _safe(item.get("bid_notice_ord"))
+    return f"{number}-{order}" if number and order else number
 
 
-col1, col2 = st.columns(2)
-with col1:
-    keyword = st.text_input("검색 키워드", placeholder="공고명을 입력하세요")
-    start_date = korean_date_picker("공고 시작일", date.today() - timedelta(days=7), "bid_search_start_date")
-    business_type = st.selectbox("업무구분", business_types, index=0)
-    num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=100, step=10)
-with col2:
-    demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
-    end_date = korean_date_picker("공고 종료일", date.today(), "bid_search_end_date")
-    notice_type = st.selectbox("공고유형", notice_types, index=0)
-    st.write("")
-submitted = st.button("검색", type="primary", use_container_width=True)
+st.markdown(
+    """
+    <style>
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+      background: rgba(255,255,255,0.52);
+      border-color: #a9aaa3;
+      border-radius: 0;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+with st.container(border=True):
+    name_cols = st.columns([1, 1], gap="large")
+    with name_cols[0]:
+        keyword = st.text_input("공고명", placeholder="공고명을 입력하세요", key="bid_search_keyword")
+    with name_cols[1]:
+        demand_org_name = st.text_input("수요기관", placeholder="수요기관명을 입력하세요", key="bid_search_demand_org")
+
+    date_price_cols = st.columns([1.1, 1.1, 0.72, 0.72, 0.95, 0.95], gap="small")
+    with date_price_cols[0]:
+        start_date = korean_date_picker("공고시작일", _months_ago(1), "bid_search_start_date")
+    with date_price_cols[1]:
+        end_date = korean_date_picker("공고종료일", date.today(), "bid_search_end_date")
+    with date_price_cols[2]:
+        st.write("")
+        st.button("최근1개월", on_click=_set_period, args=(1,), use_container_width=True)
+    with date_price_cols[3]:
+        st.write("")
+        st.button("최근3개월", on_click=_set_period, args=(3,), use_container_width=True)
+    with date_price_cols[4]:
+        min_estimated_price = st.number_input(
+            "추정가격 최소", min_value=0, value=None, step=1_000_000,
+            placeholder="최소 금액", key="bid_search_min_price",
+        )
+    with date_price_cols[5]:
+        max_estimated_price = st.number_input(
+            "추정가격 최대", min_value=0, value=None, step=1_000_000,
+            placeholder="최대 금액", key="bid_search_max_price",
+        )
+
+    option_cols = st.columns([3.9, 0.9, 0.65, 0.65, 0.65], gap="small")
+    with option_cols[0]:
+        selected_business_types = st.pills(
+            "업무구분",
+            business_type_options,
+            selection_mode="multi",
+            key="bid_search_business_types",
+        ) or []
+    with option_cols[1]:
+        num_of_rows = st.selectbox(
+            "페이지당 건수", page_size_options, key="bid_search_page_size"
+        )
+    with option_cols[2]:
+        st.write("")
+        apply_page_size = st.button("적용", use_container_width=True)
+    with option_cols[3]:
+        st.write("")
+        st.button("초기화", on_click=_reset_search, use_container_width=True)
+    with option_cols[4]:
+        st.write("")
+        submitted = st.button("검색", type="primary", use_container_width=True)
+
+    exclude_closed = st.checkbox(
+        "입찰마감제외", key="bid_search_exclude_closed",
+        help="나라장터와 같이 조회 날짜 기준에서 입찰마감일을 제외하고 게시일자로 검색합니다.",
+    )
 
 
 def run_bid_search(target_page_no: int) -> None:
+    if start_date > end_date:
+        st.error("공고시작일은 공고종료일보다 늦을 수 없습니다.")
+        return
+    if min_estimated_price is not None and max_estimated_price is not None and min_estimated_price > max_estimated_price:
+        st.error("추정가격 최소 금액은 최대 금액보다 클 수 없습니다.")
+        return
+    chosen_types = list(selected_business_types)
+    if not chosen_types:
+        st.error("업무구분을 하나 이상 선택하세요.")
+        return
+    if "전체" in chosen_types:
+        chosen_types = public_business_types + ["민간"]
+
     started_at = time.perf_counter()
     status_box = st.empty()
     status_box.info("검색중 · 경과 0초")
@@ -71,8 +180,11 @@ def run_bid_search(target_page_no: int) -> None:
             demand_org_name=demand_org_name.strip(),
             start_date=start_date.isoformat(),
             end_date=end_date.isoformat(),
-            business_type=business_type,
-            notice_type=None if notice_type == "전체" else notice_type,
+            business_types=",".join(chosen_types),
+            min_estimated_price=min_estimated_price,
+            max_estimated_price=max_estimated_price,
+            exclude_closed=exclude_closed,
+            latest_only=True,
             page_no=int(target_page_no),
             num_of_rows=int(num_of_rows),
         )
@@ -89,6 +201,8 @@ def run_bid_search(target_page_no: int) -> None:
 
 
 if submitted:
+    run_bid_search(1)
+elif apply_page_size and st.session_state.get("bid_search_result"):
     run_bid_search(1)
 
 search_status = st.session_state.get("bid_search_status")
@@ -139,7 +253,7 @@ rows = []
 for item in items:
     rows.append(
         {
-            "입찰공고번호": item.get("bid_notice_no"),
+            "입찰공고번호": _notice_number(item),
             "공고명": item.get("notice_name"),
             "수요기관": item.get("demand_org_name"),
             "공고기관": item.get("notice_org_name"),
@@ -186,7 +300,7 @@ selected_item = next((item for item in items if item.get("notice_id") == selecte
 
 st.divider()
 st.subheader("상세 조회")
-st.caption(f"{selected_item.get('bid_notice_no')} · {selected_item.get('notice_name')}")
+st.caption(f"{_notice_number(selected_item)} · {selected_item.get('notice_name')}")
 info_cols = st.columns(3)
 info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
 info_cols[1].metric("공고상태", selected_item.get("notice_status") or "-")
@@ -194,7 +308,7 @@ info_cols[2].metric("예산/추정가격", _amount(selected_item.get("budget_amo
 
 detail_rows = [
     {"항목": "공고명", "내용": selected_item.get("notice_name")},
-    {"항목": "공고번호", "내용": f"{selected_item.get('bid_notice_no')} - {selected_item.get('bid_notice_ord')}"},
+    {"항목": "공고번호", "내용": _notice_number(selected_item)},
     {"항목": "수요기관", "내용": selected_item.get("demand_org_name")},
     {"항목": "공고기관", "내용": selected_item.get("notice_org_name")},
     {"항목": "계약방법", "내용": selected_item.get("contract_method")},

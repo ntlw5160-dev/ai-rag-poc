@@ -1,0 +1,97 @@
+from datetime import date
+
+from app.services.nara_bid_service import _base_params, _collect_matching_notices
+
+
+def _raw_notice(
+    number: str,
+    order: str,
+    *,
+    service_division: str = "일반용역",
+    notice_date: str = "2026-08-20 10:00:00",
+    close_date: str = "2026-08-20 11:00:00",
+    price: str = "100000000",
+) -> dict:
+    return {
+        "bidNtceNo": number,
+        "bidNtceOrd": order,
+        "bidNtceNm": "테스트 공고",
+        "dminsttNm": "인천국제공항공사",
+        "ntceInsttNm": "인천국제공항공사",
+        "bidNtceDt": notice_date,
+        "bidClseDt": close_date,
+        "ntceKindNm": "등록공고",
+        "srvceDivNm": service_division,
+        "presmptPrce": price,
+    }
+
+
+def test_base_params_passes_pps_search_conditions_to_api():
+    params = _base_params(
+        "secret",
+        date(2026, 8, 20),
+        date(2026, 8, 27),
+        1,
+        100,
+        "클라우드",
+        "인천국제공항공사",
+    )
+
+    assert params["inqryDiv"] == "1"
+    assert params["inqryBgnDt"] == "202608200000"
+    assert params["inqryEndDt"] == "202608272359"
+    assert params["bidNtceNm"] == "클라우드"
+    assert params["dminsttNm"] == "인천국제공항공사"
+
+
+def test_collect_matches_splits_service_types_and_keeps_latest_order():
+    pages = [
+        {
+            "item_type": "서비스",
+            "items": [
+                _raw_notice("R26BK00000001", "000", notice_date="2026-08-21 10:00:00"),
+                _raw_notice("R26BK00000001", "001", notice_date="2026-08-25 10:00:00"),
+                _raw_notice("R26BK00000002", "000", service_division="기술용역"),
+            ],
+        }
+    ]
+
+    matches = _collect_matching_notices(
+        pages,
+        None,
+        "인천국제공항공사",
+        None,
+        {"일반용역", "기술용역"},
+        latest_only=True,
+    )
+
+    assert {(item["bid_notice_no"], item["bid_notice_ord"]) for item in matches} == {
+        ("R26BK00000001", "001"),
+        ("R26BK00000002", "000"),
+    }
+    assert {item["business_type"] for item in matches} == {"일반용역", "기술용역"}
+
+
+def test_collect_applies_estimated_price_without_dropping_past_close_dates():
+    pages = [
+        {
+            "item_type": "물품",
+            "items": [
+                _raw_notice("R26BK00000003", "000", close_date="2020-01-01 00:00:00", price="50000000"),
+                _raw_notice("R26BK00000004", "000", price="150000000"),
+            ],
+        }
+    ]
+
+    matches = _collect_matching_notices(
+        pages,
+        None,
+        None,
+        None,
+        {"물품"},
+        min_estimated_price=10_000_000,
+        max_estimated_price=100_000_000,
+        exclude_closed=True,
+    )
+
+    assert [item["bid_notice_no"] for item in matches] == ["R26BK00000003"]
