@@ -51,7 +51,7 @@ def _reset_search() -> None:
     st.session_state.bid_search_max_price = ""
     st.session_state.bid_search_business_types = business_type_options.copy()
     st.session_state.bid_search_business_types_previous = business_type_options.copy()
-    st.session_state.bid_search_exclude_closed_selection = ["마감제외"]
+    st.session_state.bid_search_exclude_closed_active = False
     st.session_state.bid_search_page_size = 100
     st.session_state.bid_search_page_no = 1
     st.session_state.bid_search_result = None
@@ -65,9 +65,7 @@ search_defaults = {
     "bid_search_max_price": "",
     "bid_search_business_types": business_type_options.copy(),
     "bid_search_business_types_previous": business_type_options.copy(),
-    "bid_search_exclude_closed_selection": (
-        ["마감제외"] if st.session_state.get("bid_search_exclude_closed", True) else []
-    ),
+    "bid_search_exclude_closed_active": False,
     "bid_search_page_size": 100,
 }
 for state_key, default_value in search_defaults.items():
@@ -134,6 +132,13 @@ def _sync_business_types() -> None:
     st.session_state.bid_search_business_types_previous = current.copy()
 
 
+def _toggle_exclude_closed() -> None:
+    st.session_state.bid_search_exclude_closed_active = not bool(
+        st.session_state.get("bid_search_exclude_closed_active", False)
+    )
+    st.session_state.bid_search_page_no = 1
+
+
 def _safe(value: str | None) -> str:
     return str(value or "").strip()
 
@@ -166,7 +171,7 @@ with st.container(border=True):
 
     filter_cols = st.columns([1, 1], gap="large")
     with filter_cols[0]:
-        date_cols = st.columns([1, 1, 0.72, 0.72], gap="small")
+        date_cols = st.columns([1, 1, 0.72, 0.72, 0.95], gap="small")
         with date_cols[0]:
             start_date = korean_date_picker("공고시작일", _months_ago(1), "bid_search_start_date")
         with date_cols[1]:
@@ -177,6 +182,19 @@ with st.container(border=True):
         with date_cols[3]:
             st.write("")
             st.button("최근3개월", on_click=_set_period, args=(3,), use_container_width=True)
+        with date_cols[4]:
+            st.write("")
+            st.button(
+                "입찰마감제외",
+                type=(
+                    "primary"
+                    if st.session_state.get("bid_search_exclude_closed_active", False)
+                    else "secondary"
+                ),
+                on_click=_toggle_exclude_closed,
+                use_container_width=True,
+                help="나라장터의 입찰마감제외 조건을 적용합니다.",
+            )
     with filter_cols[1]:
         price_cols = st.columns([1, 1], gap="large")
         with price_cols[0]:
@@ -198,26 +216,13 @@ with st.container(border=True):
 
     action_cols = st.columns([1, 1], gap="large")
     with action_cols[0]:
-        type_cols = st.columns([5, 1.15], gap="small")
-        with type_cols[0]:
-            selected_business_types = st.pills(
-                "업무구분",
-                business_type_options,
-                selection_mode="multi",
-                key="bid_search_business_types",
-                on_change=_sync_business_types,
-            ) or []
-        with type_cols[1]:
-            st.write("")
-            close_filter_selection = st.pills(
-                "마감제외",
-                ["마감제외"],
-                selection_mode="multi",
-                key="bid_search_exclude_closed_selection",
-                label_visibility="collapsed",
-                help="나라장터의 입찰마감제외 조건을 적용합니다.",
-            ) or []
-            exclude_closed = "마감제외" in close_filter_selection
+        selected_business_types = st.pills(
+            "업무구분",
+            business_type_options,
+            selection_mode="multi",
+            key="bid_search_business_types",
+            on_change=_sync_business_types,
+        ) or []
     with action_cols[1]:
         page_action_cols = st.columns([1.15, 0.8, 0.9, 0.9], gap="small")
         with page_action_cols[0]:
@@ -233,6 +238,8 @@ with st.container(border=True):
         with page_action_cols[3]:
             st.write("")
             submitted = st.button("검색", type="primary", use_container_width=True)
+
+exclude_closed = bool(st.session_state.get("bid_search_exclude_closed_active", False))
 
 try:
     min_estimated_price = _parse_price(st.session_state.get("bid_search_min_price"))
