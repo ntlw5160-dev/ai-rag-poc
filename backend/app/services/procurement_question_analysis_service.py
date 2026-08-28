@@ -90,6 +90,30 @@ def requested_top_k(question: str, default: int) -> int:
     return default
 
 
+def requested_year_range(question: str) -> tuple[int, int] | None:
+    """Extract an explicit year range from a natural-language question."""
+    match = re.search(
+        r"(?<!\d)(20\d{2})\s*년?\s*(?:부터|~|〜|～|-|–|—)\s*(20\d{2})\s*년?\s*(?:까지)?",
+        question or "",
+    )
+    if not match:
+        return None
+    start_year, end_year = int(match.group(1)), int(match.group(2))
+    return (start_year, end_year) if start_year <= end_year else None
+
+
+def requested_subject_name(question: str) -> str | None:
+    """Extract the institution/company placed before an explicit period or '최근'."""
+    match = re.match(
+        r"\s*[\"'“‘]?(.{2,80}?)(?:은|는|이|가)\s*(?=20\d{2}\s*년|최근|지난)",
+        question or "",
+    )
+    if not match:
+        return None
+    name = match.group(1).strip(" \t\r\n\"'“”‘’.,")
+    return name or None
+
+
 def _node_id(label: str, key: Any) -> str:
     return f"{label}:{key}"
 
@@ -174,15 +198,35 @@ class ProcurementQuestionAnalysisService:
 
     def analyze(self, request: ProcurementAnalysisRequest) -> ProcurementAnalysisResponse:
         effective_top_k = requested_top_k(request.question, request.top_k)
-        if effective_top_k != request.top_k:
-            request = request.model_copy(update={"top_k": effective_top_k})
         question_type = classify_question(request.question, request.question_type)
-        agency_name = request.agency_name
-        if not agency_name and question_type in {
+        request_updates: dict[str, Any] = {}
+        if effective_top_k != request.top_k:
+            request_updates["top_k"] = effective_top_k
+        explicit_period = requested_year_range(request.question)
+        if explicit_period:
+            request_updates.update(
+                {"start_year": explicit_period[0], "end_year": explicit_period[1]}
+            )
+        if request_updates:
+            request = request.model_copy(update=request_updates)
+
+        agency_question_types = {
             ProcurementQuestionType.AGENCY_RELATIONSHIP,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
-        }:
-            agency_name = self._resolve_entity_name("Agency", request.question)
+        }
+        explicit_subject = requested_subject_name(request.question)
+        agency_name = None
+        if question_type in agency_question_types:
+            # Prefer the canonical graph entity mentioned anywhere in the question.
+            # This also resolves shortened names such as "국립과학수사연구원" to
+            # "행정안전부 국립과학수사연구원" without institution-specific aliases.
+            if explicit_subject:
+                agency_name = self._resolve_entity_name("Agency", request.question)
+                agency_name = agency_name or explicit_subject
+            elif request.agency_name:
+                agency_name = request.agency_name
+            else:
+                agency_name = self._resolve_entity_name("Agency", request.question)
         agency_name = agency_name or settings.procurement_target_agency_name
 
         supplier_name = request.supplier_name
@@ -390,9 +434,23 @@ class ProcurementQuestionAnalysisService:
               AND (
                   toLower($question) CONTAINS toLower(entity.name)
                   OR $normalized_question CONTAINS toLower(entity.normalized_name)
+                  OR any(
+                      token IN split(
+                          replace(replace(replace(replace(entity.name, '(', ' '), ')', ' '), '·', ' '), '-', ' '),
+                          ' '
+                      )
+                      WHERE size(token) >= 3
+                        AND $normalized_question CONTAINS toLower(token)
+                  )
               )
+            WITH entity,
+                 CASE
+                     WHEN toLower($question) CONTAINS toLower(entity.name) THEN 3
+                     WHEN $normalized_question CONTAINS toLower(entity.normalized_name) THEN 2
+                     ELSE 1
+                 END AS match_score
             RETURN entity.name AS matched_name
-            ORDER BY size(coalesce(entity.normalized_name, entity.name)) DESC
+            ORDER BY match_score DESC, size(coalesce(entity.normalized_name, entity.name)) DESC
             LIMIT 1
             """,
             {

@@ -30,7 +30,9 @@ from app.services.procurement_question_analysis_service import (
     ProcurementQuestionAnalysisService,
     ResultBuilder,
     classify_question,
+    requested_subject_name,
     requested_top_k,
+    requested_year_range,
 )
 
 
@@ -39,6 +41,53 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(requested_top_k("업체는 Top5까지만 보여줘", 10), 5)
         self.assertEqual(requested_top_k("상위 7개 업체", 10), 7)
         self.assertEqual(requested_top_k("주요 업체를 보여줘", 10), 10)
+
+    def test_extracts_explicit_subject_and_period_from_question(self) -> None:
+        question = (
+            "국립과학수사연구원은 2023년부터 2025년까지 어떤 분야의 사업을 "
+            "주로 발주했고, 어떤 업체들이 반복해서 수주했어?"
+        )
+        self.assertEqual(requested_subject_name(question), "국립과학수사연구원")
+        self.assertEqual(requested_year_range(question), (2023, 2025))
+        self.assertEqual(requested_year_range("2023~2025년 사업"), (2023, 2025))
+
+    def test_does_not_infer_subject_without_explicit_time_scope(self) -> None:
+        self.assertIsNone(requested_subject_name("해당 업체들이 다른 기관에서 수행한 사업도 보여줘"))
+        self.assertIsNone(requested_year_range("최근 몇 년간 수행한 사업을 보여줘"))
+
+    def test_question_scope_overrides_default_agency_and_period(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                if "RETURN entity.name AS matched_name" in query:
+                    return [{"matched_name": "행정안전부 국립과학수사연구원"}]
+                return []
+
+        searched_periods: list[tuple[int, int]] = []
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+
+        def fake_search(*args, **kwargs):
+            searched_periods.append((kwargs["start_year"], kwargs["end_year"]))
+            return [], {"warnings": []}
+
+        service.search_service.search = fake_search
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question=(
+                    "국립과학수사연구원은 2023년부터 2025년까지 어떤 분야의 사업을 "
+                    "주로 발주했고, 어떤 업체들이 반복해서 수주했어?"
+                ),
+                agency_name="국민건강보험공단",
+                start_year=2022,
+                end_year=2025,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(response.filters["agency_name"], "행정안전부 국립과학수사연구원")
+        self.assertEqual(response.filters["start_year"], 2023)
+        self.assertEqual(response.filters["end_year"], 2025)
+        self.assertEqual(searched_periods, [(2023, 2025)] * 3)
 
     def test_classifies_five_question_types(self) -> None:
         cases = {
