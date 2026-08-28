@@ -68,7 +68,18 @@ def classify_question(
         (ProcurementQuestionType.MARKET_ECOSYSTEM, ("생태계", "전체관계", "연결돼", "연결되어")),
         (ProcurementQuestionType.COMPETITION_LANDSCAPE, ("경쟁구도", "경쟁가능", "유사사업", "비슷한사업")),
         (ProcurementQuestionType.SUPPLIER_EXPANSION, ("사업영역", "사업을넓", "확장", "새롭게거래")),
-        (ProcurementQuestionType.AGENCY_RELATIONSHIP, ("기관중심", "주로발주", "반복해서수주")),
+        (
+            ProcurementQuestionType.AGENCY_RELATIONSHIP,
+            (
+                "기관중심",
+                "주로발주",
+                "반복해서수주",
+                "반복수주업체",
+                "반복수주",
+                "다른공공기관에서수행",
+                "타공공기관에서수행",
+            ),
+        ),
     )
     for question_type, keywords in rules:
         if any(keyword in text for keyword in keywords):

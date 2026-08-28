@@ -126,6 +126,48 @@ class ProcurementGraphSyncService:
         values = self._agency_sql_values()
         return "(" + " OR ".join(f"{column} IN ({values})" for column in columns) + ")"
 
+    def _repeat_winner_external_contract_scope(self, contract_alias: str = "c") -> str:
+        """Include IT contracts that target-agency repeat winners performed elsewhere.
+
+        The four-agency rebuild is the primary analysis scope, but an agency-relationship
+        question also needs the repeat winners' contracts with other public institutions.
+        Keep only suppliers with at least two distinct target-scope IT contracts so this
+        comparison scope does not expand to every one-time bidder or winner.
+        """
+        if not self._sync_agency_codes:
+            return ""
+        values = self._agency_sql_values()
+        target_scope = (
+            f"target_contract.contract_agency_key IN ({values}) "
+            "OR EXISTS ("
+            "SELECT 1 FROM procurement_graph.contract_demands target_demand "
+            "WHERE target_demand.contract_key=target_contract.contract_key "
+            f"AND target_demand.agency_key IN ({values})"
+            ") OR EXISTS ("
+            "SELECT 1 FROM procurement_graph.bid_notices target_bid "
+            "WHERE (target_bid.bid_notice_no=target_contract.bid_notice_no "
+            "OR target_bid.bid_notice_no || target_bid.bid_notice_ord=target_contract.bid_notice_no) "
+            f"AND (target_bid.notice_agency_key IN ({values}) "
+            f"OR target_bid.demand_agency_key IN ({values}))"
+            ")"
+        )
+        return (
+            " OR EXISTS ("
+            "SELECT 1 FROM procurement_graph.contract_suppliers external_supplier "
+            f"WHERE external_supplier.contract_key={contract_alias}.contract_key "
+            "AND external_supplier.supplier_key IN ("
+            "SELECT target_supplier.supplier_key "
+            "FROM procurement_graph.contract_suppliers target_supplier "
+            "JOIN procurement_graph.contracts target_contract "
+            "ON target_contract.contract_key=target_supplier.contract_key "
+            "WHERE COALESCE(target_contract.is_it, FALSE)=TRUE "
+            f"AND ({target_scope}) "
+            "GROUP BY target_supplier.supplier_key "
+            "HAVING COUNT(DISTINCT target_contract.contract_key) > 1"
+            ")"
+            ")"
+        )
+
     def _delete_procurement_graph(self, session: Any) -> None:
         """Delete second-PoC procurement nodes while preserving RFP data."""
         label_predicate = " OR ".join(
@@ -607,6 +649,7 @@ class ProcurementGraphSyncService:
         contract_scope = self._agency_column_filter("c.contract_agency_key")
         if contract_scope:
             values = self._agency_sql_values()
+            external_repeat_scope = self._repeat_winner_external_contract_scope("c")
             conditions.append(
                 "(" + contract_scope
                 + " OR EXISTS (SELECT 1 FROM procurement_graph.contract_demands cd "
@@ -616,6 +659,7 @@ class ProcurementGraphSyncService:
                 + "WHERE (b.bid_notice_no=c.bid_notice_no "
                 + "OR b.bid_notice_no || b.bid_notice_ord=c.bid_notice_no) "
                 + f"AND (b.notice_agency_key IN ({values}) OR b.demand_agency_key IN ({values})))"
+                + external_repeat_scope
                 + ")"
             )
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
