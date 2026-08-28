@@ -149,6 +149,42 @@ def _notice_number(item: dict) -> str:
     return f"{number}-{order}" if number and order else number
 
 
+def _raw_value(item: dict, *keys: str) -> str:
+    raw = item.get("raw") or {}
+    for key in keys:
+        value = _safe(raw.get(key))
+        if value:
+            return value
+    return ""
+
+
+def _notice_name_link(item: dict) -> str:
+    url = _safe(item.get("detail_url") or item.get("original_url"))
+    title = _safe(item.get("notice_name")).replace("\n", " ").replace("\r", " ")
+    return f"{url}#notice-title={title}" if url else ""
+
+
+def _posted_and_closed(item: dict) -> str:
+    posted_at = _safe(item.get("notice_date")) or "-"
+    closed_at = _safe(item.get("bid_close_datetime")) or "-"
+    return f"{posted_at}\n({closed_at})"
+
+
+def _notice_summary(item: dict) -> str:
+    summary_items = [
+        ("공고명", _safe(item.get("notice_name"))),
+        ("용역구분", _raw_value(item, "srvceDivNm") or _safe(item.get("business_type"))),
+        ("낙찰방법", _safe(item.get("award_method"))),
+        ("재입찰", _raw_value(item, "rbidPermsnYn")),
+        ("국내/국제입찰", _raw_value(item, "intrntnlBidYn", "intrntnlBidYnNm")),
+        ("예가방법", _raw_value(item, "prearngPrceDcsnMthdNm")),
+        ("수첩번호등록여부", _raw_value(item, "indstrytyLmtYn", "bidPrtcptLmtYn")),
+        ("배정예산", _amount(item.get("budget_amount"))),
+        ("추정가격", _amount(item.get("estimated_price"))),
+    ]
+    return "\n".join(f"{label}: {value or '-'}" for label, value in summary_items)
+
+
 st.markdown(
     """
     <style>
@@ -357,28 +393,52 @@ if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_p
     st.rerun()
 
 rows = []
-for item in items:
+for row_offset, item in enumerate(items):
     rows.append(
         {
-            "입찰공고번호": _notice_number(item),
-            "공고명": item.get("notice_name"),
-            "수요기관": item.get("demand_org_name"),
-            "공고기관": item.get("notice_org_name"),
-            "공고일자": item.get("notice_date"),
-            "입찰마감일시": item.get("bid_close_datetime"),
-            "공고상태": item.get("notice_status"),
+            "No": start_index + row_offset,
             "업무구분": item.get("business_type"),
-            "추정가격": _amount(item.get("estimated_price")),
-            "상세 링크": item.get("detail_url"),
+            "구분": item.get("notice_status"),
+            "입찰공고번호": _notice_number(item),
+            "공고명": _notice_name_link(item),
+            "수요기관": item.get("demand_org_name"),
+            "게시일시\n(입찰마감일시)": _posted_and_closed(item),
+            "단계": "입찰공고",
+            "요약": _notice_summary(item),
         }
     )
 
-st.caption("표에서 공고번호, 공고명, 수요기관 등 어느 셀이든 클릭하면 해당 공고의 상세조회가 아래에 표시됩니다.")
+st.caption(
+    "공고명을 클릭하면 나라장터 원문이 열립니다. 요약 셀에 마우스를 올리면 전체 요약을 확인할 수 있으며, "
+    "왼쪽 체크박스를 선택하면 아래에 해당 공고의 상세조회가 표시됩니다."
+)
 table_event = st.dataframe(
     rows,
     use_container_width=True,
     hide_index=True,
-    column_config={"상세 링크": st.column_config.LinkColumn("상세 링크", display_text="나라장터")},
+    row_height=38,
+    column_config={
+        "No": st.column_config.NumberColumn("No", width="small", format="%d"),
+        "업무구분": st.column_config.TextColumn("업무구분", width="small"),
+        "구분": st.column_config.TextColumn("구분", width="small"),
+        "입찰공고번호": st.column_config.TextColumn("입찰공고번호", width="medium"),
+        "공고명": st.column_config.LinkColumn(
+            "공고명",
+            width="large",
+            display_text=r".*#notice-title=(.*)$",
+            help="클릭하면 나라장터의 해당 공고 페이지가 열립니다.",
+        ),
+        "수요기관": st.column_config.TextColumn("수요기관", width="medium"),
+        "게시일시\n(입찰마감일시)": st.column_config.TextColumn(
+            "게시일시\n(입찰마감일시)", width="medium"
+        ),
+        "단계": st.column_config.TextColumn("단계", width="small"),
+        "요약": st.column_config.TextColumn(
+            "요약",
+            width="small",
+            help="셀에 마우스를 올리면 공고 요약 전체가 표시됩니다.",
+        ),
+    },
     on_select="rerun",
     selection_mode="single-row",
     key="bid_search_result_table",
@@ -398,15 +458,22 @@ if selected_rows:
     selected_index = selected_rows[0]
     if 0 <= selected_index < len(items):
         st.session_state.selected_bid_notice_id = items[selected_index].get("notice_id")
+    else:
+        st.session_state.selected_bid_notice_id = None
+else:
+    st.session_state.selected_bid_notice_id = None
 
 if st.session_state.get("selected_bid_notice_id") not in current_notice_ids:
-    st.session_state.selected_bid_notice_id = items[0].get("notice_id")
+    st.session_state.selected_bid_notice_id = None
 
 selected_id = st.session_state.selected_bid_notice_id
-selected_item = next((item for item in items if item.get("notice_id") == selected_id), items[0])
-
 st.divider()
 st.subheader("상세 조회")
+if selected_id is None:
+    st.info("검색 결과 왼쪽의 체크박스를 선택하면 해당 공고의 상세 내용이 표시됩니다.")
+    st.stop()
+
+selected_item = next(item for item in items if item.get("notice_id") == selected_id)
 st.caption(f"{_notice_number(selected_item)} · {selected_item.get('notice_name')}")
 info_cols = st.columns(3)
 info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
