@@ -8,7 +8,12 @@ import unittest
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 sys.path.insert(0, str(FRONTEND))
 
-from procurement_ui import _visible_graph, filter_relationship_graph, relationship_graph_html  # noqa: E402
+from procurement_ui import (  # noqa: E402
+    _visible_graph,
+    analysis_context_html,
+    filter_relationship_graph,
+    relationship_graph_html,
+)
 
 
 class ProcurementUiTests(unittest.TestCase):
@@ -73,6 +78,43 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertEqual(sum(node["label"] == "BidNotice" for node in filtered_nodes), 9)
         self.assertEqual(sum(edge["relationship"] == "AWARDED_TO" for edge in filtered_edges), 9)
+
+    def test_analysis_context_uses_real_filters_and_escapes_values(self) -> None:
+        rendered = analysis_context_html(
+            {
+                "question_type": "agency_relationship",
+                "filters": {
+                    "agency_name": "기관 <A>",
+                    "start_year": 2022,
+                    "end_year": 2025,
+                    "business_types": ["용역", "물품"],
+                    "it_only": True,
+                    "use_gds": True,
+                },
+                "search_metadata": {
+                    "vector_candidates": 7,
+                    "lexical_candidates": 3,
+                    "reranker_used": True,
+                },
+            }
+        )
+
+        self.assertIn("기관 중심 사업관계", rendered)
+        self.assertIn("기관 &lt;A&gt;", rendered)
+        self.assertNotIn("기관 <A>", rendered)
+        self.assertIn("하이브리드 검색 10건", rendered)
+        self.assertIn("GDS 네트워크 분석", rendered)
+        self.assertIn("유사도 재정렬", rendered)
+
+    def test_graph_supports_compact_preview_height(self) -> None:
+        rendered = relationship_graph_html(
+            [{"id": "Agency:A", "label": "Agency", "name": "기관 A"}],
+            [],
+            canvas_height=340,
+        )
+
+        self.assertIn('viewBox="0 0 1240 340"', rendered)
+        self.assertIn("height:340px", rendered)
 
 
 if __name__ == "__main__":

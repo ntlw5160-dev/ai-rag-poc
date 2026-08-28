@@ -7,8 +7,7 @@ import streamlit.components.v1 as components
 
 from api_client import api
 from navigation import P
-from procurement_ui import filter_relationship_graph, relationship_graph_html
-from ui import hero
+from procurement_ui import analysis_context_html, filter_relationship_graph, relationship_graph_html
 from utils import init_session, require_login, show_api_error
 
 
@@ -333,7 +332,19 @@ def _render_similar_and_rankings(
 init_session()
 require_login()
 
-hero("공공조달 관계분석 결과", "저장된 분석 요약, 근거, 관계 그래프와 경쟁업체 순위를 조회합니다.")
+st.markdown(
+    """
+<div class="analysis-titlebar">
+  <div><h1>공공조달 관계분석</h1><p>질문 해석부터 관계 그래프와 근거 데이터까지 한 화면에서 확인합니다.</p></div>
+  <div class="analysis-statuses">
+    <span class="analysis-status">질문 해석 완료</span>
+    <span class="analysis-status">Graph 분석 완료</span>
+    <span class="analysis-status">근거 데이터 연결</span>
+  </div>
+</div>
+    """,
+    unsafe_allow_html=True,
+)
 
 try:
     history = api.list_procurement_analyses(limit=100)
@@ -412,6 +423,8 @@ elapsed_seconds = st.session_state.pop("procurement_analysis_elapsed_seconds", N
 if elapsed_seconds is not None:
     st.success(f"분석이 완료되었습니다. · 소요시간 {elapsed_seconds}초")
 
+st.markdown(analysis_context_html(result), unsafe_allow_html=True)
+
 metrics = result.get("metrics") or {}
 metric_items = _display_metrics(result)[:4]
 search_metadata = result.get("search_metadata") or {}
@@ -434,6 +447,59 @@ if metric_items:
     for column, (key, value) in zip(columns, metric_items):
         label = "유사도 재정렬" if key == "Reranker" else _metric_label(str(key))
         column.metric(label, value)
+
+st.markdown("### 분석 결과 미리보기")
+preview_summary, preview_graph, preview_evidence = st.columns([0.9, 1.15, 1.15], gap="medium")
+with preview_summary:
+    with st.container(border=True, height=470):
+        st.markdown('<div class="analysis-preview-title">분석 요약</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="analysis-preview-caption">질문의 핵심 결론과 판단 근거입니다.</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(_display_answer(result.get("answer")))
+
+preview_nodes, preview_edges = filter_relationship_graph(
+    result.get("graph_nodes") or [],
+    result.get("graph_edges") or [],
+)
+with preview_graph:
+    with st.container(border=True):
+        st.markdown('<div class="analysis-preview-title">관계 그래프 미리보기</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="analysis-preview-caption">노드 {len(preview_nodes)}개 · 관계 {len(preview_edges)}개</div>',
+            unsafe_allow_html=True,
+        )
+        components.html(
+            relationship_graph_html(
+                preview_nodes,
+                preview_edges,
+                max_bid_nodes=8,
+                canvas_height=340,
+            ),
+            height=405,
+            scrolling=False,
+        )
+
+preview_evidence_rows = [
+    {
+        "출처": _source_type_label(item.get("source_type")),
+        "제목": item.get("title"),
+        "설명": item.get("description"),
+    }
+    for item in (result.get("evidence") or [])[:8]
+]
+with preview_evidence:
+    with st.container(border=True, height=470):
+        st.markdown('<div class="analysis-preview-title">근거 데이터</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="analysis-preview-caption">분석에 사용된 공고·계약·기관 데이터입니다.</div>',
+            unsafe_allow_html=True,
+        )
+        if preview_evidence_rows:
+            st.dataframe(preview_evidence_rows, use_container_width=True, hide_index=True, height=350)
+        else:
+            st.info("표시할 근거 데이터가 없습니다.")
 
 summary_tab, evidence_tab, graph_tab, ranking_tab, report_tab = st.tabs(
     ["분석 요약", "근거 데이터", "관계 그래프", "유사사업·경쟁업체", "보고서"]
