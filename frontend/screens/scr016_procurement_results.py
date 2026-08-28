@@ -7,8 +7,7 @@ import streamlit.components.v1 as components
 
 from api_client import api
 from navigation import P
-from procurement_ui import filter_relationship_graph, relationship_graph_html
-from ui import hero
+from procurement_ui import analysis_context_html, filter_relationship_graph, relationship_graph_html
 from utils import init_session, require_login, show_api_error
 
 
@@ -21,6 +20,56 @@ METRIC_LABELS = {
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "winner_count": "수주업체 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "gds_scope": "네트워크 분석 범위",
+}
+
+QUESTION_TYPE_LABELS = {
+    "agency_relationship": "기관 중심 사업관계",
+    "supplier_expansion": "업체 사업영역 확장",
+    "competition_landscape": "특정 사업 경쟁구도",
+    "maintenance_relationship": "유지보수 경쟁·협력",
+    "market_ecosystem": "신규사업 시장 생태계",
+    "auto": "자동 판별",
+}
+
+INTERNAL_TERM_LABELS = {
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "bid_count": "전체 공고 수",
+    "agency_key": "기관명",
+    "agency_name": "기관명",
+    "it_bid_count": "IT 분석 공고 수",
+    "repeat_award_suppliers": "반복 수주업체 수",
+    "similar_bid_count": "유사 공고 수",
+    "winner_count": "수주업체 수",
+    "supplier_count": "업체 수",
+    "maintenance_bid_count": "유지보수 공고 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "primary_scope": "질문 대상 범위",
+    "other_agency_scope": "다른 공공기관 범위",
+    "rankings": "순위",
+    "top_categories": "주요 사업 분야",
+    "top_it_categories": "주요 IT 분야",
+    "new_agencies": "신규 거래기관",
+    "new_categories": "신규 사업 분야",
+    "new_technologies": "신규 기술 분야",
+    "category_timeline": "사업 분야 연도별 변화",
+    "technology_timeline": "기술 분야 연도별 변화",
+    "other_agency_business": "다른 공공기관 수행사업",
+    "project_titles": "관련 사업명",
+    "award_count": "수주 건수",
+    "win_count": "수주 건수",
+    "participation_count": "참여 건수",
+    "active_years": "활동 연도",
+    "reranker_status": "유사도 재정렬 상태",
+    "reranker_used": "유사도 재정렬 적용 여부",
+    "final_score": "종합 유사도",
 }
 
 SOURCE_TYPE_LABELS = {
@@ -32,17 +81,23 @@ SOURCE_TYPE_LABELS = {
     "Prespec": "사전규격",
     "Category": "사업 분류",
     "Technology": "기술 분야",
+    "BusinessType": "업무구분",
+    "ITDomain": "IT 세부분야",
+    "Region": "지역",
+    "Project": "프로젝트",
+    "Document": "문서",
+    "Chunk": "문서 근거",
 }
 
 
 def _metric_label(key: str) -> str:
-    return METRIC_LABELS.get(key, key.replace("_", " "))
+    return METRIC_LABELS.get(key, "분석 지표")
 
 
 def _source_type_label(source_type: str | None) -> str:
     if not source_type:
         return "-"
-    return SOURCE_TYPE_LABELS.get(source_type, source_type)
+    return SOURCE_TYPE_LABELS.get(source_type, "분석 근거")
 
 
 def _display_metrics(result: dict) -> list[tuple[str, object]]:
@@ -62,13 +117,34 @@ def _display_metrics(result: dict) -> list[tuple[str, object]]:
             None,
         )
 
+    supplier_name = metrics.get("supplier_name") or (result.get("filters") or {}).get("supplier_name")
+    if not supplier_name:
+        supplier_key = metrics.get("supplier_key")
+        expected_id = f"Supplier:{supplier_key}" if supplier_key else None
+        supplier_name = next(
+            (
+                node.get("name")
+                for node in (result.get("graph_nodes") or [])
+                if node.get("label") == "Supplier"
+                and (expected_id is None or node.get("id") == expected_id)
+                and node.get("name")
+            ),
+            None,
+        )
+
     items: list[tuple[str, object]] = []
     agency_added = False
+    supplier_added = False
     for key, value in metrics.items():
         if key in {"agency_key", "agency_name"}:
             if not agency_added:
                 items.append(("agency_name", agency_name or value))
                 agency_added = True
+            continue
+        if key in {"supplier_key", "supplier_name"}:
+            if not supplier_added:
+                items.append(("supplier_name", supplier_name or value))
+                supplier_added = True
             continue
         if isinstance(value, (str, int, float, bool)):
             items.append((key, value))
@@ -96,12 +172,21 @@ def _display_answer(answer: str | None) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(
+    text = re.sub(
         r"`?\bfinal_score\b`?\s*[:=]\s*",
         "",
         text,
         flags=re.IGNORECASE,
     )
+    text = re.sub(r"\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
+    for internal_name, korean_name in INTERNAL_TERM_LABELS.items():
+        text = re.sub(
+            rf"`?\b{re.escape(internal_name)}\b`?",
+            korean_name,
+            text,
+            flags=re.IGNORECASE,
+        )
+    return text
 
 
 def _project_text(metrics: dict, *, limit: int = 6) -> str:
@@ -230,7 +315,7 @@ def _render_similar_and_rankings(
                     "업무": item.get("business_type"),
                     "IT 여부": "IT" if item.get("is_it") else "-",
                     "IT 분야": " · ".join(item.get("it_categories") or []),
-                    "Vector": item.get("vector_score"),
+                    "벡터 유사도": item.get("vector_score"),
                     "키워드": item.get("lexical_score"),
                     "재정렬 점수": item.get("reranker_score"),
                     "종합 유사도": item.get("final_score"),
@@ -247,7 +332,19 @@ def _render_similar_and_rankings(
 init_session()
 require_login()
 
-hero("공공조달 관계분석 결과", "저장된 분석 요약, 근거, 관계 그래프와 경쟁업체 순위를 조회합니다.")
+st.markdown(
+    """
+<div class="analysis-titlebar">
+  <div><h1>공공조달 관계분석</h1><p>질문 해석부터 관계 그래프와 근거 데이터까지 한 화면에서 확인합니다.</p></div>
+  <div class="analysis-statuses">
+    <span class="analysis-status">질문 해석 완료</span>
+    <span class="analysis-status">Graph 분석 완료</span>
+    <span class="analysis-status">근거 데이터 연결</span>
+  </div>
+</div>
+    """,
+    unsafe_allow_html=True,
+)
 
 try:
     history = api.list_procurement_analyses(limit=100)
@@ -315,12 +412,18 @@ except Exception as exc:
     show_api_error(exc)
     st.stop()
 
-st.caption(f"분석 ID #{analysis_run_id} · 유형 {result.get('question_type')} · 생성 {result.get('generated_at')}")
+question_type_code = str(result.get("question_type") or "")
+st.caption(
+    f"분석 ID #{analysis_run_id} · 유형 {QUESTION_TYPE_LABELS.get(question_type_code, '공공조달 관계분석')} "
+    f"· 생성 {result.get('generated_at')}"
+)
 st.markdown(f"### {result.get('question') or ''}")
 
 elapsed_seconds = st.session_state.pop("procurement_analysis_elapsed_seconds", None)
 if elapsed_seconds is not None:
     st.success(f"분석이 완료되었습니다. · 소요시간 {elapsed_seconds}초")
+
+st.markdown(analysis_context_html(result), unsafe_allow_html=True)
 
 metrics = result.get("metrics") or {}
 metric_items = _display_metrics(result)[:4]
@@ -344,6 +447,59 @@ if metric_items:
     for column, (key, value) in zip(columns, metric_items):
         label = "유사도 재정렬" if key == "Reranker" else _metric_label(str(key))
         column.metric(label, value)
+
+st.markdown("### 분석 결과 미리보기")
+preview_summary, preview_graph, preview_evidence = st.columns([0.9, 1.15, 1.15], gap="medium")
+with preview_summary:
+    with st.container(border=True, height=470):
+        st.markdown('<div class="analysis-preview-title">분석 요약</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="analysis-preview-caption">질문의 핵심 결론과 판단 근거입니다.</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(_display_answer(result.get("answer")))
+
+preview_nodes, preview_edges = filter_relationship_graph(
+    result.get("graph_nodes") or [],
+    result.get("graph_edges") or [],
+)
+with preview_graph:
+    with st.container(border=True):
+        st.markdown('<div class="analysis-preview-title">관계 그래프 미리보기</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="analysis-preview-caption">노드 {len(preview_nodes)}개 · 관계 {len(preview_edges)}개</div>',
+            unsafe_allow_html=True,
+        )
+        components.html(
+            relationship_graph_html(
+                preview_nodes,
+                preview_edges,
+                max_bid_nodes=8,
+                canvas_height=340,
+            ),
+            height=405,
+            scrolling=False,
+        )
+
+preview_evidence_rows = [
+    {
+        "출처": _source_type_label(item.get("source_type")),
+        "제목": item.get("title"),
+        "설명": item.get("description"),
+    }
+    for item in (result.get("evidence") or [])[:8]
+]
+with preview_evidence:
+    with st.container(border=True, height=470):
+        st.markdown('<div class="analysis-preview-title">근거 데이터</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="analysis-preview-caption">분석에 사용된 공고·계약·기관 데이터입니다.</div>',
+            unsafe_allow_html=True,
+        )
+        if preview_evidence_rows:
+            st.dataframe(preview_evidence_rows, use_container_width=True, hide_index=True, height=350)
+        else:
+            st.info("표시할 근거 데이터가 없습니다.")
 
 summary_tab, evidence_tab, graph_tab, ranking_tab, report_tab = st.tabs(
     ["분석 요약", "근거 데이터", "관계 그래프", "유사사업·경쟁업체", "보고서"]

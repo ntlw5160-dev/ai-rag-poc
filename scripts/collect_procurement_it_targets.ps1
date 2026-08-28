@@ -9,6 +9,7 @@ $python = Join-Path $projectRoot "backend\.venv\Scripts\python.exe"
 $collector = Join-Path $PSScriptRoot "collect_procurement_history.py"
 $processor = Join-Path $PSScriptRoot "process_procurement_graph.py"
 $classifier = Join-Path $PSScriptRoot "classify_procurement_it.py"
+$enricher = Join-Path $PSScriptRoot "enrich_procurement_graph.py"
 
 # Windows PowerShell 5.1 can parse a UTF-8 script without a BOM using the
 # system code page. Build every Korean command-line value from Unicode code
@@ -25,7 +26,7 @@ $constructionType = ConvertFrom-CodePoints @(0xACF5,0xC0AC)
 $serviceType = ConvertFrom-CodePoints @(0xC6A9,0xC5ED)
 
 if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
-    throw "backend\.venv was not found. Run this script on Notebook 3."
+    throw "backend\.venv was not found. Run this script on a notebook that has the backend virtual environment and can connect to PostgreSQL."
 }
 
 $collectorArguments = @(
@@ -58,4 +59,18 @@ Write-Host "Classifying IT procurement records."
 & $python $classifier --batch-size 500
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Collection, normalization, and IT classification completed."
+Write-Host "Collecting participants only for IT notices of the four target agencies."
+& $python $enricher `
+    --participants-only `
+    --it-only `
+    --agency-code B550928 `
+    --agency-code B553991 `
+    --agency-code B410004 `
+    --agency-code 1741054 `
+    --workers 1 `
+    --skip-neo4j
+if ($LASTEXITCODE -ne 0) {
+    throw "IT participant collection is incomplete. Run the same participant command again to resume."
+}
+
+Write-Host "Collection, normalization, IT classification, and IT participant collection completed."

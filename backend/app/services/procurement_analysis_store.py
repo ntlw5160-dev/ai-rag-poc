@@ -20,6 +20,47 @@ METRIC_LABELS = {
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "winner_count": "수주업체 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "gds_scope": "네트워크 분석 범위",
+}
+
+INTERNAL_TERM_LABELS = {
+    "supplier_key": "업체명",
+    "supplier_name": "업체명",
+    "contract_count": "계약 수",
+    "bid_count": "전체 공고 수",
+    "agency_key": "기관명",
+    "agency_name": "기관명",
+    "it_bid_count": "IT 분석 공고 수",
+    "repeat_award_suppliers": "반복 수주업체 수",
+    "similar_bid_count": "유사 공고 수",
+    "winner_count": "수주업체 수",
+    "supplier_count": "업체 수",
+    "maintenance_bid_count": "유지보수 공고 수",
+    "incumbent_supplier_count": "기존 사업자 수",
+    "primary_scope": "질문 대상 범위",
+    "other_agency_scope": "다른 공공기관 범위",
+    "rankings": "순위",
+    "top_categories": "주요 사업 분야",
+    "top_it_categories": "주요 IT 분야",
+    "new_agencies": "신규 거래기관",
+    "new_categories": "신규 사업 분야",
+    "new_technologies": "신규 기술 분야",
+    "category_timeline": "사업 분야 연도별 변화",
+    "technology_timeline": "기술 분야 연도별 변화",
+    "other_agency_business": "다른 공공기관 수행사업",
+    "project_titles": "관련 사업명",
+    "award_count": "수주 건수",
+    "win_count": "수주 건수",
+    "participation_count": "참여 건수",
+    "active_years": "활동 연도",
+    "reranker_status": "유사도 재정렬 상태",
+    "reranker_used": "유사도 재정렬 적용 여부",
+    "final_score": "종합 유사도",
 }
 
 SOURCE_TYPE_LABELS = {
@@ -31,6 +72,12 @@ SOURCE_TYPE_LABELS = {
     "Prespec": "사전규격",
     "Category": "사업 분류",
     "Technology": "기술 분야",
+    "BusinessType": "업무구분",
+    "ITDomain": "IT 세부분야",
+    "Region": "지역",
+    "Project": "프로젝트",
+    "Document": "문서",
+    "Chunk": "문서 근거",
 }
 
 
@@ -54,12 +101,21 @@ def _display_answer(answer: Any) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    return re.sub(
+    text = re.sub(
         r"`?\bfinal_score\b`?\s*[:=]\s*",
         "",
         text,
         flags=re.IGNORECASE,
     )
+    text = re.sub(r"\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
+    for internal_name, korean_name in INTERNAL_TERM_LABELS.items():
+        text = re.sub(
+            rf"`?\b{re.escape(internal_name)}\b`?",
+            korean_name,
+            text,
+            flags=re.IGNORECASE,
+        )
+    return text
 
 
 class ProcurementAnalysisStore:
@@ -140,6 +196,23 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     if agency_name:
         metrics["agency_name"] = agency_name
         metrics.pop("agency_key", None)
+    supplier_name = metrics.get("supplier_name") or (result.get("filters") or {}).get("supplier_name")
+    if not supplier_name:
+        supplier_key = metrics.get("supplier_key")
+        expected_id = f"Supplier:{supplier_key}" if supplier_key else None
+        supplier_name = next(
+            (
+                node.get("name")
+                for node in (result.get("graph_nodes") or [])
+                if node.get("label") == "Supplier"
+                and (expected_id is None or node.get("id") == expected_id)
+                and node.get("name")
+            ),
+            None,
+        )
+    if supplier_name:
+        metrics["supplier_name"] = supplier_name
+        metrics.pop("supplier_key", None)
     rankings = result.get("rankings") or []
     evidence = result.get("evidence") or []
     similar = result.get("similar_bids") or []
@@ -190,7 +263,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     metric_table = table(
         ["지표", "값"],
         [
-            [METRIC_LABELS.get(key, key.replace("_", " ")), value]
+            [METRIC_LABELS.get(key, "분석 지표"), value]
             for key, value in metrics.items()
             if isinstance(value, (str, int, float, bool))
         ],
@@ -240,7 +313,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         ["출처", "식별자", "제목", "설명", "점수"],
         [
             [
-                SOURCE_TYPE_LABELS.get(item.get("source_type"), item.get("source_type") or "-"),
+                SOURCE_TYPE_LABELS.get(item.get("source_type"), "분석 근거"),
                 item.get("source_id"),
                 item.get("title"),
                 item.get("description"),

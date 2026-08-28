@@ -27,8 +27,98 @@ NODE_LABELS = {
     "Technology": "기술",
     "Region": "지역",
 }
+RELATIONSHIP_LABELS = {
+    "ANNOUNCED_AS": "공고로 전환",
+    "AWARDED_TO": "수주",
+    "BELONGS_TO": "소속",
+    "COMPETED_WITH": "경쟁",
+    "COOPERATED_WITH": "협력",
+    "DEMANDED": "수요",
+    "DEMANDED_CONTRACT": "계약 수요",
+    "DEMANDED_PRESPEC": "사전규격 수요",
+    "IN_CATEGORY": "사업 분류",
+    "IN_BUSINESS_TYPE": "업무구분",
+    "IN_IT_DOMAIN": "IT 분야",
+    "ISSUED": "발주",
+    "ISSUED_OR_DEMANDED": "발주 또는 수요",
+    "MAINTENANCE_PROJECT": "유지보수 사업",
+    "PARTICIPATED_IN": "투찰 참여",
+    "PLANS": "발주 계획",
+    "PUBLISHED_PRESPEC": "사전규격 공개",
+    "REQUIRES_TECH": "요구 기술",
+    "RESULTED_IN": "계약 결과",
+    "SIGNED": "계약 체결",
+    "SIGNED_OR_DEMANDED": "계약 또는 수요",
+    "USES_TECH": "사용 기술",
+}
 LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "ITDomain", "Technology", "Region", "Category"]
 LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "ITDomain": 8, "Category": 0, "Technology": 4, "Region": 4}
+
+QUESTION_TYPE_LABELS = {
+    "agency_relationship": "기관 중심 사업관계",
+    "supplier_expansion": "업체 사업영역 확장",
+    "competition_landscape": "특정 사업 경쟁구도",
+    "maintenance_relationship": "유지보수 경쟁·협력",
+    "market_ecosystem": "신규사업 시장 생태계",
+    "auto": "질문 의도 자동 판별",
+}
+
+
+def analysis_context_html(result: dict[str, Any]) -> str:
+    """Render the interpreted question scope and actual execution stages."""
+    filters = result.get("filters") or {}
+    metrics = result.get("metrics") or {}
+    metadata = result.get("search_metadata") or {}
+    question_type = str(result.get("question_type") or "auto")
+
+    entity_values: list[str] = []
+    for value in (
+        metrics.get("agency_name") or filters.get("agency_name"),
+        metrics.get("supplier_name") or filters.get("supplier_name"),
+    ):
+        if value:
+            entity_values.append(str(value))
+    years = [filters.get("start_year"), filters.get("end_year")]
+    if all(year is not None for year in years):
+        entity_values.append(f"{years[0]}~{years[1]}년")
+    entity_values.extend(str(value) for value in (filters.get("business_types") or []) if value)
+    if filters.get("it_only"):
+        entity_values.append("IT 사업")
+    entity_values.extend(str(value) for value in (filters.get("it_categories") or []) if value)
+    entity_values = list(dict.fromkeys(entity_values)) or ["질문에서 분석 대상 추출"]
+
+    vector_count = int(metadata.get("vector_candidates") or 0)
+    lexical_count = int(metadata.get("lexical_candidates") or 0)
+    reranker_used = bool(metadata.get("reranker_used"))
+    use_gds = bool(filters.get("use_gds", True))
+    plan = [
+        f"하이브리드 검색 {vector_count + lexical_count}건",
+        "Neo4j 관계 조회",
+    ]
+    if use_gds:
+        plan.append("GDS 네트워크 분석")
+    if reranker_used:
+        plan.append("유사도 재정렬")
+    plan.append("근거 기반 결과 해석")
+
+    tags = "".join(f'<span class="analysis-tag">{html.escape(value)}</span>' for value in entity_values[:8])
+    stages = '<i>→</i>'.join(f'<span>{html.escape(value)}</span>' for value in plan)
+    intent = html.escape(QUESTION_TYPE_LABELS.get(question_type, "공공조달 관계분석"))
+    return f"""
+<div class="analysis-context-grid">
+  <div class="analysis-context-card">
+    <div class="analysis-context-head"><b class="analysis-step-number">1</b>질문 의도 분류</div>
+    <div class="analysis-tag-list"><span class="analysis-tag">{intent}</span><span class="analysis-tag">복합 관계질의</span></div>
+  </div>
+  <div class="analysis-context-card">
+    <div class="analysis-context-head"><b class="analysis-step-number">2</b>핵심 분석 대상</div>
+    <div class="analysis-tag-list">{tags}</div>
+  </div>
+  <div class="analysis-context-card">
+    <div class="analysis-context-head"><b class="analysis-step-number">3</b>분석 실행 계획</div>
+    <div class="analysis-plan">{stages}</div>
+  </div>
+</div>"""
 
 
 def _visible_graph(
@@ -159,6 +249,7 @@ def relationship_graph_html(
     *,
     priority_node_ids: set[str] | None = None,
     max_bid_nodes: int = 18,
+    canvas_height: int = 720,
 ) -> str:
     max_nodes = max(60, max_bid_nodes + 20)
     visible, visible_edges = _visible_graph(
@@ -172,7 +263,7 @@ def relationship_graph_html(
     if not visible:
         return '<div style="padding:2rem;color:#68736d">표시할 관계 데이터가 없습니다.</div>'
 
-    width, height = 1240, 720
+    width, height = 1240, max(300, canvas_height)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node in visible:
         grouped[str(node.get("label") or "Other")].append(node)
@@ -196,7 +287,11 @@ def relationship_graph_html(
             continue
         x1, y1 = positions[source]
         x2, y2 = positions[target]
-        relationship = html.escape(str(edge.get("relationship") or "관계"), quote=True)
+        relationship_code = str(edge.get("relationship") or "")
+        relationship = html.escape(
+            RELATIONSHIP_LABELS.get(relationship_code, "관계"),
+            quote=True,
+        )
         edge_svg.append(
             f'<line class="edge" data-source="{html.escape(source, quote=True)}" data-target="{html.escape(target, quote=True)}" '
             f'x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" marker-end="url(#arrow)"><title>{relationship}</title></line>'
@@ -234,7 +329,7 @@ def relationship_graph_html(
   .graph-toolbar{{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #ece8dc;gap:12px}}
   .legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#46534d}} .legend span{{display:flex;align-items:center;gap:5px}} .legend i{{width:10px;height:10px;border-radius:3px}}
   .buttons{{white-space:nowrap}} .buttons button{{border:1px solid #c9d2cd;background:#fff;border-radius:6px;padding:4px 9px;margin-left:4px;cursor:pointer}}
-  .hint{{padding:7px 14px;background:#f6f7f3;color:#6b756f;font-size:12px}} #graph{{display:block;width:100%;height:720px;cursor:grab;touch-action:none}} #graph.dragging{{cursor:grabbing}}
+  .hint{{padding:7px 14px;background:#f6f7f3;color:#6b756f;font-size:12px}} #graph{{display:block;width:100%;height:{height}px;cursor:grab;touch-action:none}} #graph.dragging{{cursor:grabbing}}
   .layer-title{{font-size:15px;font-weight:700;fill:#34443c}} .edge{{stroke:#a5b3ac;stroke-width:1.25;opacity:.52;transition:.15s}}
   .node rect{{stroke:#fff;stroke-width:2;filter:drop-shadow(0 1px 1px rgba(0,0,0,.14));transition:.15s}} .node text{{font-size:10px;font-weight:700;fill:#17211d;pointer-events:none}}
   .node{{cursor:pointer;transition:.15s}} .dim{{opacity:.12!important}} .active-edge{{opacity:1!important;stroke:#285e4d;stroke-width:2.4}} .active-node rect{{stroke:#163f34;stroke-width:3}}

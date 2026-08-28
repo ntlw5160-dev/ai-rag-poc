@@ -610,6 +610,8 @@ class ProcurementQuestionAnalysisService:
             OPTIONAL MATCH (contract)-[:USES_TECH]->(technology:Technology)
             RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
                    contract.contract_key AS contract_key, contract.title AS contract_title,
+                   contract.unified_contract_no AS unified_contract_no,
+                   contract.decision_contract_no AS decision_contract_no,
                    toString(contract.contract_date) AS contract_date,
                    contract.amount AS amount, contract.business_type AS business_type,
                    coalesce(contract.is_it, false) AS is_it,
@@ -622,13 +624,64 @@ class ProcurementQuestionAnalysisService:
             """,
             {**self._base_params(request), "supplier_name": supplier_name},
         )
+        # One procurement contract can be connected to multiple IT domains or
+        # can arrive through multiple contract API views. Count the business
+        # once, while preserving the union of its classifications and agencies.
+        unique_rows: list[dict[str, Any]] = []
+        identity_to_row: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            agency_keys = sorted(
+                str(item.get("key"))
+                for item in (row.get("agencies") or [])
+                if item and item.get("key")
+            )
+            official_key = str(
+                row.get("unified_contract_no")
+                or row.get("decision_contract_no")
+                or row.get("contract_key")
+                or ""
+            )
+            business_fingerprint = "|".join(
+                (
+                    normalized_name(row.get("contract_title")),
+                    str(row.get("contract_date") or "")[:10],
+                    str(row.get("amount") or ""),
+                    ",".join(agency_keys),
+                )
+            )
+            existing = identity_to_row.get(official_key) or identity_to_row.get(business_fingerprint)
+            if existing is None:
+                existing = dict(row)
+                existing["agencies"] = list(row.get("agencies") or [])
+                existing["categories"] = list(dict.fromkeys(row.get("categories") or []))
+                existing["technologies"] = list(dict.fromkeys(row.get("technologies") or []))
+                existing["it_categories"] = list(dict.fromkeys(row.get("it_categories") or []))
+                unique_rows.append(existing)
+            else:
+                agency_by_key = {
+                    str(item.get("key")): item
+                    for item in (existing.get("agencies") or []) + (row.get("agencies") or [])
+                    if item and item.get("key")
+                }
+                existing["agencies"] = list(agency_by_key.values())
+                for field in ("categories", "technologies", "it_categories"):
+                    existing[field] = list(
+                        dict.fromkeys((existing.get(field) or []) + (row.get(field) or []))
+                    )
+            if official_key:
+                identity_to_row[official_key] = existing
+            if business_fingerprint:
+                identity_to_row[business_fingerprint] = existing
+        rows = unique_rows
         agency_years: dict[str, set[int]] = defaultdict(set)
         agency_projects: dict[str, set[str]] = defaultdict(set)
         category_years: dict[str, set[int]] = defaultdict(set)
         technology_years: dict[str, set[int]] = defaultdict(set)
         supplier_key = None
+        supplier_display_name = supplier_name
         for row in rows:
             supplier_key = row.get("supplier_key")
+            supplier_display_name = row.get("supplier_name") or supplier_display_name
             year = int(str(row.get("contract_date") or "0000")[:4] or 0)
             supplier_node = builder.node("Supplier", supplier_key, row.get("supplier_name"))
             contract_node = builder.node(
@@ -697,7 +750,7 @@ class ProcurementQuestionAnalysisService:
         builder.ranking(ranking_rows)
         builder.metrics.update(
             {
-                "supplier_key": supplier_key,
+                "supplier_name": supplier_display_name,
                 "contract_count": len(rows),
                 "new_agencies": new_agencies,
                 "new_categories": new_categories,

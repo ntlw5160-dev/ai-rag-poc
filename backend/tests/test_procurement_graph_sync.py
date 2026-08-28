@@ -12,6 +12,9 @@ if importlib.util.find_spec("sqlalchemy") is None:
     sqlalchemy_stub = types.ModuleType("sqlalchemy")
     sqlalchemy_stub.text = lambda value: value
     sys.modules["sqlalchemy"] = sqlalchemy_stub
+    sqlalchemy_engine_stub = types.ModuleType("sqlalchemy.engine")
+    sqlalchemy_engine_stub.Connection = object
+    sys.modules["sqlalchemy.engine"] = sqlalchemy_engine_stub
     database_stub = types.ModuleType("app.database")
     database_stub.engine = None
     sys.modules["app.database"] = database_stub
@@ -25,6 +28,8 @@ if importlib.util.find_spec("pydantic_settings") is None:
     sys.modules["pydantic_settings"] = settings_stub
 
 from app.services.procurement_graph_sync_service import ProcurementGraphSyncService
+from app.services import procurement_enrichment_service as enrichment_module
+from app.services.procurement_enrichment_service import ProcurementEnrichmentService
 
 
 class _Result:
@@ -89,6 +94,99 @@ class _CompetitionSession:
 
 
 class ProcurementGraphSyncTests(unittest.TestCase):
+    def test_participant_targets_are_it_only_and_scoped_to_four_agencies(self) -> None:
+        class MappingResult:
+            def mappings(self):
+                return self
+
+            def all(self):
+                return []
+
+        class Connection:
+            def __init__(self) -> None:
+                self.query = ""
+                self.parameters: dict = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def execute(self, query, parameters):
+                self.query = str(query)
+                self.parameters = parameters
+                return MappingResult()
+
+        class Engine:
+            def __init__(self) -> None:
+                self.connection = Connection()
+
+            def connect(self):
+                return self.connection
+
+        fake_engine = Engine()
+        original_engine = enrichment_module.engine
+        enrichment_module.engine = fake_engine
+        try:
+            ProcurementEnrichmentService._bid_targets(
+                None,
+                it_only=True,
+                agency_codes=["B550928", "B553991", "B410004", "1741054"],
+            )
+        finally:
+            enrichment_module.engine = original_engine
+
+        self.assertIn("COALESCE(is_it, FALSE)=TRUE", fake_engine.connection.query)
+        self.assertIn("notice_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
+        self.assertIn("demand_agency_key = ANY(:agency_codes)", fake_engine.connection.query)
+        self.assertEqual(
+            fake_engine.connection.parameters["agency_codes"],
+            ["1741054", "B410004", "B550928", "B553991"],
+        )
+
+    def test_it_only_bid_sync_is_scoped_to_target_agencies(self) -> None:
+        service = ProcurementGraphSyncService(batch_size=100)
+        service._sync_agency_codes = ("B550928", "B553991")
+        captured: list[str] = []
+        service._fetch_rows = lambda query: captured.append(query) or []
+
+        service._sync_bid_notices(_Session(), types.SimpleNamespace(nodes={}, relationships={}), it_only=True)
+
+        self.assertIn("COALESCE(is_it, FALSE)=TRUE", captured[0])
+        self.assertIn("notice_agency_key IN ('B550928', 'B553991')", captured[0])
+        self.assertIn("demand_agency_key IN ('B550928', 'B553991')", captured[0])
+
+    def test_procurement_rebuild_deletes_in_small_batches(self) -> None:
+        class DeleteSession:
+            def __init__(self) -> None:
+                self.relationship_counts = [100, 20, 0]
+                self.node_counts = [100, 20, 0]
+                self.limits: list[int] = []
+                self.cyphers: list[str] = []
+
+            def run(self, cypher: str, **parameters):
+                self.limits.append(parameters["limit"])
+                self.cyphers.append(cypher)
+                counts = (
+                    self.relationship_counts
+                    if "DELETE r" in cypher
+                    else self.node_counts
+                )
+                return _Result([{"deleted": counts.pop(0)}])
+
+        messages: list[str] = []
+        session = DeleteSession()
+        service = ProcurementGraphSyncService(progress=messages.append, batch_size=500)
+
+        service._delete_procurement_graph(session)
+
+        self.assertEqual(session.limits, [1000, 1000, 1000, 100, 100, 100])
+        self.assertIn("120개", messages[-1])
+        self.assertTrue(all("n:Document" not in cypher for cypher in session.cyphers))
+        self.assertTrue(all("n:Chunk" not in cypher for cypher in session.cyphers))
+        self.assertTrue(all("n:Project" not in cypher for cypher in session.cyphers))
+
     def test_deletes_supplier_relationships_in_small_transactions(self) -> None:
         session = _Session(delete_counts=[100, 100, 25])
         messages: list[str] = []
