@@ -427,6 +427,7 @@ class BidNoticeOut(BaseModel):
 
 
 class BidSearchResponse(BaseModel):
+    search_id: str | None = None
     page_no: int
     num_of_rows: int
     api_total_count: int

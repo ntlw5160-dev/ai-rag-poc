@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 
+from app.services import nara_bid_service as service
 from app.services.nara_bid_service import _base_params, _collect_matching_notices
 
 
@@ -158,3 +159,53 @@ def test_collect_excludes_notices_below_minimum_estimated_price():
         "R26BK00000006",
         "R26BK00000007",
     ]
+
+
+def test_search_id_reuses_filtered_results_for_next_page(monkeypatch):
+    service._raw_search_cache.clear()
+    service._filtered_search_cache.clear()
+    service._filtered_search_id_index.clear()
+    monkeypatch.setattr(service.settings, "nara_api_key", "test-key")
+    monkeypatch.setattr(service.settings, "nara_api_page_size", 100)
+    monkeypatch.setattr(service.settings, "nara_api_max_scan_pages", 1)
+    monkeypatch.setattr(service.settings, "nara_api_parallel_workers", 2)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 300)
+
+    api_calls = 0
+
+    def fake_fetch(*args, **_kwargs):
+        nonlocal api_calls
+        api_calls += 1
+        return {
+            "item_type": args[1],
+            "page_no": args[3],
+            "total_count": 2,
+            "items": [
+                _raw_notice("R26BK00000011", "000", notice_date="2026-08-20 10:00:00"),
+                _raw_notice("R26BK00000012", "000", notice_date="2026-08-21 10:00:00"),
+            ],
+        }
+
+    monkeypatch.setattr(service, "_fetch_bid_page", fake_fetch)
+
+    first = service.search_bid_notices(
+        business_types=["물품"],
+        start_date=date(2026, 8, 20),
+        end_date=date(2026, 8, 21),
+        page_no=1,
+        num_of_rows=1,
+    )
+    second = service.search_bid_notices(
+        business_types=["물품"],
+        start_date=date(2026, 8, 20),
+        end_date=date(2026, 8, 21),
+        page_no=2,
+        num_of_rows=1,
+        search_id=first["search_id"],
+    )
+
+    assert first["search_id"]
+    assert second["search_id"] == first["search_id"]
+    assert first["items"][0]["bid_notice_no"] == "R26BK00000012"
+    assert second["items"][0]["bid_notice_no"] == "R26BK00000011"
+    assert api_calls == 1

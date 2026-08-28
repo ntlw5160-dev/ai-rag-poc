@@ -53,6 +53,7 @@ def search_bids(
     latest_only: bool = Query(True, description="공고번호별 최신 차수만 표시"),
     page_no: int = Query(1, ge=1),
     num_of_rows: int = Query(100, ge=1, le=100),
+    search_id: str | None = Query(None, description="이전 검색결과 스냅샷 식별자"),
 ):
     selected_business_types = [item.strip() for item in (business_types or "").split(",") if item.strip()]
     allowed_types = set(BID_OPERATION_BY_TYPE)
@@ -77,6 +78,7 @@ def search_bids(
             latest_only=latest_only,
             page_no=page_no,
             num_of_rows=num_of_rows,
+            search_id=search_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

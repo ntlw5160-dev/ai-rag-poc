@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import logging
 import math
 import os
+import secrets
 from threading import Lock
 import time
 from typing import Any
@@ -27,8 +30,23 @@ BID_OPERATION_BY_TYPE = {
 PUBLIC_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사", "기타"]
 KOREA_TIMEZONE = timezone(timedelta(hours=9))
 _RAW_SEARCH_CACHE_MAX_ENTRIES = 16
+_FILTERED_SEARCH_CACHE_MAX_ENTRIES = 16
 _raw_search_cache: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]], int]] = {}
 _raw_search_cache_lock = Lock()
+logger = logging.getLogger("uvicorn.error")
+
+
+@dataclass
+class _FilteredSearchCacheEntry:
+    created_at: float
+    search_id: str
+    items: list[dict[str, Any]]
+    api_total_count: int
+
+
+_filtered_search_cache: dict[tuple[Any, ...], _FilteredSearchCacheEntry] = {}
+_filtered_search_id_index: dict[str, tuple[Any, ...]] = {}
+_filtered_search_cache_lock = Lock()
 
 
 def _date_param(value: date | None, suffix: str) -> str | None:
@@ -238,6 +256,83 @@ def _set_cached_raw_search(
         _raw_search_cache[cache_key] = (time.monotonic(), list(pages), total_count)
 
 
+def _remove_filtered_cache_entry(cache_key: tuple[Any, ...]) -> None:
+    entry = _filtered_search_cache.pop(cache_key, None)
+    if entry is not None:
+        _filtered_search_id_index.pop(entry.search_id, None)
+
+
+def _get_cached_filtered_search(
+    *,
+    cache_key: tuple[Any, ...] | None = None,
+    search_id: str | None = None,
+) -> _FilteredSearchCacheEntry | None:
+    ttl_seconds = max(int(settings.nara_bid_search_cache_ttl_seconds or 0), 0)
+    if ttl_seconds == 0:
+        return None
+    now = time.monotonic()
+    with _filtered_search_cache_lock:
+        resolved_key = cache_key
+        if search_id:
+            resolved_key = _filtered_search_id_index.get(search_id)
+        if resolved_key is None:
+            return None
+        entry = _filtered_search_cache.get(resolved_key)
+        if entry is None or (search_id and entry.search_id != search_id):
+            return None
+        if now - entry.created_at > ttl_seconds:
+            _remove_filtered_cache_entry(resolved_key)
+            return None
+        return entry
+
+
+def _set_cached_filtered_search(
+    cache_key: tuple[Any, ...],
+    items: list[dict[str, Any]],
+    api_total_count: int,
+) -> _FilteredSearchCacheEntry | None:
+    if int(settings.nara_bid_search_cache_ttl_seconds or 0) <= 0:
+        return None
+    entry = _FilteredSearchCacheEntry(
+        created_at=time.monotonic(),
+        search_id=secrets.token_urlsafe(18),
+        items=list(items),
+        api_total_count=api_total_count,
+    )
+    with _filtered_search_cache_lock:
+        previous = _filtered_search_cache.get(cache_key)
+        if previous is not None:
+            _filtered_search_id_index.pop(previous.search_id, None)
+        elif len(_filtered_search_cache) >= _FILTERED_SEARCH_CACHE_MAX_ENTRIES:
+            oldest_key = min(
+                _filtered_search_cache,
+                key=lambda key: _filtered_search_cache[key].created_at,
+            )
+            _remove_filtered_cache_entry(oldest_key)
+        _filtered_search_cache[cache_key] = entry
+        _filtered_search_id_index[entry.search_id] = cache_key
+    return entry
+
+
+def _page_from_cached_search(
+    entry: _FilteredSearchCacheEntry,
+    *,
+    page_no: int,
+    num_of_rows: int,
+) -> dict[str, Any]:
+    start = (page_no - 1) * num_of_rows
+    end = start + num_of_rows
+    return {
+        "search_id": entry.search_id,
+        "page_no": page_no,
+        "num_of_rows": num_of_rows,
+        "api_total_count": entry.api_total_count,
+        "filtered_count": len(entry.items),
+        "items": entry.items[start:end],
+        "errors": [],
+    }
+
+
 def _fetch_bid_page(
     api_key: str,
     item_type: str,
@@ -333,7 +428,26 @@ def search_bid_notices(
     latest_only: bool = True,
     page_no: int = 1,
     num_of_rows: int = 100,
+    search_id: str | None = None,
 ) -> dict[str, Any]:
+    search_started_at = time.perf_counter()
+    if search_id:
+        cached_by_id = _get_cached_filtered_search(search_id=search_id)
+        if cached_by_id is not None:
+            response = _page_from_cached_search(
+                cached_by_id,
+                page_no=page_no,
+                num_of_rows=num_of_rows,
+            )
+            logger.info(
+                "bid_search timing total=%.3fs source=search_id page=%d rows=%d filtered=%d",
+                time.perf_counter() - search_started_at,
+                page_no,
+                num_of_rows,
+                len(cached_by_id.items),
+            )
+            return response
+
     api_key = settings.nara_api_key or os.getenv("PUBLIC_DATA_API_KEY", "")
     if not api_key:
         raise ValueError("NARA_API_KEY 또는 PUBLIC_DATA_API_KEY를 backend/.env에 설정하세요.")
@@ -362,7 +476,7 @@ def search_bid_notices(
     fetched_pages: list[dict[str, Any]] = []
 
     date_windows = _date_windows(start_date, end_date)
-    cache_key = (
+    raw_cache_key = (
         settings.nara_api_base_url.rstrip("/"),
         tuple(sorted(operation_items.items())),
         tuple(date_windows),
@@ -371,7 +485,37 @@ def search_bid_notices(
         api_rows,
         max_scan_pages,
     )
-    cached_search = _get_cached_raw_search(cache_key)
+    filtered_cache_key = (
+        raw_cache_key,
+        _text(notice_type),
+        tuple(sorted(selected_type_set)),
+        min_estimated_price,
+        max_estimated_price,
+        bool(exclude_closed),
+        bool(latest_only),
+    )
+    # 마감시각은 계속 변하므로 새 검색에서는 마감제외 결과 캐시를 재사용하지 않는다.
+    # search_id로 이동하는 페이지는 동일 검색 스냅샷을 유지한다.
+    cached_filtered = None if exclude_closed else _get_cached_filtered_search(cache_key=filtered_cache_key)
+    if cached_filtered is not None:
+        response = _page_from_cached_search(
+            cached_filtered,
+            page_no=page_no,
+            num_of_rows=num_of_rows,
+        )
+        logger.info(
+            "bid_search timing total=%.3fs source=filtered_cache page=%d rows=%d filtered=%d",
+            time.perf_counter() - search_started_at,
+            page_no,
+            num_of_rows,
+            len(cached_filtered.items),
+        )
+        return response
+
+    raw_started_at = time.perf_counter()
+    cached_search = _get_cached_raw_search(raw_cache_key)
+    raw_cache_hit = cached_search is not None
+    api_request_count = 0
     if cached_search is not None:
         fetched_pages, api_total_count = cached_search
     else:
@@ -401,43 +545,49 @@ def search_bid_notices(
                 )
                 for item_type, operation, api_page, window_start, window_end in first_page_jobs
             }
-            remaining_jobs: list[tuple[str, str, int, date | None, date | None]] = []
-            for future in as_completed(future_map):
-                item_type, operation, api_page, window_start, window_end = future_map[future]
-                try:
-                    page = future.result()
-                    fetched_pages.append(page)
-                    total_count = int(page.get("total_count") or 0)
-                    api_total_count += total_count
-                    total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
-                    for next_page in range(2, min(total_pages, max_scan_pages) + 1):
-                        remaining_jobs.append((item_type, operation, next_page, window_start, window_end))
-                except Exception as exc:
-                    range_label = f"{window_start or '-'}~{window_end or '-'}"
-                    errors.append(f"{item_type} {range_label}: {exc}")
-
-            future_map = {
-                executor.submit(
-                    _fetch_bid_page, api_key, item_type, operation, api_page, api_rows,
-                    window_start, window_end, keyword, demand_org_name, client,
-                ): (
-                    item_type,
-                    api_page,
-                    window_start,
-                    window_end,
-                )
-                for item_type, operation, api_page, window_start, window_end in remaining_jobs
-            }
-            for future in as_completed(future_map):
-                item_type, api_page, window_start, window_end = future_map[future]
-                try:
-                    fetched_pages.append(future.result())
-                except Exception as exc:
-                    range_label = f"{window_start or '-'}~{window_end or '-'}"
-                    errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
+            api_request_count = len(future_map)
+            while future_map:
+                completed, _ = wait(future_map, return_when=FIRST_COMPLETED)
+                for future in completed:
+                    item_type, operation, api_page, window_start, window_end = future_map.pop(future)
+                    try:
+                        page = future.result()
+                        fetched_pages.append(page)
+                        if api_page == 1:
+                            total_count = int(page.get("total_count") or 0)
+                            api_total_count += total_count
+                            total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
+                            for next_page in range(2, min(total_pages, max_scan_pages) + 1):
+                                next_future = executor.submit(
+                                    _fetch_bid_page,
+                                    api_key,
+                                    item_type,
+                                    operation,
+                                    next_page,
+                                    api_rows,
+                                    window_start,
+                                    window_end,
+                                    keyword,
+                                    demand_org_name,
+                                    client,
+                                )
+                                future_map[next_future] = (
+                                    item_type,
+                                    operation,
+                                    next_page,
+                                    window_start,
+                                    window_end,
+                                )
+                                api_request_count += 1
+                    except Exception as exc:
+                        range_label = f"{window_start or '-'}~{window_end or '-'}"
+                        page_label = "" if api_page == 1 else f" {api_page}페이지"
+                        errors.append(f"{item_type} {range_label}{page_label}: {exc}")
         if not errors:
-            _set_cached_raw_search(cache_key, fetched_pages, api_total_count)
+            _set_cached_raw_search(raw_cache_key, fetched_pages, api_total_count)
 
+    raw_elapsed = time.perf_counter() - raw_started_at
+    filter_started_at = time.perf_counter()
     all_matches = _collect_matching_notices(
         fetched_pages,
         keyword,
@@ -449,7 +599,10 @@ def search_bid_notices(
         exclude_closed,
         latest_only,
     )
+    filter_elapsed = time.perf_counter() - filter_started_at
+    sort_started_at = time.perf_counter()
     all_matches.sort(key=_sort_notice_key, reverse=True)
+    sort_elapsed = time.perf_counter() - sort_started_at
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
     notices = all_matches[start:end]
@@ -459,7 +612,16 @@ def search_bid_notices(
             f"조회된 원본 {len(fetched_pages)}페이지 안에서 조건과 일치하는 공고가 없습니다. 검색 기간을 줄이거나 NARA_API_MAX_SCAN_PAGES 값을 늘려보세요."
         )
 
-    return {
+    filtered_cache_entry = None
+    if not errors:
+        filtered_cache_entry = _set_cached_filtered_search(
+            filtered_cache_key,
+            all_matches,
+            api_total_count,
+        )
+
+    response = {
+        "search_id": filtered_cache_entry.search_id if filtered_cache_entry else None,
         "page_no": page_no,
         "num_of_rows": num_of_rows,
         "api_total_count": api_total_count,
@@ -467,3 +629,18 @@ def search_bid_notices(
         "items": notices,
         "errors": errors,
     }
+    logger.info(
+        "bid_search timing total=%.3fs source=%s api=%.3fs filter=%.3fs sort=%.3fs "
+        "requests=%d pages=%d raw_items=%d filtered=%d errors=%d",
+        time.perf_counter() - search_started_at,
+        "raw_cache" if raw_cache_hit else "nara_api",
+        raw_elapsed,
+        filter_elapsed,
+        sort_elapsed,
+        api_request_count,
+        len(fetched_pages),
+        sum(len(page.get("items") or []) for page in fetched_pages),
+        len(all_matches),
+        len(errors),
+    )
+    return response

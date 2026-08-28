@@ -154,15 +154,6 @@ def _notice_number(item: dict) -> str:
     return f"{number}-{order}" if number and order else number
 
 
-def _notice_type_label(item: dict) -> str:
-    status = _safe(item.get("notice_status"))
-    if "변경" in status or "정정" in status:
-        return "정정공고"
-    if "재공고" in status:
-        return "재공고"
-    return "등록공고" if status else "-"
-
-
 def _raw_value(item: dict, *keys: str) -> str:
     raw = item.get("raw") or {}
     for key in keys:
@@ -316,7 +307,7 @@ except ValueError as exc:
     price_input_error = str(exc)
 
 
-def run_bid_search(target_page_no: int) -> None:
+def run_bid_search(target_page_no: int, *, reuse_search: bool = False) -> None:
     if price_input_error:
         st.error(price_input_error)
         return
@@ -353,6 +344,10 @@ def run_bid_search(target_page_no: int) -> None:
             "page_no": int(target_page_no),
             "num_of_rows": int(num_of_rows),
         }
+        if reuse_search:
+            previous_result = st.session_state.get("bid_search_result") or {}
+            if previous_result.get("search_id"):
+                request_params["search_id"] = previous_result["search_id"]
         clean_params = {key: value for key, value in request_params.items() if value not in (None, "")}
         request_headers = api._headers()
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -414,7 +409,7 @@ end_index = min(current_page * page_size, filtered_count)
 
 pager_cols = st.columns([1, 2, 1])
 if pager_cols[0].button("← 이전 페이지", disabled=current_page <= 1, use_container_width=True, key="bid_search_prev_page"):
-    run_bid_search(current_page - 1)
+    run_bid_search(current_page - 1, reuse_search=True)
     st.rerun()
 pager_cols[1].markdown(
                 f"<div style='text-align:center;padding-top:0.45rem;color:#68736d'>"
@@ -423,7 +418,7 @@ pager_cols[1].markdown(
     unsafe_allow_html=True,
 )
 if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_pages, use_container_width=True, key="bid_search_next_page"):
-    run_bid_search(current_page + 1)
+    run_bid_search(current_page + 1, reuse_search=True)
     st.rerun()
 
 rows = []
@@ -433,7 +428,6 @@ for row_offset, item in enumerate(items):
             "No": start_index + row_offset,
             "업무구분": item.get("business_type"),
             "구분": item.get("notice_status"),
-            "공고유형": _notice_type_label(item),
             "입찰공고번호": _notice_number(item),
             "공고명": _safe(item.get("notice_name")) or "-",
             "수요기관": item.get("demand_org_name"),
@@ -462,7 +456,6 @@ column_widths = {
     "No": 58,
     "업무구분": 92,
     "구분": 92,
-    "공고유형": 100,
     "입찰공고번호": 178,
     "공고명": 310,
     "수요기관": 165,
@@ -511,6 +504,14 @@ grid_response = AgGrid(
     gridOptions=grid_options,
     theme="streamlit",
     height=min(620, 48 + (len(rows) * 38)),
+    custom_css={
+        ".ag-tooltip": {
+            "white-space": "pre-line !important",
+            "max-width": "460px !important",
+            "line-height": "1.55 !important",
+            "padding": "10px 12px !important",
+        }
+    },
     allow_unsafe_jscode=True,
     update_mode=GridUpdateMode.SELECTION_CHANGED,
     key="bid_search_result_table",
