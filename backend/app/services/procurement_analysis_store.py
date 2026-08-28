@@ -93,6 +93,25 @@ def _question_top_k(question: str) -> int | None:
     return None
 
 
+def _filter_ranked_supplier_business(
+    items: list[dict[str, Any]],
+    rankings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    ranked_keys = {str(item.get("key")) for item in rankings if item.get("key")}
+    ranked_names = {str(item.get("name")) for item in rankings if item.get("name")}
+    if not ranked_keys and not ranked_names:
+        return items
+    return [
+        item
+        for item in items
+        if (
+            item.get("supplier_key") is not None
+            and str(item.get("supplier_key")) in ranked_keys
+        )
+        or str(item.get("supplier_name")) in ranked_names
+    ]
+
+
 def _display_answer(answer: Any) -> str:
     text = str(answer or "")
     text = re.sub(
@@ -221,15 +240,10 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     if display_top_k is not None:
         rankings = rankings[:display_top_k]
         similar = similar[:display_top_k]
-        ranked_supplier_names = {
-            str(item.get("name")) for item in rankings if item.get("name")
-        }
-        if ranked_supplier_names:
-            metrics["other_agency_business"] = [
-                item
-                for item in (metrics.get("other_agency_business") or [])
-                if str(item.get("supplier_name")) in ranked_supplier_names
-            ]
+        metrics["other_agency_business"] = _filter_ranked_supplier_business(
+            metrics.get("other_agency_business") or [],
+            rankings,
+        )
         limited_type_results: dict[str, dict[str, Any]] = {}
         for business_type, section in business_type_results.items():
             section = dict(section or {})
@@ -237,17 +251,10 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             section["rankings"] = section_rankings
             section["similar_bids"] = (section.get("similar_bids") or [])[:display_top_k]
             section_metrics = dict(section.get("metrics") or {})
-            section_supplier_names = {
-                str(item.get("name"))
-                for item in section_rankings
-                if item.get("name")
-            }
-            if section_supplier_names:
-                section_metrics["other_agency_business"] = [
-                    item
-                    for item in (section_metrics.get("other_agency_business") or [])
-                    if str(item.get("supplier_name")) in section_supplier_names
-                ]
+            section_metrics["other_agency_business"] = _filter_ranked_supplier_business(
+                section_metrics.get("other_agency_business") or [],
+                section_rankings,
+            )
             section["metrics"] = section_metrics
             limited_type_results[business_type] = section
         business_type_results = limited_type_results

@@ -270,14 +270,19 @@ def _render_similar_and_rankings(
     if display_top_k is not None:
         rankings = rankings[:display_top_k]
         similar = similar[:display_top_k]
-        ranked_supplier_names = {
-            str(item.get("name")) for item in rankings if item.get("name")
+        ranked_supplier_keys = {
+            str(item.get("key")) for item in rankings if item.get("key")
         }
-        if ranked_supplier_names:
+        ranked_supplier_names = {str(item.get("name")) for item in rankings if item.get("name")}
+        if ranked_supplier_keys or ranked_supplier_names:
             other_agency_business = [
                 item
                 for item in (other_agency_business or [])
-                if str(item.get("supplier_name")) in ranked_supplier_names
+                if (
+                    item.get("supplier_key") is not None
+                    and str(item.get("supplier_key")) in ranked_supplier_keys
+                )
+                or str(item.get("supplier_name")) in ranked_supplier_names
             ]
     heading, rows = _ranking_rows(question_type, rankings)
     st.markdown(f"#### {heading}")
@@ -286,22 +291,25 @@ def _render_similar_and_rankings(
     else:
         st.info("해당 조건의 업체 순위가 없습니다.")
 
-    if other_agency_business:
+    if question_type == "agency_relationship":
         st.markdown("#### 반복 수주업체의 다른 공공기관 수행사업")
-        st.dataframe(
-            [
-                {
-                    "업체": item.get("supplier_name"),
-                    "기관 역할": item.get("institution_role") or "미분류",
-                    "다른 공공기관": item.get("agency_name"),
-                    "수행 건수": item.get("contract_count"),
-                    "수행 사업명": " · ".join(str(title) for title in (item.get("contract_titles") or []) if title) or "-",
-                }
-                for item in other_agency_business
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
+        if other_agency_business:
+            st.dataframe(
+                [
+                    {
+                        "업체": item.get("supplier_name"),
+                        "기관 역할": item.get("institution_role") or "미분류",
+                        "다른 공공기관": item.get("agency_name"),
+                        "수행 건수": item.get("contract_count"),
+                        "수행 사업명": " · ".join(str(title) for title in (item.get("contract_titles") or []) if title) or "-",
+                    }
+                    for item in other_agency_business
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("선택한 반복 수주업체의 다른 공공기관 수행사업이 확인되지 않았습니다.")
 
     st.markdown("#### 입력 질문과 유사한 사업")
     st.caption(f"아래 사업은 입력한 질문 전체를 검색 기준으로 찾았습니다: “{question}”")

@@ -446,6 +446,63 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertNotIn("ORDER BY bid.notice_date", "\n".join(graph.queries))
         self.assertNotIn("ORDER BY contract.contract_date", "\n".join(graph.queries))
 
+    def test_other_agency_query_inherits_it_classification_from_related_bid(self) -> None:
+        class FakeGraph:
+            def __init__(self) -> None:
+                self.queries: list[str] = []
+
+            def run(self, query, parameters=None):
+                self.queries.append(query)
+                if "UNWIND $supplier_keys" in query:
+                    return []
+                return [
+                    {
+                        "agency_key": "B550928",
+                        "agency_name": "국민건강보험공단",
+                        "total_bid_count": 2,
+                        "bid_key": "BID-1",
+                        "bid_title": "IT 사업",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["SW개발"],
+                        "notice_date": "2025-01-01",
+                        "categories": [],
+                        "suppliers": [{"key": "S-1", "name": "주식회사 인터루바인"}],
+                    },
+                    {
+                        "agency_key": "B550928",
+                        "agency_name": "국민건강보험공단",
+                        "total_bid_count": 2,
+                        "bid_key": "BID-2",
+                        "bid_title": "IT 사업 2",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["SW개발"],
+                        "notice_date": "2025-02-01",
+                        "categories": [],
+                        "suppliers": [{"key": "S-1", "name": "주식회사 인터루바인"}],
+                    },
+                ]
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service._agency_relationship(
+            ResultBuilder(),
+            ProcurementAnalysisRequest(
+                question="반복 수주업체와 다른 기관 사업을 보여줘",
+                agency_name="국민건강보험공단",
+                it_only=True,
+                generate_summary=False,
+                use_gds=False,
+            ),
+            "국민건강보험공단",
+        )
+
+        other_query = next(query for query in graph.queries if "UNWIND $supplier_keys" in query)
+        self.assertIn("MATCH (related_bid:BidNotice)-[:RESULTED_IN]->(contract)", other_query)
+        self.assertIn("coalesce(related_bid.is_it, false)", other_query)
+        self.assertIn("related_bid.business_type IN $business_types", other_query)
+
     def test_supplier_expansion_counts_duplicate_it_domains_as_one_contract(self) -> None:
         class FakeGraph:
             def run(self, query, parameters=None):

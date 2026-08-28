@@ -559,9 +559,29 @@ class ProcurementQuestionAnalysisService:
                 MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
                 MATCH (other:Agency)-[agency_role:SIGNED|DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
-                  AND contract.business_type IN $business_types
-                  AND (NOT $it_only OR coalesce(contract.is_it, false))
-                  AND (size($it_categories) = 0 OR any(it IN coalesce(contract.it_categories, []) WHERE it IN $it_categories))
+                  AND (
+                      contract.business_type IN $business_types
+                      OR EXISTS {
+                          MATCH (related_bid:BidNotice)-[:RESULTED_IN]->(contract)
+                          WHERE related_bid.business_type IN $business_types
+                      }
+                  )
+                  AND (
+                      NOT $it_only
+                      OR coalesce(contract.is_it, false)
+                      OR EXISTS {
+                          MATCH (related_bid:BidNotice)-[:RESULTED_IN]->(contract)
+                          WHERE coalesce(related_bid.is_it, false)
+                      }
+                  )
+                  AND (
+                      size($it_categories) = 0
+                      OR any(it IN coalesce(contract.it_categories, []) WHERE it IN $it_categories)
+                      OR EXISTS {
+                          MATCH (related_bid:BidNotice)-[:RESULTED_IN]->(contract)
+                          WHERE any(it IN coalesce(related_bid.it_categories, []) WHERE it IN $it_categories)
+                      }
+                  )
                   AND contract.contract_date IS NOT NULL
                   AND left(toString(contract.contract_date), 10) >= $start_date
                   AND left(toString(contract.contract_date), 10) <= $end_date
