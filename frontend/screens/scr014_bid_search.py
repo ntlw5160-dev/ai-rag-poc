@@ -433,15 +433,15 @@ for row_offset, item in enumerate(items):
             "No": start_index + row_offset,
             "업무구분": item.get("business_type"),
             "구분": item.get("notice_status"),
+            "공고유형": _notice_type_label(item),
             "입찰공고번호": _notice_number(item),
-            "공고명": item.get("notice_name"),
+            "공고명": _safe(item.get("notice_name")) or "-",
             "수요기관": item.get("demand_org_name"),
             "게시일시": item.get("notice_date"),
             "마감일시": item.get("bid_close_datetime"),
-            "공고유형": _notice_type_label(item),
             "추정가격": _amount(item.get("estimated_price")),
             "_notice_id": item.get("notice_id"),
-            "_detail_url": item.get("detail_url") or item.get("original_url"),
+            "_detail_url": _safe(item.get("detail_url") or item.get("original_url")),
             "_summary": _notice_summary(item),
         }
     )
@@ -462,12 +462,12 @@ column_widths = {
     "No": 58,
     "업무구분": 92,
     "구분": 92,
+    "공고유형": 100,
     "입찰공고번호": 178,
     "공고명": 310,
     "수요기관": 165,
     "게시일시": 165,
     "마감일시": 165,
-    "공고유형": 100,
     "추정가격": 130,
 }
 for column_name, width in column_widths.items():
@@ -475,30 +475,9 @@ for column_name, width in column_widths.items():
 for hidden_column in ("_notice_id", "_detail_url", "_summary"):
     grid_builder.configure_column(hidden_column, hide=True)
 
-notice_link_renderer = JsCode(
-    """
-    function(params) {
-      if (!params.value) return '';
-      const escapeHtml = function(value) {
-        return String(value)
-          .replaceAll('&', '&amp;')
-          .replaceAll('<', '&lt;')
-          .replaceAll('>', '&gt;')
-          .replaceAll('"', '&quot;')
-          .replaceAll("'", '&#039;');
-      };
-      const title = escapeHtml(params.value);
-      const url = escapeHtml((params.data && params.data._detail_url) || '');
-      if (!url) return title;
-      return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" ' +
-        'style="color:#2563eb;text-decoration:none" ' +
-        'onclick="event.stopPropagation()">' + title + '</a>';
-    }
-    """
-)
 grid_builder.configure_column(
     "공고명",
-    cellRenderer=notice_link_renderer,
+    cellStyle={"color": "#2563eb", "cursor": "pointer"},
     tooltipField="_summary",
 )
 grid_builder.configure_column(
@@ -513,7 +492,19 @@ grid_builder.configure_selection(
 grid_options = grid_builder.build()
 grid_options["tooltipShowDelay"] = 100
 grid_options["tooltipHideDelay"] = 10000
-grid_options["enableBrowserTooltips"] = True
+grid_options["enableBrowserTooltips"] = False
+grid_options["suppressRowClickSelection"] = True
+grid_options["onCellClicked"] = JsCode(
+    """
+    function(event) {
+      if (!event.colDef || event.colDef.field !== '공고명') return;
+      const url = event.data && event.data._detail_url;
+      if (typeof url === 'string' && url.trim()) {
+        window.open(url.trim(), '_blank', 'noopener,noreferrer');
+      }
+    }
+    """
+)
 
 grid_response = AgGrid(
     result_frame,
