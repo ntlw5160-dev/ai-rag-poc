@@ -12,13 +12,14 @@ from app.procurement_analysis_schemas import ProcurementAnalysisResponse
 
 
 METRIC_LABELS = {
-    "bid_count": "전체 공고 수",
+    "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 분석 공고 수",
+    "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
-    "supplier_count": "업체 수",
+    "supplier_count": "참여업체 수",
+    "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
     "supplier_key": "업체명",
     "supplier_name": "업체명",
@@ -32,14 +33,15 @@ INTERNAL_TERM_LABELS = {
     "supplier_key": "업체명",
     "supplier_name": "업체명",
     "contract_count": "계약 수",
-    "bid_count": "전체 공고 수",
+    "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
-    "it_bid_count": "IT 분석 공고 수",
+    "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "winner_count": "수주업체 수",
-    "supplier_count": "업체 수",
+    "supplier_count": "참여업체 수",
+    "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
     "incumbent_supplier_count": "기존 사업자 수",
     "primary_scope": "질문 대상 범위",
@@ -272,6 +274,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             [METRIC_LABELS.get(key, "분석 지표"), value]
             for key, value in metrics.items()
             if isinstance(value, (str, int, float, bool))
+            and not (key == "it_bid_count" and "bid_count" in metrics)
         ],
     )
     def project_titles(item: dict[str, Any]) -> str:

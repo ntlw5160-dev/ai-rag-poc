@@ -315,7 +315,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(response.rankings, [])
         self.assertEqual(graph.parameters["row_limit"], 10_000)
 
-    def test_it_only_analysis_keeps_total_and_it_counts_separate(self) -> None:
+    def test_it_only_analysis_uses_one_filtered_bid_count(self) -> None:
         class FakeGraph:
             call_count = 0
 
@@ -326,7 +326,9 @@ class ProcurementAnalysisTests(unittest.TestCase):
                         {
                             "agency_key": "B550928",
                             "agency_name": "국민건강보험공단",
-                            "total_bid_count": 10,
+                            "analyzed_bid_total": 2,
+                            "analyzed_contract_count": 1,
+                            "participant_supplier_count": 3,
                             "bid_key": "IT-1",
                             "bid_title": "AI 시스템 구축",
                             "business_type": "용역",
@@ -339,7 +341,9 @@ class ProcurementAnalysisTests(unittest.TestCase):
                         {
                             "agency_key": "B550928",
                             "agency_name": "국민건강보험공단",
-                            "total_bid_count": 10,
+                            "analyzed_bid_total": 2,
+                            "analyzed_contract_count": 1,
+                            "participant_supplier_count": 3,
                             "bid_key": "IT-2",
                             "bid_title": "클라우드 운영",
                             "business_type": "용역",
@@ -365,8 +369,10 @@ class ProcurementAnalysisTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(response.metrics["bid_count"], 10)
-        self.assertEqual(response.metrics["it_bid_count"], 2)
+        self.assertEqual(response.metrics["bid_count"], 2)
+        self.assertEqual(response.metrics["contract_count"], 1)
+        self.assertEqual(response.metrics["participant_supplier_count"], 3)
+        self.assertNotIn("it_bid_count", response.metrics)
 
     def test_searches_similar_businesses_separately_by_business_type(self) -> None:
         class FakeGraph:
