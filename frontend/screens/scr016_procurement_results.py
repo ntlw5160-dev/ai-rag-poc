@@ -368,6 +368,99 @@ def _render_similar_and_rankings(
         st.info("유사 사업 검색 결과가 없습니다.")
 
 
+@st.fragment
+def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
+    """Render graph controls without rerunning and resetting the parent tabs."""
+    nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
+    graph_types = ["전체"] + [
+        name
+        for name in ("용역", "물품", "공사")
+        if name in ((result.get("filters") or {}).get("business_types") or [])
+    ]
+    graph_type = st.selectbox("업무구분", graph_types, key=f"graph_type_{analysis_run_id}")
+    type_nodes, type_edges = filter_relationship_graph(
+        nodes,
+        edges,
+        business_type=None if graph_type == "전체" else graph_type,
+    )
+    connected_ids = {
+        str(edge.get(endpoint))
+        for edge in type_edges
+        for endpoint in ("source", "target")
+    }
+    supplier_nodes = sorted(
+        (
+            node
+            for node in type_nodes
+            if node.get("label") == "Supplier" and str(node.get("id")) in connected_ids
+        ),
+        key=lambda node: str(node.get("name") or ""),
+    )
+    supplier_by_id = {
+        str(node.get("id")): node
+        for node in supplier_nodes
+        if node.get("id") is not None
+    }
+    supplier_search = st.text_input(
+        "업체 검색",
+        placeholder="업체명 일부를 입력하세요. 예: 인지테크",
+        key=f"graph_supplier_search_{analysis_run_id}_{graph_type}",
+    ).strip()
+    normalized_supplier_search = supplier_search.replace(" ", "").lower()
+    filtered_supplier_ids = [
+        supplier_id
+        for supplier_id, supplier in supplier_by_id.items()
+        if not normalized_supplier_search
+        or normalized_supplier_search
+        in str(supplier.get("name") or supplier_id).replace(" ", "").lower()
+    ]
+    supplier_options: list[str | None] = [None, *filtered_supplier_ids]
+
+    def _supplier_option_label(supplier_id: str | None) -> str:
+        if supplier_id is None:
+            if supplier_search and not filtered_supplier_ids:
+                return "검색 결과 없음"
+            if supplier_search:
+                return f"검색 결과 전체 ({len(filtered_supplier_ids)}개)"
+            return f"전체 관련업체 ({len(supplier_by_id)}개)"
+        supplier = supplier_by_id[supplier_id]
+        return str(supplier.get("name") or supplier_id)
+
+    supplier_select_key = f"graph_supplier_{analysis_run_id}_{graph_type}"
+    if st.session_state.get(supplier_select_key) not in supplier_options:
+        st.session_state[supplier_select_key] = None
+    selected_supplier_id = st.selectbox(
+        "업체 선택",
+        supplier_options,
+        format_func=_supplier_option_label,
+        key=supplier_select_key,
+        help="전체 관련 업체 중 검색 결과에 해당하는 업체를 선택합니다.",
+    )
+    if supplier_search:
+        st.caption(f"업체 검색 결과 {len(filtered_supplier_ids)}개 · 전체 관련업체 {len(supplier_by_id)}개")
+    else:
+        st.caption(f"관련 업체 {len(supplier_by_id)}개를 모두 제공합니다. 검색 후 원하는 업체를 선택하세요.")
+    display_nodes, display_edges = filter_relationship_graph(
+        nodes,
+        edges,
+        business_type=None if graph_type == "전체" else graph_type,
+        supplier_id=selected_supplier_id,
+    )
+    st.caption(
+        f"선택 범위 노드 {len(display_nodes)}개 · 관계 {len(display_edges)}개 · 업체를 선택하면 해당 업체의 관련 사업을 모두 표시합니다."
+    )
+    components.html(
+        relationship_graph_html(
+            display_nodes,
+            display_edges,
+            priority_node_ids={selected_supplier_id} if selected_supplier_id else set(),
+            max_bid_nodes=max(18, len(display_nodes)) if selected_supplier_id else 18,
+        ),
+        height=810,
+        scrolling=False,
+    )
+
+
 init_session()
 require_login()
 
@@ -580,94 +673,7 @@ with evidence_tab:
         st.info("저장된 근거 데이터가 없습니다.")
 
 with graph_tab:
-    nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
-    graph_types = ["전체"] + [
-        name
-        for name in ("용역", "물품", "공사")
-        if name in ((result.get("filters") or {}).get("business_types") or [])
-    ]
-    graph_type = st.selectbox("업무구분", graph_types, key=f"graph_type_{analysis_run_id}")
-    type_nodes, type_edges = filter_relationship_graph(
-        nodes,
-        edges,
-        business_type=None if graph_type == "전체" else graph_type,
-    )
-    connected_ids = {
-        str(edge.get(endpoint))
-        for edge in type_edges
-        for endpoint in ("source", "target")
-    }
-    supplier_nodes = sorted(
-        (
-            node
-            for node in type_nodes
-            if node.get("label") == "Supplier" and str(node.get("id")) in connected_ids
-        ),
-        key=lambda node: str(node.get("name") or ""),
-    )
-    supplier_by_id = {
-        str(node.get("id")): node
-        for node in supplier_nodes
-        if node.get("id") is not None
-    }
-    supplier_search = st.text_input(
-        "업체 검색",
-        placeholder="업체명 일부를 입력하세요. 예: 인지테크",
-        key=f"graph_supplier_search_{analysis_run_id}_{graph_type}",
-    ).strip()
-    normalized_supplier_search = supplier_search.replace(" ", "").lower()
-    filtered_supplier_ids = [
-        supplier_id
-        for supplier_id, supplier in supplier_by_id.items()
-        if not normalized_supplier_search
-        or normalized_supplier_search
-        in str(supplier.get("name") or supplier_id).replace(" ", "").lower()
-    ]
-    supplier_options: list[str | None] = [None, *filtered_supplier_ids]
-
-    def _supplier_option_label(supplier_id: str | None) -> str:
-        if supplier_id is None:
-            if supplier_search and not filtered_supplier_ids:
-                return "검색 결과 없음"
-            if supplier_search:
-                return f"검색 결과 전체 ({len(filtered_supplier_ids)}개)"
-            return f"전체 관련업체 ({len(supplier_by_id)}개)"
-        supplier = supplier_by_id[supplier_id]
-        return str(supplier.get("name") or supplier_id)
-
-    supplier_select_key = f"graph_supplier_{analysis_run_id}_{graph_type}"
-    if st.session_state.get(supplier_select_key) not in supplier_options:
-        st.session_state[supplier_select_key] = None
-    selected_supplier_id = st.selectbox(
-        "업체 선택",
-        supplier_options,
-        format_func=_supplier_option_label,
-        key=supplier_select_key,
-        help="전체 관련 업체 중 검색 결과에 해당하는 업체를 선택합니다.",
-    )
-    if supplier_search:
-        st.caption(f"업체 검색 결과 {len(filtered_supplier_ids)}개 · 전체 관련업체 {len(supplier_by_id)}개")
-    else:
-        st.caption(f"관련 업체 {len(supplier_by_id)}개를 모두 제공합니다. 검색 후 원하는 업체를 선택하세요.")
-    display_nodes, display_edges = filter_relationship_graph(
-        nodes,
-        edges,
-        business_type=None if graph_type == "전체" else graph_type,
-        supplier_id=selected_supplier_id,
-    )
-    st.caption(
-        f"선택 범위 노드 {len(display_nodes)}개 · 관계 {len(display_edges)}개 · 업체를 선택하면 해당 업체의 관련 사업을 모두 표시합니다."
-    )
-    components.html(
-        relationship_graph_html(
-            display_nodes,
-            display_edges,
-            priority_node_ids={selected_supplier_id} if selected_supplier_id else set(),
-            max_bid_nodes=max(18, len(display_nodes)) if selected_supplier_id else 18,
-        ),
-        height=810,
-        scrolling=False,
-    )
+    _render_relationship_graph(result, analysis_run_id)
 
 with ranking_tab:
     rankings = result.get("rankings") or []
