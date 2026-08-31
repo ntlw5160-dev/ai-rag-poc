@@ -39,6 +39,66 @@ def test_result_specs_do_not_expand_notice_search_into_company_modes():
     assert specs == [("notice", None, service.RESULT_OPERATION_BY_TYPE, None)]
 
 
+def test_result_specs_company_search_only_uses_prospective_winner():
+    specs = service._result_search_specs(
+        notice_name=None,
+        bid_notice_no=None,
+        company_name="대륜",
+        legacy_keyword=None,
+    )
+
+    assert specs == [
+        ("winner", "sucsfbidEntrpsNm", service.SUCCESS_BID_OPERATION_BY_TYPE, "대륜")
+    ]
+
+    combined_specs = service._result_search_specs(
+        notice_name=None,
+        bid_notice_no="R26BK01644175-000",
+        company_name="대륜",
+        legacy_keyword=None,
+    )
+    assert combined_specs == [
+        ("notice-number", None, service.RESULT_OPERATION_BY_TYPE, None)
+    ]
+
+
+def test_company_search_issues_one_winner_request_per_type_and_window(monkeypatch):
+    service._filtered_result_cache.clear()
+    service._filtered_result_id_index.clear()
+    monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
+    monkeypatch.setattr(service.settings, "nara_api_page_size", 100)
+    monkeypatch.setattr(service.settings, "nara_api_max_scan_pages", 1)
+    monkeypatch.setattr(service.settings, "nara_api_parallel_workers", 2)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 0)
+
+    calls = []
+
+    def fake_fetch(*args, **_kwargs):
+        calls.append({"operation": args[2], "search_value": args[9], "search_field": args[10]})
+        return {
+            "item_type": args[1],
+            "search_field": args[10],
+            "page_no": args[3],
+            "total_count": 1,
+            "items": [_raw_result("R26BK00000021", company_name="대륜")],
+        }
+
+    monkeypatch.setattr(service, "_fetch_result_page", fake_fetch)
+
+    result = service.search_bid_results(
+        company_name="대륜",
+        business_types=["일반용역"],
+        start_date=date(2026, 8, 1),
+        end_date=date(2026, 8, 28),
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["operation"] == service.SUCCESS_BID_OPERATION_BY_TYPE["일반용역"]
+    assert calls[0]["search_field"] == "sucsfbidEntrpsNm"
+    assert calls[0]["search_value"] == "대륜"
+    assert result["filtered_count"] == 1
+
+
 def test_collect_results_applies_separate_filters_and_service_type():
     pages = [
         {
@@ -149,6 +209,55 @@ def test_result_api_params_forward_price_and_detail_identity():
     assert detail_params["bidNtceOrd"] == "001"
     assert detail_params["rbidNo"] == "003"
     assert detail_params["bidClsfcNo"] == "2"
+
+
+def test_result_api_params_optimize_notice_number_and_forward_demand_org():
+    number_params = service._base_params(
+        "key",
+        date(2026, 5, 31),
+        date(2026, 8, 31),
+        1,
+        100,
+        bid_notice_no="R26BK01644175-000",
+    )
+    demand_params = service._base_params(
+        "key",
+        date(2026, 8, 1),
+        date(2026, 8, 31),
+        1,
+        100,
+        demand_org_name="한국인터넷진흥원",
+    )
+
+    assert number_params["inqryDiv"] == "3"
+    assert number_params["bidNtceNo"] == "R26BK01644175"
+    assert "inqryBgnDt" not in number_params
+    assert "inqryEndDt" not in number_params
+    assert service._date_windows_for_search(
+        "notice-number", date(2026, 5, 31), date(2026, 8, 31)
+    ) == [(None, None)]
+    assert demand_params["inqryDiv"] == "1"
+    assert demand_params["dminsttNm"] == "한국인터넷진흥원"
+    assert demand_params["inqryBgnDt"] == "202608010000"
+    assert demand_params["inqryEndDt"] == "202608312359"
+
+
+def test_company_and_demand_filters_match_only_displayed_columns():
+    result = service.normalize_bid_result(
+        {
+            "bidNtceNo": "R26BK00000999",
+            "bidNtceNm": "대륜 참가 AI 사업",
+            "dminsttNm": "한국인터넷진흥원",
+            "prcbdrNm": "실제 낙찰예정자",
+            "opengEntrpsNm": "대륜 참가업체",
+        },
+        "일반용역",
+    )
+
+    assert service._matches_result_filters(result, company_name="실제 낙찰")
+    assert not service._matches_result_filters(result, company_name="대륜")
+    assert service._matches_result_filters(result, demand_org_name="인터넷진흥")
+    assert not service._matches_result_filters(result, demand_org_name="조달청")
 
 
 def test_collect_results_merges_duplicate_opening_and_award_rows():

@@ -91,7 +91,7 @@ def search_results(
     notice_name: str | None = Query(None, description="공고명"),
     bid_notice_no: str | None = Query(None, description="입찰공고번호"),
     demand_org_name: str | None = Query(None, description="수요기관명"),
-    company_name: str | None = Query(None, description="낙찰/참여업체명"),
+    company_name: str | None = Query(None, description="낙찰예정자명"),
     start_date: date | None = Query(None, description="개찰/낙찰 조회 시작일"),
     end_date: date | None = Query(None, description="개찰/낙찰 조회 종료일"),
     business_type: str = Query("전체", description="전체/서비스/물품/공사/외자"),

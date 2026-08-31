@@ -171,10 +171,12 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
 
 
 def _date_windows_for_search(search_label: str, start_date: date | None, end_date: date | None) -> list[tuple[date | None, date | None]]:
-    # Nara result APIs can miss rows when a long date range and a keyword are
-    # combined. Split every search mode into monthly windows so company-name
-    # searches can find awards where the company name is present in winner or
-    # participant fields even when the notice title does not contain it.
+    # 공고번호는 inqryDiv=3 직접조회이므로 기간별로 같은 번호를 반복 호출할
+    # 필요가 없다. 번호 검색은 업무구분별 한 번만 요청한다.
+    if search_label == "notice-number":
+        return [(None, None)]
+    # Nara result APIs can miss rows when a long date range and a filter are
+    # combined. Split date-based searches into monthly windows.
     return _date_windows(start_date, end_date)
 
 
@@ -724,13 +726,10 @@ def _matches_result_filters(
     if _text(demand_org_name).lower() not in _text(result.get("demand_org_name")).lower():
         return False
     if _text(company_name):
-        company_searchable = " ".join(
-            [
-                _text(result.get("winner_name")),
-                _text(result.get("matched_company_name")),
-            ]
-        ).lower()
-        if _text(company_name).lower() not in company_searchable:
+        # 화면의 "업체명" 조건은 결과 표의 "낙찰예정자" 한 컬럼에만
+        # 대응한다. 참가업체/개찰업체/원문 전체 값으로 범위를 넓히지 않는다.
+        prospective_winner = _text(result.get("prospective_winner_name") or result.get("winner_name"))
+        if _text(company_name).lower() not in prospective_winner.lower():
             return False
     if business_types and _text(result.get("business_type")) not in business_types:
         return False
@@ -888,12 +887,13 @@ def _base_params(
         # 화면의 공고기간은 공고일 기준(1), 공고번호가 있으면 번호 직접조회(3)로 요청한다.
         "inqryDiv": "3" if _text(bid_notice_no) else "1",
     }
-    begin = _date_param(start_date, "0000")
-    end = _date_param(end_date, "2359")
-    if begin:
-        params["inqryBgnDt"] = begin
-    if end:
-        params["inqryEndDt"] = end
+    if not _text(bid_notice_no):
+        begin = _date_param(start_date, "0000")
+        end = _date_param(end_date, "2359")
+        if begin:
+            params["inqryBgnDt"] = begin
+        if end:
+            params["inqryEndDt"] = end
     if _text(notice_name):
         params["bidNtceNm"] = _text(notice_name)
     if _text(bid_notice_no):
@@ -947,27 +947,21 @@ def _result_search_specs(
 ) -> list[tuple[str, str | None, dict[str, str], str | None]]:
     """Build the smallest set of upstream searches for the entered fields.
 
-    A notice-only search must not fan out into every company-name API mode.  A
-    company search still uses the supported winner/participant fields because
-    the public result endpoints use different field names by operation.
+    A notice-only search must not fan out into every company-name API mode. The
+    company field maps only to the displayed prospective winner. Using a
+    single upstream winner-name field prevents the previous fan-out over
+    participant/opening-company APIs and its unfiltered fallback scans.
     """
+    # 번호가 함께 입력되면 가장 선택도가 높은 공고번호 직접조회를 먼저
+    # 사용하고 나머지 조건은 결과 컬럼에 후처리한다.
+    if _text(bid_notice_no):
+        return [("notice-number", None, RESULT_OPERATION_BY_TYPE, None)]
     if _text(company_name):
         value = _text(company_name)
-        return [
-            (label, field, operation_map, value)
-            for label, field, operation_map in [
-                ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
-                ("winner-corp", "sucsfbidCorpNm", SUCCESS_BID_OPERATION_BY_TYPE),
-                ("final-winner", "fnlSucsfEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
-                ("success-participant", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
-                ("opening-participant", "prcbdrNm", RESULT_OPERATION_BY_TYPE),
-                ("opening-company", "opengEntrpsNm", RESULT_OPERATION_BY_TYPE),
-                ("opening-company-fallback", "__raw_company__", RESULT_OPERATION_BY_TYPE),
-            ]
-        ]
+        return [("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE, value)]
     if _text(legacy_keyword):
         return [(*spec, _text(legacy_keyword)) for spec in _keyword_search_specs(legacy_keyword)]
-    label = "notice-number" if _text(bid_notice_no) else "notice" if _text(notice_name) else "all"
+    label = "notice" if _text(notice_name) else "all"
     return [(label, None, RESULT_OPERATION_BY_TYPE, None)]
 
 
@@ -1048,12 +1042,20 @@ def _collect_matching_results(
         search_field = page.get("search_field")
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
-            is_company_search = bool(_text(company_name)) or _text(search_field).lower() not in ("", "bidntcenm")
-            matched_company_name = _raw_company_name_match(
-                raw_item,
-                company_name or legacy_keyword,
-                fallback_any_value=is_company_search,
-            )
+            if _text(company_name):
+                prospective_winner = _text(result.get("prospective_winner_name") or result.get("winner_name"))
+                matched_company_name = (
+                    prospective_winner
+                    if _text(company_name).lower() in prospective_winner.lower()
+                    else ""
+                )
+            else:
+                is_company_search = _text(search_field).lower() not in ("", "bidntcenm")
+                matched_company_name = _raw_company_name_match(
+                    raw_item,
+                    legacy_keyword,
+                    fallback_any_value=is_company_search,
+                )
             if matched_company_name:
                 result["matched_company_name"] = matched_company_name
                 if not result.get("winner_name") or result.get("winner_name") == "-":
