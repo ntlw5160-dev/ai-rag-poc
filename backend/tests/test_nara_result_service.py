@@ -21,7 +21,6 @@ def _raw_result(
         "dminsttNm": demand_org,
         "ntceInsttNm": demand_org,
         "prcbdrNm": company_name,
-        "sucsfbidEntrpsNm": company_name,
         "srvceDivNm": service_division,
         "presmptPrce": price,
         "opengDt": open_date,
@@ -40,7 +39,7 @@ def test_result_specs_do_not_expand_notice_search_into_company_modes():
     assert specs == [("notice", None, service.RESULT_OPERATION_BY_TYPE, None)]
 
 
-def test_result_specs_company_search_only_uses_opening_company():
+def test_result_specs_company_search_only_uses_prospective_winner():
     specs = service._result_search_specs(
         notice_name=None,
         bid_notice_no=None,
@@ -49,7 +48,7 @@ def test_result_specs_company_search_only_uses_opening_company():
     )
 
     assert specs == [
-        ("opening-company", "prcbdrNm", service.RESULT_OPERATION_BY_TYPE, "대륜")
+        ("winner", "sucsfbidEntrpsNm", service.SUCCESS_BID_OPERATION_BY_TYPE, "대륜")
     ]
 
     combined_specs = service._result_search_specs(
@@ -63,7 +62,7 @@ def test_result_specs_company_search_only_uses_opening_company():
     ]
 
 
-def test_company_search_issues_one_opening_company_request_per_type_and_window(monkeypatch):
+def test_company_search_issues_one_winner_request_per_type_and_window(monkeypatch):
     service._filtered_result_cache.clear()
     service._filtered_result_id_index.clear()
     monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
@@ -94,8 +93,8 @@ def test_company_search_issues_one_opening_company_request_per_type_and_window(m
     )
 
     assert len(calls) == 1
-    assert calls[0]["operation"] == service.RESULT_OPERATION_BY_TYPE["일반용역"]
-    assert calls[0]["search_field"] == "prcbdrNm"
+    assert calls[0]["operation"] == service.SUCCESS_BID_OPERATION_BY_TYPE["일반용역"]
+    assert calls[0]["search_field"] == "sucsfbidEntrpsNm"
     assert calls[0]["search_value"] == "대륜"
     assert result["filtered_count"] == 1
 
@@ -243,65 +242,22 @@ def test_result_api_params_optimize_notice_number_and_forward_demand_org():
     assert demand_params["inqryEndDt"] == "202608312359"
 
 
-def test_company_filter_matches_only_opening_result_company_names():
+def test_company_and_demand_filters_match_only_displayed_columns():
     result = service.normalize_bid_result(
         {
             "bidNtceNo": "R26BK00000999",
-            "bidNtceNm": "대륜 문구가 포함된 AI 사업",
+            "bidNtceNm": "대륜 참가 AI 사업",
             "dminsttNm": "한국인터넷진흥원",
-            "opengCorpInfo": (
-                "실제 낙찰예정자^1111111111^대표1^100000000^95.1\n"
-                "대륜 참가업체^2222222222^대표2^101000000^96.2"
-            ),
+            "prcbdrNm": "실제 낙찰예정자",
+            "opengEntrpsNm": "대륜 참가업체",
         },
         "일반용역",
     )
 
-    assert service._matches_result_filters(result, company_name="대륜 참가")
-    assert not service._matches_result_filters(result, company_name="문구가 포함")
+    assert service._matches_result_filters(result, company_name="실제 낙찰")
+    assert not service._matches_result_filters(result, company_name="대륜")
     assert service._matches_result_filters(result, demand_org_name="인터넷진흥")
     assert not service._matches_result_filters(result, demand_org_name="조달청")
-
-
-def test_collect_company_search_does_not_replace_prospective_winner():
-    raw = {
-        "bidNtceNo": "R26BK00001000",
-        "bidNtceOrd": "000",
-        "bidNtceNm": "AI 사업",
-        "srvceDivNm": "일반용역",
-        "opengCorpInfo": (
-            "1순위업체^1111111111^대표1^100000000^95.1\n"
-            "검색대상업체^2222222222^대표2^101000000^96.2"
-        ),
-    }
-
-    matches = service._collect_matching_results(
-        [{"item_type": "서비스", "search_field": "prcbdrNm", "items": [raw]}],
-        None,
-        None,
-        None,
-        "검색대상",
-        business_types={"일반용역"},
-    )
-
-    assert len(matches) == 1
-    assert matches[0]["matched_company_name"] == "검색대상업체"
-    assert matches[0]["prospective_winner_name"] == "1순위업체"
-
-
-def test_participant_company_field_is_not_normalized_as_winner():
-    result = service.normalize_bid_result(
-        {
-            "bidNtceNo": "R26BK00001001",
-            "bidNtceNm": "AI 사업",
-            "prcbdrNm": "검색된 참가업체",
-            "sucsfbidEntrpsNm": "실제 낙찰예정자",
-        },
-        "일반용역",
-    )
-
-    assert result["winner_name"] == "실제 낙찰예정자"
-    assert result["prospective_winner_name"] == "실제 낙찰예정자"
 
 
 def test_collect_results_merges_duplicate_opening_and_award_rows():
