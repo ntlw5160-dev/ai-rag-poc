@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import json
 import logging
 import math
 import os
+from pathlib import Path
 import re
 import secrets
 from threading import Lock
@@ -89,6 +92,10 @@ OPENING_FAILING_OPERATION = "getOpengResultListInfoFailing"
 OPENING_REBID_OPERATION = "getOpengResultListInfoRebid"
 
 _FILTERED_RESULT_CACHE_MAX_ENTRIES = 16
+_COMPANY_CATALOG_CACHE_MAX_ENTRIES = 16
+_COMPANY_PAGE_CACHE_MAX_ENTRIES = 512
+_COMPANY_PAGE_CACHE_DIR = Path(__file__).resolve().parents[2] / ".cache" / "nara_result_company_pages"
+KOREA_TIMEZONE = timezone(timedelta(hours=9))
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -100,9 +107,19 @@ class _FilteredResultCacheEntry:
     api_total_count: int
 
 
+@dataclass
+class _CompanyCatalogCacheEntry:
+    created_at: float
+    items: list[dict[str, Any]]
+    api_total_count: int
+
+
 _filtered_result_cache: dict[tuple[Any, ...], _FilteredResultCacheEntry] = {}
 _filtered_result_id_index: dict[str, tuple[Any, ...]] = {}
 _filtered_result_cache_lock = Lock()
+_company_catalog_cache: dict[tuple[Any, ...], _CompanyCatalogCacheEntry] = {}
+_company_catalog_cache_lock = Lock()
+_company_page_cache_lock = Lock()
 
 
 def _date_param(value: date | None, suffix: str) -> str | None:
@@ -113,6 +130,134 @@ def _date_param(value: date | None, suffix: str) -> str | None:
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _is_company_search_field(search_field: str | None) -> bool:
+    return _text(search_field) in {
+        "sucsfbidEntrpsNm",
+        "sucsfbidCorpNm",
+        "scsbidEntrpsNm",
+        "scsbidCorpNm",
+        "fnlSucsfEntrpsNm",
+        "fnlSucsfCorpNm",
+        "bidwinnrNm",
+        "prcbdrNm",
+        "opengEntrpsNm",
+    }
+
+
+def _company_page_cache_key(
+    *,
+    operation: str,
+    page_no: int,
+    rows: int,
+    start_date: date | None,
+    end_date: date | None,
+    notice_name: str | None,
+    demand_org_name: str | None,
+    min_estimated_price: int | None,
+    max_estimated_price: int | None,
+) -> str:
+    """Identify an unfiltered result page shared by every company keyword."""
+    payload = {
+        "base_url": settings.nara_result_api_base_url.rstrip("/"),
+        "operation": operation,
+        "page_no": page_no,
+        "rows": rows,
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "notice_name": _text(notice_name).lower(),
+        "demand_org_name": _text(demand_org_name).lower(),
+        "min_estimated_price": min_estimated_price,
+        "max_estimated_price": max_estimated_price,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _company_page_cache_ttl(end_date: date | None) -> int:
+    normal_ttl = max(int(settings.nara_bid_search_cache_ttl_seconds or 0), 0)
+    if end_date is None or end_date >= datetime.now(KOREA_TIMEZONE).date():
+        return normal_ttl
+    history_ttl = max(
+        int(getattr(settings, "nara_result_company_history_cache_ttl_seconds", 86400) or 0),
+        0,
+    )
+    return max(normal_ttl, history_ttl)
+
+
+def _get_cached_company_page(cache_key: str, *, end_date: date | None) -> dict[str, Any] | None:
+    ttl_seconds = _company_page_cache_ttl(end_date)
+    if ttl_seconds <= 0:
+        return None
+    cache_path = _COMPANY_PAGE_CACHE_DIR / f"{cache_key}.json"
+    try:
+        if time.time() - cache_path.stat().st_mtime > ttl_seconds:
+            cache_path.unlink(missing_ok=True)
+            return None
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _set_cached_company_page(cache_key: str, payload: dict[str, Any]) -> None:
+    try:
+        with _company_page_cache_lock:
+            _COMPANY_PAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache_files = list(_COMPANY_PAGE_CACHE_DIR.glob("*.json"))
+            if len(cache_files) >= _COMPANY_PAGE_CACHE_MAX_ENTRIES:
+                oldest = min(cache_files, key=lambda path: path.stat().st_mtime)
+                oldest.unlink(missing_ok=True)
+            cache_path = _COMPANY_PAGE_CACHE_DIR / f"{cache_key}.json"
+            temporary_path = cache_path.with_suffix(f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
+            temporary_path.write_text(
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            temporary_path.replace(cache_path)
+    except (OSError, TypeError, ValueError):
+        logger.warning("나라장터 입찰결과 업체명 디스크 캐시 저장에 실패했습니다.", exc_info=True)
+
+
+def _get_cached_company_catalog(
+    cache_key: tuple[Any, ...],
+    *,
+    end_date: date | None,
+) -> _CompanyCatalogCacheEntry | None:
+    ttl_seconds = _company_page_cache_ttl(end_date)
+    if ttl_seconds <= 0:
+        return None
+    now = time.monotonic()
+    with _company_catalog_cache_lock:
+        cached = _company_catalog_cache.get(cache_key)
+        if cached is None:
+            return None
+        if now - cached.created_at > ttl_seconds:
+            _company_catalog_cache.pop(cache_key, None)
+            return None
+        return cached
+
+
+def _set_cached_company_catalog(
+    cache_key: tuple[Any, ...],
+    items: list[dict[str, Any]],
+    api_total_count: int,
+) -> _CompanyCatalogCacheEntry:
+    entry = _CompanyCatalogCacheEntry(
+        created_at=time.monotonic(),
+        items=[dict(item) for item in items],
+        api_total_count=api_total_count,
+    )
+    with _company_catalog_cache_lock:
+        if len(_company_catalog_cache) >= _COMPANY_CATALOG_CACHE_MAX_ENTRIES:
+            oldest_key = min(
+                _company_catalog_cache,
+                key=lambda key: _company_catalog_cache[key].created_at,
+            )
+            _company_catalog_cache.pop(oldest_key, None)
+        _company_catalog_cache[cache_key] = entry
+    return entry
 
 
 def _first_text(item: dict[str, Any], *keys: str) -> str:
@@ -965,9 +1110,9 @@ def _result_search_specs(
     """Build the smallest set of upstream searches for the entered fields.
 
     A notice-only search must not fan out into every company-name API mode. The
-    company field maps only to the displayed prospective winner. Using a
-    single upstream winner-name field prevents the previous fan-out over
-    participant/opening-company APIs and its unfiltered fallback scans.
+    company field maps only to the displayed prospective winner. A single
+    winner-result stream prevents the previous fan-out over participant and
+    opening-company APIs; its pages are shared through the persistent cache.
     """
     # 번호가 함께 입력되면 가장 선택도가 높은 공고번호 직접조회를 먼저
     # 사용하고 나머지 조건은 결과 컬럼에 후처리한다.
@@ -1011,6 +1156,26 @@ def _fetch_result_page(
     max_estimated_price: int | None = None,
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
+    company_cache_key = None
+    company_search = _is_company_search_field(search_field)
+    if company_search:
+        company_cache_key = _company_page_cache_key(
+            operation=operation,
+            page_no=page_no,
+            rows=rows,
+            start_date=start_date,
+            end_date=end_date,
+            notice_name=notice_name,
+            demand_org_name=demand_org_name,
+            min_estimated_price=min_estimated_price,
+            max_estimated_price=max_estimated_price,
+        )
+        cached_page = _get_cached_company_page(company_cache_key, end_date=end_date)
+        if cached_page is not None:
+            cached_page["search_field"] = search_field
+            cached_page["source"] = "company_disk_cache"
+            return cached_page
+
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
     params = _base_params(
         api_key,
@@ -1020,8 +1185,11 @@ def _fetch_result_page(
         rows,
         notice_name=notice_name,
         bid_notice_no=bid_notice_no,
-        search_value=search_value,
-        search_field=search_field,
+        # 최종낙찰 PPSSrch API는 업체명 조건을 보내도 전체 totalCount와
+        # 동일한 데이터를 반환한다. 조건 없는 원본을 한 번 저장한 뒤
+        # 낙찰예정자 컬럼을 로컬에서 비교해야 다른 업체명 검색도 재사용된다.
+        search_value=None if company_search else search_value,
+        search_field=None if company_search else search_field,
         demand_org_name=demand_org_name,
         min_estimated_price=min_estimated_price,
         max_estimated_price=max_estimated_price,
@@ -1037,13 +1205,17 @@ def _fetch_result_page(
     if header.get("resultCode") not in (None, "00"):
         raise ValueError(str(header.get("resultMsg") or header.get("resultCode")))
     body = payload.get("response", {}).get("body", {})
-    return {
+    result = {
         "item_type": item_type,
         "search_field": search_field,
         "page_no": page_no,
         "total_count": int(body.get("totalCount") or 0),
         "items": _items_from_payload(payload),
+        "source": "nara_api",
     }
+    if company_cache_key is not None:
+        _set_cached_company_page(company_cache_key, result)
+    return result
 
 
 def _collect_matching_results(
@@ -1259,6 +1431,47 @@ def search_bid_results(
         )
         return response
 
+    company_catalog_key = None
+    if _text(company_name) and not direct_number_search:
+        company_catalog_key = (
+            settings.nara_result_api_base_url.rstrip("/"),
+            _text(notice_name).lower(),
+            _text(demand_org_name).lower(),
+            start_date,
+            end_date,
+            tuple(sorted(selected_type_set)),
+            min_estimated_price,
+            max_estimated_price,
+            api_rows,
+            max_scan_pages,
+        )
+        cached_catalog = _get_cached_company_catalog(company_catalog_key, end_date=end_date)
+        if cached_catalog is not None:
+            company_matches = [
+                dict(item)
+                for item in cached_catalog.items
+                if _matches_result_filters(item, company_name=company_name)
+            ]
+            company_matches.sort(key=_sort_result_key, reverse=True)
+            filtered_entry = _set_cached_filtered_results(
+                cache_key,
+                company_matches,
+                cached_catalog.api_total_count,
+            )
+            response = _page_from_cached_results(
+                filtered_entry,
+                page_no=page_no,
+                num_of_rows=num_of_rows,
+            )
+            logger.info(
+                "bid_result_search timing total=%.3fs source=company_catalog page=%d rows=%d filtered=%d",
+                time.perf_counter() - search_started_at,
+                page_no,
+                num_of_rows,
+                len(company_matches),
+            )
+            return response
+
     # 일반/기술용역은 같은 API operation을 한 번만 호출하고 srvceDivNm으로 구분한다.
     job_keys: set[tuple[Any, ...]] = set()
     first_page_jobs: list[tuple[str, str, int, date | None, date | None, str, str | None, str | None]] = []
@@ -1349,17 +1562,27 @@ def search_bid_results(
 
     api_elapsed = time.perf_counter() - api_started_at
     filter_started_at = time.perf_counter()
-    all_matches = _collect_matching_results(
+    catalog_items = _collect_matching_results(
         fetched_pages,
         notice_name,
         bid_notice_no,
         demand_org_name,
-        company_name,
+        None if company_catalog_key is not None else company_name,
         business_types=selected_type_set,
         min_estimated_price=min_estimated_price,
         max_estimated_price=max_estimated_price,
         legacy_keyword=keyword,
     )
+    if company_catalog_key is not None:
+        if not errors:
+            _set_cached_company_catalog(company_catalog_key, catalog_items, api_total_count)
+        all_matches = [
+            dict(item)
+            for item in catalog_items
+            if _matches_result_filters(item, company_name=company_name)
+        ]
+    else:
+        all_matches = catalog_items
     filter_elapsed = time.perf_counter() - filter_started_at
     errors = list(dict.fromkeys(errors))
     all_matches.sort(key=_sort_result_key, reverse=True)
@@ -1379,12 +1602,13 @@ def search_bid_results(
     }
     logger.info(
         "bid_result_search timing total=%.3fs source=nara_api api=%.3fs filter=%.3fs "
-        "requests=%d pages=%d raw_items=%d filtered=%d errors=%d",
+        "requests=%d pages=%d disk_pages=%d raw_items=%d filtered=%d errors=%d",
         time.perf_counter() - search_started_at,
         api_elapsed,
         filter_elapsed,
         api_request_count,
         len(fetched_pages),
+        sum(1 for page in fetched_pages if page.get("source") == "company_disk_cache"),
         sum(len(page.get("items") or []) for page in fetched_pages),
         len(all_matches),
         len(errors),

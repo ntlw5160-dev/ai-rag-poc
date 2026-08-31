@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     nara_api_parallel_workers: int = 8
     nara_bid_search_cache_ttl_seconds: int = 300
     nara_demand_history_cache_ttl_seconds: int = 86400
+    nara_result_company_history_cache_ttl_seconds: int = 86400
     nara_result_participant_search_limit: int = 1000
 
     # GraphDB V2 procurement history collection

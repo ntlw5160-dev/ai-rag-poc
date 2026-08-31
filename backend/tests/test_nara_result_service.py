@@ -315,6 +315,68 @@ def test_notice_number_direct_search_never_scans_additional_pages(monkeypatch):
     assert result["filtered_count"] == 1
 
 
+def test_company_result_pages_are_shared_across_company_keywords(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "_COMPANY_PAGE_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 300)
+    monkeypatch.setattr(service.settings, "nara_result_company_history_cache_ttl_seconds", 86400)
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {
+                        "totalCount": 1,
+                        "items": [_raw_result("R26BK00000031", company_name="대륜")],
+                    },
+                }
+            }
+
+    def fake_get(_url, *, params, timeout):
+        calls.append(dict(params))
+        return FakeResponse()
+
+    monkeypatch.setattr(service.httpx, "get", fake_get)
+    common = {
+        "api_key": "test-key",
+        "item_type": "물품",
+        "operation": service.SUCCESS_BID_OPERATION_BY_TYPE["물품"],
+        "page_no": 1,
+        "rows": 100,
+        "start_date": date(2026, 8, 1),
+        "end_date": date(2026, 8, 30),
+        "notice_name": None,
+        "bid_notice_no": None,
+        "search_field": "sucsfbidEntrpsNm",
+        "demand_org_name": None,
+    }
+
+    first = service._fetch_result_page(search_value="대륜", **common)
+    second = service._fetch_result_page(search_value="유크", **common)
+
+    assert len(calls) == 1
+    assert "sucsfbidEntrpsNm" not in calls[0]
+    assert first["source"] == "nara_api"
+    assert second["source"] == "company_disk_cache"
+    assert second["search_field"] == "sucsfbidEntrpsNm"
+    assert second["items"] == first["items"]
+
+
+def test_company_result_page_cache_uses_longer_ttl_for_history(monkeypatch):
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 300)
+    monkeypatch.setattr(service.settings, "nara_result_company_history_cache_ttl_seconds", 86400)
+
+    assert service._company_page_cache_ttl(date(2000, 1, 1)) == 86400
+    assert service._company_page_cache_ttl(service.datetime.now(service.KOREA_TIMEZONE).date()) == 300
+
+
 def test_notice_number_direct_search_reuses_cache_across_ui_date_ranges(monkeypatch):
     service._filtered_result_cache.clear()
     service._filtered_result_id_index.clear()
