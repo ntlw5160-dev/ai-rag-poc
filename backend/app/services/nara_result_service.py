@@ -6,10 +6,12 @@ from datetime import date, timedelta
 import logging
 import math
 import os
+import re
 import secrets
 from threading import Lock
 import time
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
@@ -183,6 +185,49 @@ def _normalized_result_business_type(item: dict[str, Any], business_type: str) -
     return "기술용역" if "기술" in service_division else "일반용역"
 
 
+def _notice_detail_url(notice_no: str, notice_ord: str) -> str:
+    if not notice_no:
+        return ""
+    query = urlencode({"bidPbancNo": notice_no, "bidPbancOrd": notice_ord or "000"})
+    return f"https://www.g2b.go.kr/link/PNPE027_01/single/?{query}"
+
+
+def _notice_status(item: dict[str, Any], notice_name: str) -> str:
+    status = _first_text(
+        item,
+        "ntceKindNm",
+        "bidNtceKindNm",
+        "bidNtceSttusNm",
+        "bidNtceSttusCdNm",
+    )
+    if status:
+        return status
+    compact_name = notice_name.replace(" ", "")
+    for keyword in ("취소공고", "변경공고", "정정공고", "재공고"):
+        if keyword in compact_name:
+            return keyword
+    return "등록공고"
+
+
+def _opening_company_summary(item: dict[str, Any]) -> dict[str, str]:
+    """Parse the first-ranked bidder embedded in opening-list responses."""
+    value = _first_text(item, "opengCorpInfo", "opengEntrpsInfo")
+    if not value:
+        return {}
+    first_line = next(
+        (part.strip() for part in re.split(r"<br\s*/?>|\r?\n", value, flags=re.IGNORECASE) if part.strip()),
+        "",
+    )
+    fields = [part.strip() for part in first_line.split("^")]
+    return {
+        "name": fields[0] if len(fields) > 0 else "",
+        "business_no": fields[1] if len(fields) > 1 else "",
+        "ceo_name": fields[2] if len(fields) > 2 else "",
+        "amount": fields[3] if len(fields) > 3 else "",
+        "rate": fields[4] if len(fields) > 4 else "",
+    }
+
+
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
     notice_no = _first_text(item, "bidNtceNo", "bidNo")
     notice_ord = _first_text(item, "bidNtceOrd", "bidOrd", "bidNtceOdr") or "000"
@@ -204,40 +249,62 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     )
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
     result_status = _first_text(item, "opengRsltDivNm", "opengResultDivNm", "bidResultNm", "bidRsltNm", "bidPrcsStatNm", "progrsDivCdNm")
+    progress_status = _first_text(item, "progrsDivCdNm", "opengRsltDivNm", "opengResultDivNm") or result_status
+    opening_company = _opening_company_summary(item)
+    winner_name = winner_name or opening_company.get("name", "")
+    award_amount = award_amount or opening_company.get("amount", "")
+    award_rate = _first_text(item, "sucsfbidRate", "scsbidRate", "bidRate") or opening_company.get("rate", "")
+    rebid_no = _first_text(item, "rbidNo", "rebidNo") or "000"
+    bid_clsfc_no = _first_text(item, "bidClsfcNo", "bidClassNo") or "0"
     normalized_type = _normalized_result_business_type(item, business_type)
     result_id = ":".join(
         [
             normalized_type,
             notice_no or "-",
             notice_ord or "-",
-            open_date or award_date or "-",
-            result_status or "-",
-            winner_name or "-",
-            award_amount or "-",
+            bid_clsfc_no,
+            rebid_no,
         ]
     )
+    detail_url = _first_text(item, "bidNtceDtlUrl", "bidNtceUrl", "link") or _notice_detail_url(notice_no, notice_ord)
+    opening_result_url = _first_text(
+        item,
+        "opengRsltDtlUrl",
+        "opengResultDtlUrl",
+        "bidOpengRsltUrl",
+        "opengRsltUrl",
+    ) or detail_url
     return {
         "result_id": result_id,
         "business_type": normalized_type,
         "bid_notice_no": notice_no,
         "bid_notice_ord": notice_ord,
+        "bid_clsfc_no": bid_clsfc_no,
+        "rebid_no": rebid_no,
+        "notice_status": _notice_status(item, notice_name),
         "notice_name": notice_name,
         "demand_org_name": _first_text(item, "dminsttNm", "realDminsttNm", "orderInsttNm"),
         "notice_org_name": _first_text(item, "ntceInsttNm", "rgstTyNm", "orderInsttNm"),
         "open_date": open_date,
         "award_date": award_date,
         "result_status": result_status,
+        "progress_status": progress_status,
         "contract_method": _first_text(item, "cntrctCnclsMthdNm", "cntrctMthdNm"),
         "award_method": _first_text(item, "sucsfbidMthdNm", "scsbidMthdNm"),
         "bid_method": _first_text(item, "bidMethdNm", "bidMthdNm"),
         "estimated_price": _first_text(item, "presmptPrce", "bssamt", "rsrvtnPrce", "rsrvtnPrceRngBgnRate"),
         "budget_amount": _first_text(item, "asignBdgtAmt", "bdgtAmt"),
         "award_amount": award_amount,
-        "award_rate": _first_text(item, "sucsfbidRate", "scsbidRate", "bidRate"),
+        "award_rate": award_rate,
+        "participant_count": _first_text(item, "prtcptCnum", "participantCount", "prtcptCnt"),
+        "prospective_winner_name": opening_company.get("name", "") or winner_name,
+        "bid_amount": opening_company.get("amount", "") or award_amount,
+        "bid_rate": opening_company.get("rate", "") or award_rate,
         "winner_name": winner_name,
-        "winner_ceo_name": _first_text(item, "rprsntvNm", "ceoNm"),
-        "winner_business_no": _first_text(item, "bizrno", "bsnmRegistNo", "entrpsBizrno"),
-        "detail_url": _first_text(item, "bidNtceDtlUrl", "bidNtceUrl", "link"),
+        "winner_ceo_name": _first_text(item, "rprsntvNm", "ceoNm") or opening_company.get("ceo_name", ""),
+        "winner_business_no": _first_text(item, "bizrno", "bsnmRegistNo", "entrpsBizrno") or opening_company.get("business_no", ""),
+        "detail_url": detail_url,
+        "opening_result_url": opening_result_url,
         "raw": item,
     }
 
@@ -399,7 +466,15 @@ def normalize_opening_participant(item: dict[str, Any], winner_name: str | None 
     return participant
 
 
-def _detail_params(api_key: str, bid_notice_no: str, bid_notice_ord: str | None, page_no: int, rows: int) -> dict[str, Any]:
+def _detail_params(
+    api_key: str,
+    bid_notice_no: str,
+    bid_notice_ord: str | None,
+    rebid_no: str | None,
+    bid_clsfc_no: str | None,
+    page_no: int,
+    rows: int,
+) -> dict[str, Any]:
     params: dict[str, Any] = {
         "serviceKey": api_key,
         "pageNo": page_no,
@@ -410,6 +485,10 @@ def _detail_params(api_key: str, bid_notice_no: str, bid_notice_ord: str | None,
     }
     if bid_notice_ord:
         params["bidNtceOrd"] = bid_notice_ord
+    if rebid_no:
+        params["rbidNo"] = rebid_no
+    if bid_clsfc_no:
+        params["bidClsfcNo"] = bid_clsfc_no
     return params
 
 
@@ -418,13 +497,15 @@ def _fetch_detail_items(
     operation: str,
     bid_notice_no: str,
     bid_notice_ord: str | None = None,
+    rebid_no: str | None = None,
+    bid_clsfc_no: str | None = None,
     *,
-    rows: int = 100,
+    rows: int = 999,
 ) -> dict[str, Any]:
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
     response = httpx.get(
         url,
-        params=_detail_params(api_key, bid_notice_no, bid_notice_ord, 1, rows),
+        params=_detail_params(api_key, bid_notice_no, bid_notice_ord, rebid_no, bid_clsfc_no, 1, rows),
         timeout=settings.nara_api_timeout_seconds,
     )
     _raise_nara_http_error(response, service_label="나라장터 상세조회")
@@ -459,6 +540,8 @@ def get_bid_opening_details(
     *,
     bid_notice_no: str,
     bid_notice_ord: str | None = None,
+    rebid_no: str | None = None,
+    bid_clsfc_no: str | None = None,
     business_type: str | None = None,
     winner_name: str | None = None,
 ) -> dict[str, Any]:
@@ -475,14 +558,20 @@ def get_bid_opening_details(
     rebid_items: list[dict[str, Any]] = []
 
     try:
-        completed_items.extend(_fetch_detail_items(api_key, OPENING_COMPLETED_OPERATION, bid_notice_no, bid_notice_ord).get("items") or [])
+        completed_items.extend(
+            _fetch_detail_items(
+                api_key, OPENING_COMPLETED_OPERATION, bid_notice_no, bid_notice_ord, rebid_no, bid_clsfc_no
+            ).get("items") or []
+        )
     except Exception as exc:
         errors.append(f"개찰완료 조회 실패: {exc}")
 
     operation = OPENING_RESULT_OPERATION_BY_TYPE.get(business_type or "")
     if operation and not completed_items:
         try:
-            opening_items.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
+            opening_items.extend(
+                _fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord, rebid_no, bid_clsfc_no).get("items") or []
+            )
         except Exception as exc:
             errors.append(f"개찰결과 조회 실패: {exc}")
 
@@ -492,7 +581,9 @@ def get_bid_opening_details(
             ("재입찰", OPENING_REBID_OPERATION, rebid_items),
         ]:
             try:
-                target.extend(_fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord).get("items") or [])
+                target.extend(
+                    _fetch_detail_items(api_key, operation, bid_notice_no, bid_notice_ord, rebid_no, bid_clsfc_no).get("items") or []
+                )
             except Exception as exc:
                 errors.append(f"{label} 조회 실패: {exc}")
 
@@ -518,6 +609,8 @@ def get_bid_opening_details(
     return {
         "bid_notice_no": bid_notice_no,
         "bid_notice_ord": bid_notice_ord,
+        "bid_clsfc_no": bid_clsfc_no,
+        "rebid_no": rebid_no,
         "participant_count": len(participants),
         "participants": participants,
         "failure_reasons": [reason for reason in dict.fromkeys(failure_reasons) if reason],
@@ -581,9 +674,11 @@ def _matches_result_filters(
     if business_types and _text(result.get("business_type")) not in business_types:
         return False
     price = _pick_int(result.get("estimated_price") or result.get("budget_amount") or "")
-    if min_estimated_price is not None and (price is None or price < min_estimated_price):
+    # PPSSrch applies presmptPrceBgn/End upstream. Some opening-list responses
+    # omit presmptPrce, so compare locally only when a price is present.
+    if min_estimated_price is not None and price is not None and price < min_estimated_price:
         return False
-    if max_estimated_price is not None and (price is None or price > max_estimated_price):
+    if max_estimated_price is not None and price is not None and price > max_estimated_price:
         return False
     if _text(legacy_keyword) and not _matches_filter(result, legacy_keyword, None):
         return False
@@ -654,6 +749,8 @@ def _attach_participant_keyword_match(api_key: str, result: dict[str, Any], keyw
                 OPENING_COMPLETED_OPERATION,
                 result["bid_notice_no"],
                 result.get("bid_notice_ord"),
+                result.get("rebid_no"),
+                result.get("bid_clsfc_no"),
             ).get("items")
             or []
         )
@@ -670,6 +767,8 @@ def _attach_participant_keyword_match(api_key: str, result: dict[str, Any], keyw
                         operation,
                         result["bid_notice_no"],
                         result.get("bid_notice_ord"),
+                        result.get("rebid_no"),
+                        result.get("bid_clsfc_no"),
                     ).get("items")
                     or []
                 )
@@ -717,6 +816,8 @@ def _base_params(
     search_value: str | None = None,
     search_field: str | None = None,
     demand_org_name: str | None = None,
+    min_estimated_price: int | None = None,
+    max_estimated_price: int | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "serviceKey": api_key,
@@ -740,6 +841,10 @@ def _base_params(
         params[search_field] = _text(search_value)
     if _text(demand_org_name):
         params["dminsttNm"] = _text(demand_org_name)
+    if min_estimated_price is not None:
+        params["presmptPrceBgn"] = min_estimated_price
+    if max_estimated_price is not None:
+        params["presmptPrceEnd"] = max_estimated_price
     return params
 
 
@@ -826,6 +931,8 @@ def _fetch_result_page(
     search_value: str | None,
     search_field: str | None,
     demand_org_name: str | None,
+    min_estimated_price: int | None = None,
+    max_estimated_price: int | None = None,
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
@@ -840,6 +947,8 @@ def _fetch_result_page(
         search_value=search_value,
         search_field=search_field,
         demand_org_name=demand_org_name,
+        min_estimated_price=min_estimated_price,
+        max_estimated_price=max_estimated_price,
     )
     response = (
         client.get(url, params=params)
@@ -872,15 +981,12 @@ def _collect_matching_results(
     max_estimated_price: int | None = None,
     legacy_keyword: str | None = None,
 ) -> list[dict[str, Any]]:
-    matches: list[dict[str, Any]] = []
-    seen_result_ids: set[str] = set()
+    matches_by_id: dict[str, dict[str, Any]] = {}
     for page in pages:
         item_type = page["item_type"]
         search_field = page.get("search_field")
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
-            if result["result_id"] in seen_result_ids:
-                continue
             is_company_search = bool(_text(company_name)) or _text(search_field).lower() not in ("", "bidntcenm")
             matched_company_name = _raw_company_name_match(
                 raw_item,
@@ -903,9 +1009,25 @@ def _collect_matching_results(
                 max_estimated_price=max_estimated_price,
                 legacy_keyword=legacy_keyword,
             ):
-                seen_result_ids.add(result["result_id"])
-                matches.append(result)
-    return matches
+                existing = matches_by_id.get(result["result_id"])
+                if existing is None:
+                    matches_by_id[result["result_id"]] = result
+                    continue
+                for key, value in result.items():
+                    if key == "raw":
+                        existing.setdefault("raw", {}).update(value or {})
+                    elif _text(value) and not _text(existing.get(key)):
+                        existing[key] = value
+                for preferred_key in (
+                    "participant_count",
+                    "prospective_winner_name",
+                    "bid_amount",
+                    "bid_rate",
+                    "progress_status",
+                ):
+                    if _text(result.get(preferred_key)):
+                        existing[preferred_key] = result[preferred_key]
+    return list(matches_by_id.values())
 
 
 def _is_success_result(result: dict[str, Any]) -> bool:
@@ -941,6 +1063,8 @@ def _enrich_award_summary(api_key: str, result: dict[str, Any]) -> None:
             OPENING_COMPLETED_OPERATION,
             result["bid_notice_no"],
             result.get("bid_notice_ord"),
+            result.get("rebid_no"),
+            result.get("bid_clsfc_no"),
         ).get("items") or []
     except Exception:
         return
@@ -1096,6 +1220,8 @@ def search_bid_results(
                 search_value,
                 search_field,
                 demand_org_name,
+                min_estimated_price,
+                max_estimated_price,
                 client,
             ): (item_type, operation, api_page, window_start, window_end, search_label, search_field, search_value)
             for item_type, operation, api_page, window_start, window_end, search_label, search_field, search_value in first_page_jobs
@@ -1128,6 +1254,8 @@ def search_bid_results(
                                 search_value,
                                 search_field,
                                 demand_org_name,
+                                min_estimated_price,
+                                max_estimated_price,
                                 client,
                             )
                             future_map[next_future] = (

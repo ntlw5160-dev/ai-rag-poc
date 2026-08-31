@@ -7,7 +7,9 @@ import time
 
 import site_setup  # noqa: F401
 
+import pandas as pd
 import streamlit as st
+from st_aggrid import AgGrid, GridOptionsBuilder, GridUpdateMode, JsCode
 
 from api_client import api
 from ui import hero
@@ -110,6 +112,31 @@ def _amount(value: str | None) -> str:
 
 def _safe(value: str | None) -> str:
     return str(value or "").strip()
+
+
+def _notice_number(item: dict) -> str:
+    notice_no = _safe(item.get("bid_notice_no"))
+    notice_ord = _safe(item.get("bid_notice_ord"))
+    if not notice_no:
+        return "-"
+    if not notice_ord or notice_no.endswith(f"-{notice_ord}"):
+        return notice_no
+    return f"{notice_no}-{notice_ord}"
+
+
+def _result_summary(item: dict) -> str:
+    summary_items = [
+        ("공고명", _safe(item.get("notice_name"))),
+        ("업무구분", _safe(item.get("business_type"))),
+        ("구분", _safe(item.get("notice_status"))),
+        ("개찰일시", _safe(item.get("open_date"))),
+        ("참가수", _safe(item.get("participant_count"))),
+        ("낙찰예정자", _safe(item.get("prospective_winner_name") or item.get("winner_name"))),
+        ("투찰금액", _amount(item.get("bid_amount") or item.get("award_amount"))),
+        ("투찰률", _safe(item.get("bid_rate") or item.get("award_rate"))),
+        ("진행상황", _safe(item.get("progress_status") or item.get("result_status"))),
+    ]
+    return "\n".join(f"{label}: {value or '-'}" for label, value in summary_items)
 
 
 def _parse_price(value: str | int | None) -> int | None:
@@ -340,72 +367,138 @@ if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_p
     st.rerun()
 
 rows = []
-has_matched_company = any(item.get("matched_company_name") for item in items)
-for item in items:
-    row = {
-        "입찰공고번호": item.get("bid_notice_no"),
-        "공고명": item.get("notice_name"),
-        "수요기관": item.get("demand_org_name"),
-        "공고기관": item.get("notice_org_name"),
-        "개찰일시": item.get("open_date"),
-        "낙찰일자": item.get("award_date"),
-        "진행상태": item.get("result_status"),
-        "업무구분": item.get("business_type"),
-        "낙찰업체": item.get("winner_name"),
-        "낙찰금액": _amount(item.get("award_amount")),
-        "낙찰률": item.get("award_rate"),
-        "상세 링크": item.get("detail_url"),
-    }
-    if has_matched_company:
-        row["검색매칭업체"] = item.get("matched_company_name") or ""
-        row["매칭업체상태"] = item.get("matched_company_status") or ""
-    rows.append(row)
+for row_offset, item in enumerate(items):
+    rows.append(
+        {
+            "No": start_index + row_offset,
+            "업무구분": _safe(item.get("business_type")) or "-",
+            "구분": _safe(item.get("notice_status")) or "-",
+            "입찰공고번호": _notice_number(item),
+            "공고명": _safe(item.get("notice_name")) or "-",
+            "수요기관": _safe(item.get("demand_org_name")) or "-",
+            "개찰일시": _safe(item.get("open_date")) or "-",
+            "참가수": _safe(item.get("participant_count")) or "-",
+            "낙찰예정자": _safe(item.get("prospective_winner_name") or item.get("winner_name")) or "-",
+            "투찰금액": _amount(item.get("bid_amount") or item.get("award_amount")) or "-",
+            "투찰률(%)": _safe(item.get("bid_rate") or item.get("award_rate")) or "-",
+            "진행상황": _safe(item.get("progress_status") or item.get("result_status")) or "-",
+            "_result_id": item.get("result_id"),
+            "_detail_url": _safe(item.get("detail_url")),
+            "_opening_url": _safe(item.get("opening_result_url") or item.get("detail_url")),
+            "_summary": _result_summary(item),
+        }
+    )
 
-st.caption("표에서 공고번호, 공고명, 수요기관 등 어느 셀이든 클릭하면 해당 결과의 상세조회가 아래에 표시됩니다.")
-table_event = st.dataframe(
-    rows,
-    use_container_width=True,
-    hide_index=True,
-    column_config={"상세 링크": st.column_config.LinkColumn("상세 링크", display_text="나라장터")},
-    on_select="rerun",
-    selection_mode="single-row",
+st.caption(
+    "공고명에 마우스를 올리면 결과 요약이 표시되고, 클릭하면 나라장터 공고 원문이 열립니다. "
+    "진행상황을 클릭하면 나라장터 개찰결과 페이지가 열리며, 왼쪽 체크박스를 선택하면 아래 상세조회가 표시됩니다."
+)
+result_frame = pd.DataFrame(rows)
+grid_builder = GridOptionsBuilder.from_dataframe(result_frame)
+grid_builder.configure_default_column(sortable=True, filter=True, resizable=True, suppressMovable=True)
+column_widths = {
+    "No": 58,
+    "업무구분": 92,
+    "구분": 92,
+    "입찰공고번호": 178,
+    "공고명": 310,
+    "수요기관": 165,
+    "개찰일시": 165,
+    "참가수": 80,
+    "낙찰예정자": 170,
+    "투찰금액": 135,
+    "투찰률(%)": 100,
+    "진행상황": 105,
+}
+for column_name, width in column_widths.items():
+    grid_builder.configure_column(column_name, width=width, minWidth=width)
+for hidden_column in ("_result_id", "_detail_url", "_opening_url", "_summary"):
+    grid_builder.configure_column(hidden_column, hide=True)
+grid_builder.configure_column(
+    "공고명",
+    cellStyle={"color": "#2563eb", "cursor": "pointer"},
+    tooltipField="_summary",
+)
+grid_builder.configure_column(
+    "진행상황",
+    cellStyle={"color": "#2563eb", "cursor": "pointer"},
+)
+for numeric_column in ("참가수", "투찰금액", "투찰률(%)"):
+    grid_builder.configure_column(numeric_column, cellStyle={"textAlign": "right"})
+grid_builder.configure_selection(selection_mode="single", use_checkbox=True, pre_selected_rows=[])
+grid_options = grid_builder.build()
+grid_options["tooltipShowDelay"] = 100
+grid_options["tooltipHideDelay"] = 10000
+grid_options["enableBrowserTooltips"] = False
+grid_options["suppressRowClickSelection"] = True
+grid_options["onCellClicked"] = JsCode(
+    """
+    function(event) {
+      if (!event.colDef || !event.data) return;
+      let url = '';
+      if (event.colDef.field === '공고명') url = event.data._detail_url;
+      if (event.colDef.field === '진행상황') url = event.data._opening_url;
+      if (typeof url === 'string' && url.trim()) {
+        window.open(url.trim(), '_blank', 'noopener,noreferrer');
+      }
+    }
+    """
+)
+
+grid_response = AgGrid(
+    result_frame,
+    gridOptions=grid_options,
+    theme="streamlit",
+    height=min(620, 48 + (len(rows) * 38)),
+    custom_css={
+        ".ag-tooltip": {
+            "white-space": "pre-line !important",
+            "max-width": "460px !important",
+            "line-height": "1.55 !important",
+            "padding": "10px 12px !important",
+        }
+    },
+    allow_unsafe_jscode=True,
+    update_mode=GridUpdateMode.SELECTION_CHANGED,
     key="bid_result_search_table",
 )
 
-selected_rows: list[int] = []
-try:
-    selected_rows = list(table_event.selection.rows)
-except Exception:
-    try:
-        selected_rows = list((table_event.get("selection") or {}).get("rows") or [])
-    except Exception:
-        selected_rows = []
+selected_records: list[dict] = []
+selected_grid_rows = grid_response.get("selected_rows")
+if isinstance(selected_grid_rows, pd.DataFrame):
+    selected_records = selected_grid_rows.to_dict("records")
+elif isinstance(selected_grid_rows, list):
+    selected_records = selected_grid_rows
 
 current_result_ids = {item.get("result_id") for item in items}
-if selected_rows:
-    selected_index = selected_rows[0]
-    if 0 <= selected_index < len(items):
-        st.session_state.selected_bid_result_id = items[selected_index].get("result_id")
-
+if selected_records:
+    st.session_state.selected_bid_result_id = selected_records[0].get("_result_id")
+else:
+    st.session_state.selected_bid_result_id = None
 if st.session_state.get("selected_bid_result_id") not in current_result_ids:
-    st.session_state.selected_bid_result_id = items[0].get("result_id")
+    st.session_state.selected_bid_result_id = None
 
 selected_id = st.session_state.selected_bid_result_id
-selected_item = next((item for item in items if item.get("result_id") == selected_id), items[0])
-
 st.divider()
 st.subheader("상세 조회")
-st.caption(f"{selected_item.get('bid_notice_no') or '-'} · {selected_item.get('notice_name') or '-'}")
+if selected_id is None:
+    st.info("검색 결과 왼쪽의 체크박스를 선택하면 해당 개찰결과의 상세 내용이 표시됩니다.")
+    st.stop()
+
+selected_item = next(item for item in items if item.get("result_id") == selected_id)
+st.caption(f"{_notice_number(selected_item)} · {selected_item.get('notice_name') or '-'}")
 
 info_cols = st.columns(4)
 info_cols[0].metric("업무구분", selected_item.get("business_type") or "-")
-info_cols[1].metric("낙찰업체", selected_item.get("winner_name") or "-")
-info_cols[2].metric("낙찰금액", _amount(selected_item.get("award_amount")) or "-")
-info_cols[3].metric("낙찰률", selected_item.get("award_rate") or "-")
+info_cols[1].metric("낙찰예정자", selected_item.get("prospective_winner_name") or selected_item.get("winner_name") or "-")
+info_cols[2].metric("투찰금액", _amount(selected_item.get("bid_amount") or selected_item.get("award_amount")) or "-")
+info_cols[3].metric("투찰률", selected_item.get("bid_rate") or selected_item.get("award_rate") or "-")
 
 detail_rows = [
     {"항목": "공고명", "내용": selected_item.get("notice_name")},
-    {"항목": "공고번호", "내용": f"{selected_item.get('bid_notice_no') or '-'} - {selected_item.get('bid_notice_ord') or '-'}"},
+    {"항목": "공고번호", "내용": _notice_number(selected_item)},
+    {"항목": "구분", "내용": selected_item.get("notice_status")},
+    {"항목": "재입찰번호", "내용": selected_item.get("rebid_no")},
     {"항목": "수요기관", "내용": selected_item.get("demand_org_name")},
     {"항목": "공고기관", "내용": selected_item.get("notice_org_name")},
     {"항목": "계약방법", "내용": selected_item.get("contract_method")},
@@ -413,7 +506,8 @@ detail_rows = [
     {"항목": "입찰방식", "내용": selected_item.get("bid_method")},
     {"항목": "개찰일시", "내용": selected_item.get("open_date")},
     {"항목": "낙찰일자", "내용": selected_item.get("award_date")},
-    {"항목": "진행상태", "내용": selected_item.get("result_status")},
+    {"항목": "진행상황", "내용": selected_item.get("progress_status") or selected_item.get("result_status")},
+    {"항목": "참가수", "내용": selected_item.get("participant_count")},
     {"항목": "예정가격", "내용": _amount(selected_item.get("estimated_price"))},
     {"항목": "예산금액", "내용": _amount(selected_item.get("budget_amount"))},
     {"항목": "낙찰금액", "내용": _amount(selected_item.get("award_amount"))},
@@ -437,8 +531,11 @@ if selected_item.get("matched_company_name"):
 detail_rows = [{"항목": row["항목"], "내용": _safe(row.get("내용")) or "-"} for row in detail_rows]
 st.dataframe(detail_rows, use_container_width=True, hide_index=True)
 
+link_cols = st.columns(2)
 if selected_item.get("detail_url"):
-    st.link_button("나라장터 상세 열기", selected_item["detail_url"], use_container_width=True)
+    link_cols[0].link_button("나라장터 공고 원문 열기", selected_item["detail_url"], use_container_width=True)
+if selected_item.get("opening_result_url"):
+    link_cols[1].link_button("나라장터 개찰결과 열기", selected_item["opening_result_url"], use_container_width=True)
 
 st.divider()
 st.subheader("참여업체 및 개찰 상세")
@@ -454,6 +551,8 @@ if opening_cache_key not in st.session_state:
             st.session_state[opening_cache_key] = api.get_bid_result_opening(
                 selected_item.get("bid_notice_no") or "",
                 bid_notice_ord=selected_item.get("bid_notice_ord"),
+                bid_clsfc_no=selected_item.get("bid_clsfc_no"),
+                rebid_no=selected_item.get("rebid_no"),
                 business_type=selected_item.get("business_type"),
                 winner_name=selected_item.get("winner_name"),
             )

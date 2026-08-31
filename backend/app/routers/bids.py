@@ -136,6 +136,8 @@ def get_result_opening_details(
     bid_notice_no: str,
     _: CurrentUser,
     bid_notice_ord: str | None = Query(None),
+    bid_clsfc_no: str | None = Query(None),
+    rebid_no: str | None = Query(None),
     business_type: str | None = Query(None),
     winner_name: str | None = Query(None),
 ):
@@ -143,6 +145,8 @@ def get_result_opening_details(
         return get_bid_opening_details(
             bid_notice_no=bid_notice_no,
             bid_notice_ord=bid_notice_ord,
+            bid_clsfc_no=bid_clsfc_no,
+            rebid_no=rebid_no,
             business_type=business_type,
             winner_name=winner_name,
         )

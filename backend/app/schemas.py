@@ -441,12 +441,16 @@ class BidResultOut(BaseModel):
     business_type: str
     bid_notice_no: str | None = None
     bid_notice_ord: str | None = None
+    bid_clsfc_no: str | None = None
+    rebid_no: str | None = None
+    notice_status: str | None = None
     notice_name: str | None = None
     demand_org_name: str | None = None
     notice_org_name: str | None = None
     open_date: str | None = None
     award_date: str | None = None
     result_status: str | None = None
+    progress_status: str | None = None
     contract_method: str | None = None
     award_method: str | None = None
     bid_method: str | None = None
@@ -454,6 +458,10 @@ class BidResultOut(BaseModel):
     budget_amount: str | None = None
     award_amount: str | None = None
     award_rate: str | None = None
+    participant_count: str | None = None
+    prospective_winner_name: str | None = None
+    bid_amount: str | None = None
+    bid_rate: str | None = None
     winner_name: str | None = None
     winner_ceo_name: str | None = None
     winner_business_no: str | None = None
@@ -465,6 +473,7 @@ class BidResultOut(BaseModel):
     matched_company_rank: str | None = None
     matched_company_note: str | None = None
     detail_url: str | None = None
+    opening_result_url: str | None = None
     raw: dict = Field(default_factory=dict)
 
 
@@ -495,6 +504,8 @@ class BidResultParticipantOut(BaseModel):
 class BidOpeningDetailResponse(BaseModel):
     bid_notice_no: str
     bid_notice_ord: str | None = None
+    bid_clsfc_no: str | None = None
+    rebid_no: str | None = None
     participant_count: int = 0
     participants: list[BidResultParticipantOut] = Field(default_factory=list)
     failure_reasons: list[str] = Field(default_factory=list)
