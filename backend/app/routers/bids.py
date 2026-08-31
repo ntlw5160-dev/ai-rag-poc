@@ -95,7 +95,7 @@ def search_results(
     start_date: date | None = Query(None, description="개찰/낙찰 조회 시작일"),
     end_date: date | None = Query(None, description="개찰/낙찰 조회 종료일"),
     business_type: str = Query("전체", description="전체/서비스/물품/공사/외자"),
-    business_types: str | None = Query(None, description="물품,일반용역,기술용역,공사,기타 복수 선택"),
+    business_types: str | None = Query(None, description="물품,일반용역,기술용역,공사 복수 선택"),
     min_estimated_price: int | None = Query(None, ge=0, description="최소 추정가격"),
     max_estimated_price: int | None = Query(None, ge=0, description="최대 추정가격"),
     page_no: int = Query(1, ge=1),
@@ -103,7 +103,7 @@ def search_results(
     search_id: str | None = Query(None, description="이전 검색결과 스냅샷 식별자"),
 ):
     selected_business_types = [item.strip() for item in (business_types or "").split(",") if item.strip()]
-    allowed_types = set(RESULT_OPERATION_BY_TYPE) | {"기타"}
+    allowed_types = set(RESULT_OPERATION_BY_TYPE)
     if business_type != "전체" and business_type not in RESULT_OPERATION_BY_TYPE:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="업무구분이 올바르지 않습니다.")
     if any(item not in allowed_types for item in selected_business_types):

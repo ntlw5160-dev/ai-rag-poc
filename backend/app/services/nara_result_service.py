@@ -31,7 +31,7 @@ RESULT_OPERATION_BY_TYPE = {
 }
 
 RESULT_SEARCH_TYPES = ["서비스", "물품", "공사", "외자"]
-PUBLIC_RESULT_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사", "기타"]
+PUBLIC_RESULT_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사"]
 
 SUCCESS_BID_OPERATION_BY_TYPE = {
     "서비스": "getScsbidListSttusServcPPSSrch",
@@ -178,6 +178,15 @@ def _date_windows_for_search(search_label: str, start_date: date | None, end_dat
     # Nara result APIs can miss rows when a long date range and a filter are
     # combined. Split date-based searches into monthly windows.
     return _date_windows(start_date, end_date)
+
+
+def _split_bid_notice_identity(value: str | None) -> tuple[str, str]:
+    """Split a displayed notice number into API notice number and order."""
+    value = _text(value)
+    match = re.fullmatch(r"(.+)-(\d{2,3})", value)
+    if match:
+        return match.group(1), match.group(2)
+    return value, ""
 
 
 def _normalized_result_business_type(item: dict[str, Any], business_type: str) -> str:
@@ -879,15 +888,25 @@ def _base_params(
     min_estimated_price: int | None = None,
     max_estimated_price: int | None = None,
 ) -> dict[str, Any]:
+    direct_notice_no, direct_notice_ord = _split_bid_notice_identity(bid_notice_no)
     params: dict[str, Any] = {
         "serviceKey": api_key,
         "pageNo": page_no,
         "numOfRows": rows,
         "type": "json",
         # 화면의 공고기간은 공고일 기준(1), 공고번호가 있으면 번호 직접조회(3)로 요청한다.
-        "inqryDiv": "3" if _text(bid_notice_no) else "1",
+        "inqryDiv": "3" if direct_notice_no else "1",
     }
-    if not _text(bid_notice_no):
+    if direct_notice_no:
+        # 공고번호는 가장 선택도가 높은 단건 조건이다. 다른 조건을 함께
+        # 전송하면 API가 번호 직접조회를 일반 조건검색처럼 처리할 수 있으므로
+        # 번호/차수만 요청하고 나머지는 정규화된 결과에서 후처리한다.
+        params["bidNtceNo"] = direct_notice_no
+        if direct_notice_ord:
+            params["bidNtceOrd"] = direct_notice_ord
+        return params
+
+    if not direct_notice_no:
         begin = _date_param(start_date, "0000")
         end = _date_param(end_date, "2359")
         if begin:
@@ -896,8 +915,6 @@ def _base_params(
             params["inqryEndDt"] = end
     if _text(notice_name):
         params["bidNtceNm"] = _text(notice_name)
-    if _text(bid_notice_no):
-        params["bidNtceNo"] = _text(bid_notice_no).split("-")[0]
     if _text(search_value) and search_field and not search_field.startswith("__"):
         params[search_field] = _text(search_value)
     if _text(demand_org_name):
@@ -966,6 +983,10 @@ def _result_search_specs(
 
 
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
+    if search_label == "notice-number":
+        # 번호+차수 직접조회는 한 페이지에 충분하며 잘못 보고된 totalCount로
+        # 동일 공고를 추가 호출하지 않는다.
+        return 1
     if search_label.endswith("-fallback"):
         return min(total_pages, max_scan_pages)
     if search_label not in ("all", "notice"):
@@ -1202,8 +1223,6 @@ def search_bid_results(
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
     max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
     errors: list[str] = []
-    if "기타" in selected_type_set:
-        errors.append("나라장터 낙찰정보서비스에는 '기타' 전용 조회 기능이 없어 기타 결과는 제외됩니다.")
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
     search_specs = _result_search_specs(
@@ -1212,6 +1231,7 @@ def search_bid_results(
         company_name=company_name,
         legacy_keyword=keyword,
     )
+    direct_number_search = bool(_text(bid_notice_no))
     cache_key = (
         settings.nara_result_api_base_url.rstrip("/"),
         _text(notice_name).lower(),
@@ -1219,8 +1239,8 @@ def search_bid_results(
         _text(demand_org_name).lower(),
         _text(company_name).lower(),
         _text(keyword).lower(),
-        start_date,
-        end_date,
+        None if direct_number_search else start_date,
+        None if direct_number_search else end_date,
         tuple(sorted(selected_type_set)),
         min_estimated_price,
         max_estimated_price,
@@ -1230,8 +1250,6 @@ def search_bid_results(
     cached_filtered = _get_cached_filtered_results(cache_key=cache_key)
     if cached_filtered is not None:
         response = _page_from_cached_results(cached_filtered, page_no=page_no, num_of_rows=num_of_rows)
-        if "기타" in selected_type_set:
-            response["errors"].append(errors[0])
         logger.info(
             "bid_result_search timing total=%.3fs source=filtered_cache page=%d rows=%d filtered=%d",
             time.perf_counter() - search_started_at,
@@ -1246,8 +1264,6 @@ def search_bid_results(
     first_page_jobs: list[tuple[str, str, int, date | None, date | None, str, str | None, str | None]] = []
     for search_label, search_field, operation_map, search_value in search_specs:
         for selected_type in selected_types:
-            if selected_type == "기타":
-                continue
             operation = operation_map.get(selected_type)
             if not operation:
                 continue
@@ -1350,7 +1366,7 @@ def search_bid_results(
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
     page_items = [dict(item) for item in all_matches[start:end]]
-    cache_entry = _set_cached_filtered_results(cache_key, all_matches, api_total_count) if not [e for e in errors if "기타" not in e] else None
+    cache_entry = _set_cached_filtered_results(cache_key, all_matches, api_total_count) if not errors else None
 
     response = {
         "search_id": cache_entry.search_id if cache_entry else None,

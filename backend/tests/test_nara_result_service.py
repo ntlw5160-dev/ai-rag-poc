@@ -62,6 +62,32 @@ def test_result_specs_company_search_only_uses_prospective_winner():
     ]
 
 
+def test_result_search_excludes_other_business_type_without_api_call(monkeypatch):
+    service._filtered_result_cache.clear()
+    service._filtered_result_id_index.clear()
+    monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 0)
+
+    calls = []
+
+    def fake_fetch(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("'기타' 업무구분은 낙찰정보 API를 호출하면 안 됩니다.")
+
+    monkeypatch.setattr(service, "_fetch_result_page", fake_fetch)
+
+    result = service.search_bid_results(
+        business_types=["기타"],
+        start_date=date(2026, 8, 1),
+        end_date=date(2026, 8, 28),
+    )
+
+    assert "기타" not in service.PUBLIC_RESULT_BUSINESS_TYPES
+    assert calls == []
+    assert result["api_total_count"] == 0
+    assert result["filtered_count"] == 0
+
+
 def test_company_search_issues_one_winner_request_per_type_and_window(monkeypatch):
     service._filtered_result_cache.clear()
     service._filtered_result_id_index.clear()
@@ -218,7 +244,13 @@ def test_result_api_params_optimize_notice_number_and_forward_demand_org():
         date(2026, 8, 31),
         1,
         100,
+        notice_name="AI",
         bid_notice_no="R26BK01644175-000",
+        demand_org_name="한국인터넷진흥원",
+        search_value="낙찰업체",
+        search_field="sucsfbidEntrpsNm",
+        min_estimated_price=100_000_000,
+        max_estimated_price=500_000_000,
     )
     demand_params = service._base_params(
         "key",
@@ -231,8 +263,14 @@ def test_result_api_params_optimize_notice_number_and_forward_demand_org():
 
     assert number_params["inqryDiv"] == "3"
     assert number_params["bidNtceNo"] == "R26BK01644175"
+    assert number_params["bidNtceOrd"] == "000"
     assert "inqryBgnDt" not in number_params
     assert "inqryEndDt" not in number_params
+    assert "bidNtceNm" not in number_params
+    assert "dminsttNm" not in number_params
+    assert "sucsfbidEntrpsNm" not in number_params
+    assert "presmptPrceBgn" not in number_params
+    assert "presmptPrceEnd" not in number_params
     assert service._date_windows_for_search(
         "notice-number", date(2026, 5, 31), date(2026, 8, 31)
     ) == [(None, None)]
@@ -240,6 +278,131 @@ def test_result_api_params_optimize_notice_number_and_forward_demand_org():
     assert demand_params["dminsttNm"] == "한국인터넷진흥원"
     assert demand_params["inqryBgnDt"] == "202608010000"
     assert demand_params["inqryEndDt"] == "202608312359"
+
+
+def test_notice_number_direct_search_never_scans_additional_pages(monkeypatch):
+    service._filtered_result_cache.clear()
+    service._filtered_result_id_index.clear()
+    monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
+    monkeypatch.setattr(service.settings, "nara_api_page_size", 100)
+    monkeypatch.setattr(service.settings, "nara_api_max_scan_pages", 30)
+    monkeypatch.setattr(service.settings, "nara_api_parallel_workers", 2)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 0)
+
+    pages = []
+
+    def fake_fetch(*args, **_kwargs):
+        pages.append(args[3])
+        return {
+            "item_type": args[1],
+            "search_field": args[10],
+            "page_no": args[3],
+            # 비정상적으로 큰 totalCount가 와도 번호 직접조회는 1페이지만 처리한다.
+            "total_count": 10_000,
+            "items": [_raw_result("R26BK01644175")],
+        }
+
+    monkeypatch.setattr(service, "_fetch_result_page", fake_fetch)
+
+    result = service.search_bid_results(
+        bid_notice_no="R26BK01644175-000",
+        business_types=["일반용역"],
+        start_date=date(2026, 5, 31),
+        end_date=date(2026, 8, 31),
+    )
+
+    assert pages == [1]
+    assert result["filtered_count"] == 1
+
+
+def test_notice_number_direct_search_reuses_cache_across_ui_date_ranges(monkeypatch):
+    service._filtered_result_cache.clear()
+    service._filtered_result_id_index.clear()
+    monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
+    monkeypatch.setattr(service.settings, "nara_api_page_size", 100)
+    monkeypatch.setattr(service.settings, "nara_api_max_scan_pages", 30)
+    monkeypatch.setattr(service.settings, "nara_api_parallel_workers", 2)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 300)
+
+    api_calls = 0
+
+    def fake_fetch(*args, **_kwargs):
+        nonlocal api_calls
+        api_calls += 1
+        return {
+            "item_type": args[1],
+            "search_field": args[10],
+            "page_no": args[3],
+            "total_count": 1,
+            "items": [_raw_result("R26BK01644175")],
+        }
+
+    monkeypatch.setattr(service, "_fetch_result_page", fake_fetch)
+
+    first = service.search_bid_results(
+        bid_notice_no="R26BK01644175-000",
+        business_types=["일반용역"],
+        start_date=date(2026, 5, 31),
+        end_date=date(2026, 8, 31),
+    )
+    second = service.search_bid_results(
+        bid_notice_no="R26BK01644175-000",
+        business_types=["일반용역"],
+        start_date=date(2026, 8, 1),
+        end_date=date(2026, 8, 31),
+    )
+
+    assert first["search_id"]
+    assert second["search_id"] == first["search_id"]
+    assert api_calls == 1
+
+
+def test_demand_search_forwards_filter_and_issues_one_request_per_type_and_window(monkeypatch):
+    service._filtered_result_cache.clear()
+    service._filtered_result_id_index.clear()
+    monkeypatch.setattr(service, "_result_api_key", lambda: "test-key")
+    monkeypatch.setattr(service.settings, "nara_api_page_size", 100)
+    monkeypatch.setattr(service.settings, "nara_api_max_scan_pages", 1)
+    monkeypatch.setattr(service.settings, "nara_api_parallel_workers", 2)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 0)
+
+    calls = []
+
+    def fake_fetch(*args, **_kwargs):
+        calls.append(
+            {
+                "operation": args[2],
+                "demand_org_name": args[11],
+                "start_date": args[5],
+                "end_date": args[6],
+            }
+        )
+        return {
+            "item_type": args[1],
+            "search_field": args[10],
+            "page_no": args[3],
+            "total_count": 1,
+            "items": [_raw_result("R26BK00000022", demand_org="한국인터넷진흥원")],
+        }
+
+    monkeypatch.setattr(service, "_fetch_result_page", fake_fetch)
+
+    result = service.search_bid_results(
+        demand_org_name="한국인터넷진흥원",
+        business_types=["일반용역"],
+        start_date=date(2026, 8, 1),
+        end_date=date(2026, 8, 28),
+    )
+
+    assert calls == [
+        {
+            "operation": service.RESULT_OPERATION_BY_TYPE["일반용역"],
+            "demand_org_name": "한국인터넷진흥원",
+            "start_date": date(2026, 8, 1),
+            "end_date": date(2026, 8, 28),
+        }
+    ]
+    assert result["filtered_count"] == 1
 
 
 def test_company_and_demand_filters_match_only_displayed_columns():

@@ -20,7 +20,7 @@ require_login()
 
 hero("입찰결과 조회", "나라장터 낙찰/개찰 결과를 검색하고 낙찰업체, 낙찰금액, 낙찰률을 확인합니다.")
 
-public_business_types = ["물품", "일반용역", "기술용역", "공사", "기타"]
+public_business_types = ["물품", "일반용역", "기술용역", "공사"]
 business_type_options = ["전체", *public_business_types]
 page_size_options = [10, 30, 50, 100]
 
