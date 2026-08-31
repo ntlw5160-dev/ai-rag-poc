@@ -1,4 +1,5 @@
 from datetime import date
+from urllib.parse import parse_qs, urlparse
 
 from app.services import nara_result_service as service
 
@@ -95,6 +96,39 @@ def test_normalize_opening_result_builds_grid_fields_and_links():
     assert result["progress_status"] == "개찰완료"
     assert "bidPbancNo=R26BK00000123" in result["detail_url"]
     assert "bidPbancOrd=001" in result["detail_url"]
+
+    opening_url = urlparse(result["opening_result_url"])
+    opening_params = parse_qs(opening_url.query)
+    assert opening_url.path == "/link/PBOC007_01/single/"
+    assert opening_params == {
+        "pbancType": ["pbanc"],
+        "bidPbancNo": ["R26BK00000123"],
+        "bidPbancOrd": ["001"],
+        "reBidNo": ["003"],
+        "bidClsfNo": ["2"],
+        "bidPgstCd": ["입160004"],
+        "prcmBsneSeCd": ["01"],
+    }
+
+
+def test_normalize_opening_result_accepts_official_bid_clsf_field_name():
+    result = service.normalize_bid_result(
+        {
+            "bidNtceNo": "R26BK01644175",
+            "bidNtceOrd": "000",
+            "bidClsfNo": "1",
+            "rbidNo": "000",
+            "bidNtceNm": "생성형 AI기반 침해대응체계 도입 및 구축",
+            "progrsDivCdNm": "개찰완료",
+            "prcmBsneSeCd": "05",
+        },
+        "일반용역",
+    )
+
+    params = parse_qs(urlparse(result["opening_result_url"]).query)
+    assert result["bid_clsfc_no"] == "1"
+    assert params["bidClsfNo"] == ["1"]
+    assert params["prcmBsneSeCd"] == ["05"]
 
 
 def test_result_api_params_forward_price_and_detail_identity():

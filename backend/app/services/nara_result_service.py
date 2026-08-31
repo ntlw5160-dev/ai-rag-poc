@@ -192,6 +192,58 @@ def _notice_detail_url(notice_no: str, notice_ord: str) -> str:
     return f"https://www.g2b.go.kr/link/PNPE027_01/single/?{query}"
 
 
+def _opening_result_detail_url(
+    notice_no: str,
+    notice_ord: str,
+    bid_clsfc_no: str,
+    rebid_no: str,
+    business_type: str,
+    progress_status: str,
+    *,
+    business_code: str = "",
+    progress_code: str = "",
+) -> str:
+    """Build the public G2B ``개찰결과`` deep link.
+
+    PBOC007_01 expects the same flat parameters that the official notice-detail
+    screen wraps in its popup request.  ``pbancType=pbanc`` is essential; without
+    it the page treats the request as a classification-list transition and does
+    not load the requested opening result.
+    """
+    if not notice_no:
+        return ""
+
+    resolved_business_code = business_code or {
+        "물품": "01",
+        "외자": "02",
+        "서비스": "05",
+        "용역": "05",
+        "일반용역": "05",
+        "기술용역": "05",
+        "공사": "07",
+    }.get(business_type, "")
+    resolved_progress_code = progress_code or {
+        "개찰완료": "입160004",
+        "유찰": "입160005",
+        "재입찰": "입160006",
+        "입찰취소": "입160012",
+        "취소": "입160012",
+    }.get(progress_status, "")
+
+    params = {
+        "pbancType": "pbanc",
+        "bidPbancNo": notice_no,
+        "bidPbancOrd": notice_ord or "000",
+        "reBidNo": rebid_no or "000",
+        "bidClsfNo": bid_clsfc_no or "0",
+    }
+    if resolved_progress_code:
+        params["bidPgstCd"] = resolved_progress_code
+    if resolved_business_code:
+        params["prcmBsneSeCd"] = resolved_business_code
+    return f"https://www.g2b.go.kr/link/PBOC007_01/single/?{urlencode(params)}"
+
+
 def _notice_status(item: dict[str, Any], notice_name: str) -> str:
     status = _first_text(
         item,
@@ -255,7 +307,7 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     award_amount = award_amount or opening_company.get("amount", "")
     award_rate = _first_text(item, "sucsfbidRate", "scsbidRate", "bidRate") or opening_company.get("rate", "")
     rebid_no = _first_text(item, "rbidNo", "rebidNo") or "000"
-    bid_clsfc_no = _first_text(item, "bidClsfcNo", "bidClassNo") or "0"
+    bid_clsfc_no = _first_text(item, "bidClsfcNo", "bidClsfNo", "bidClassNo") or "0"
     normalized_type = _normalized_result_business_type(item, business_type)
     result_id = ":".join(
         [
@@ -273,7 +325,16 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
         "opengResultDtlUrl",
         "bidOpengRsltUrl",
         "opengRsltUrl",
-    ) or detail_url
+    ) or _opening_result_detail_url(
+        notice_no,
+        notice_ord,
+        bid_clsfc_no,
+        rebid_no,
+        normalized_type,
+        progress_status,
+        business_code=_first_text(item, "prcmBsneSeCd", "bsnsDivCd"),
+        progress_code=_first_text(item, "bidPgstCd", "bidPrcsStatCd"),
+    )
     return {
         "result_id": result_id,
         "business_type": normalized_type,
