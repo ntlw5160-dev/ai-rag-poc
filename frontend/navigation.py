@@ -26,6 +26,7 @@ class P:
     SCR012_KNOWLEDGE_DETAIL = "screens/scr012_knowledge_detail.py"
     SCR014_BID_SEARCH = "screens/scr014_bid_search.py"
     SCR015_BID_RESULT_SEARCH = "screens/scr015_bid_result_search.py"
+    SCR019_BID_MAILING = "screens/scr019_bid_mailing.py"
     SCR016_PROCUREMENT_RESULTS = "screens/scr016_procurement_results.py"
     SCR017_PROCUREMENT_MONITOR = "screens/scr017_procurement_monitor.py"
     SCR018_PROCUREMENT_ANALYSIS = "screens/scr018_procurement_analysis.py"
@@ -39,7 +40,7 @@ def page_link(path: str, **kwargs):
 def build_navigation() -> dict[str, list[st.Page]]:
     # 업무 페이지는 항상 navigation에 등록해야 로그인 직후 st.switch_page()가 동작합니다.
     menu: dict[str, list[st.Page]] = {
-        "개요": [st.Page(P.HOME, title="홈", icon=":material/space_dashboard:", default=True)],
+        "": [st.Page(P.HOME, title="Home", default=True)],
         "RFP 분석": [
             st.Page(P.SCR005_MAIN, title="프로젝트·RFP 업로드", icon=":material/dashboard:"),
             st.Page(P.SCR006_ANALYSIS_RESULT, title="RFP 분석 결과", icon=":material/analytics:"),
@@ -52,6 +53,7 @@ def build_navigation() -> dict[str, list[st.Page]]:
         "나라장터 조회": [
             st.Page(P.SCR014_BID_SEARCH, title="입찰공고 검색", icon=":material/travel_explore:"),
             st.Page(P.SCR015_BID_RESULT_SEARCH, title="입찰결과 조회", icon=":material/fact_check:"),
+            st.Page(P.SCR019_BID_MAILING, title="입찰공고 메일링", icon=":material/mail:"),
         ],
         "계정": [
             st.Page(P.SCR001_LOGIN, title="로그인", icon=":material/login:"),
