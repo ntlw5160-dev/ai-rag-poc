@@ -3,9 +3,12 @@ from __future__ import annotations
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+import hashlib
+import json
 import logging
 import math
 import os
+from pathlib import Path
 import secrets
 from threading import Lock
 import time
@@ -31,8 +34,11 @@ PUBLIC_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사", "�
 KOREA_TIMEZONE = timezone(timedelta(hours=9))
 _RAW_SEARCH_CACHE_MAX_ENTRIES = 16
 _FILTERED_SEARCH_CACHE_MAX_ENTRIES = 16
+_DEMAND_PAGE_CACHE_MAX_ENTRIES = 512
+_DEMAND_PAGE_CACHE_DIR = Path(__file__).resolve().parents[2] / ".cache" / "nara_bid_demand_pages"
 _raw_search_cache: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]], int]] = {}
 _raw_search_cache_lock = Lock()
+_demand_page_cache_lock = Lock()
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -224,6 +230,79 @@ def _date_windows(start_date: date | None, end_date: date | None, *, max_days: i
     return windows
 
 
+def _demand_page_cache_key(
+    *,
+    operation: str,
+    page_no: int,
+    rows: int,
+    start_date: date | None,
+    end_date: date | None,
+    keyword: str | None,
+    demand_org_name: str,
+) -> str:
+    payload = {
+        "base_url": settings.nara_api_base_url.rstrip("/"),
+        "operation": operation,
+        "page_no": page_no,
+        "rows": rows,
+        "start_date": start_date.isoformat() if start_date else None,
+        "end_date": end_date.isoformat() if end_date else None,
+        "keyword": _text(keyword).lower(),
+        "demand_org_name": _text(demand_org_name).lower(),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _demand_page_cache_ttl(end_date: date | None) -> int:
+    normal_ttl = max(int(settings.nara_bid_search_cache_ttl_seconds or 0), 0)
+    if end_date is None or end_date >= datetime.now(KOREA_TIMEZONE).date():
+        return normal_ttl
+    history_ttl = max(int(getattr(settings, "nara_demand_history_cache_ttl_seconds", 86400) or 0), 0)
+    return max(normal_ttl, history_ttl)
+
+
+def _effective_search_workers(configured_workers: int, first_page_job_count: int, *, demand_search: bool) -> int:
+    configured_workers = max(min(int(configured_workers or 1), 16), 1)
+    if not demand_search:
+        return configured_workers
+    return min(max(configured_workers, first_page_job_count), 16)
+
+
+def _get_cached_demand_page(cache_key: str, *, end_date: date | None) -> dict[str, Any] | None:
+    ttl_seconds = _demand_page_cache_ttl(end_date)
+    if ttl_seconds <= 0:
+        return None
+    cache_path = _DEMAND_PAGE_CACHE_DIR / f"{cache_key}.json"
+    try:
+        if time.time() - cache_path.stat().st_mtime > ttl_seconds:
+            cache_path.unlink(missing_ok=True)
+            return None
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _set_cached_demand_page(cache_key: str, payload: dict[str, Any]) -> None:
+    try:
+        with _demand_page_cache_lock:
+            _DEMAND_PAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache_files = list(_DEMAND_PAGE_CACHE_DIR.glob("*.json"))
+            if len(cache_files) >= _DEMAND_PAGE_CACHE_MAX_ENTRIES:
+                oldest = min(cache_files, key=lambda path: path.stat().st_mtime)
+                oldest.unlink(missing_ok=True)
+            cache_path = _DEMAND_PAGE_CACHE_DIR / f"{cache_key}.json"
+            temporary_path = cache_path.with_suffix(f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
+            temporary_path.write_text(
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            temporary_path.replace(cache_path)
+    except (OSError, TypeError, ValueError):
+        logger.warning("나라장터 수요기관 디스크 캐시 저장에 실패했습니다.", exc_info=True)
+
+
 def _get_cached_raw_search(
     cache_key: tuple[Any, ...],
 ) -> tuple[list[dict[str, Any]], int] | None:
@@ -345,6 +424,22 @@ def _fetch_bid_page(
     demand_org_name: str | None,
     client: httpx.Client | None = None,
 ) -> dict[str, Any]:
+    demand_cache_key = None
+    if _text(demand_org_name):
+        demand_cache_key = _demand_page_cache_key(
+            operation=operation,
+            page_no=page_no,
+            rows=rows,
+            start_date=start_date,
+            end_date=end_date,
+            keyword=keyword,
+            demand_org_name=_text(demand_org_name),
+        )
+        cached_page = _get_cached_demand_page(demand_cache_key, end_date=end_date)
+        if cached_page is not None:
+            cached_page["source"] = "demand_disk_cache"
+            return cached_page
+
     url = f"{settings.nara_api_base_url.rstrip('/')}/{operation}"
     params = _base_params(api_key, start_date, end_date, page_no, rows, keyword, demand_org_name)
     if client is None:
@@ -357,12 +452,16 @@ def _fetch_bid_page(
     if header.get("resultCode") not in (None, "00"):
         raise ValueError(str(header.get("resultMsg") or header.get("resultCode")))
     body = payload.get("response", {}).get("body", {})
-    return {
+    result = {
         "item_type": item_type,
         "page_no": page_no,
         "total_count": int(body.get("totalCount") or 0),
         "items": body.get("items") or [],
+        "source": "nara_api",
     }
+    if demand_cache_key is not None:
+        _set_cached_demand_page(demand_cache_key, result)
+    return result
 
 
 def _collect_matching_notices(
@@ -524,13 +623,21 @@ def search_bid_notices(
             for operation, item_type in operation_items.items()
             for window_start, window_end in date_windows
         ]
+        # 수요기관명 조회는 나라장터 서버의 응답시간이 길다. 첫 페이지
+        # 요청을 대기열에 두지 않고(최대 16개) 동시에 시작해 총 대기시간을
+        # 가장 느린 요청 한 건에 가깝게 제한한다.
+        effective_workers = _effective_search_workers(
+            max_workers,
+            len(first_page_jobs),
+            demand_search=bool(_text(demand_org_name)),
+        )
         limits = httpx.Limits(
-            max_connections=max_workers,
-            max_keepalive_connections=max_workers,
+            max_connections=effective_workers,
+            max_keepalive_connections=effective_workers,
         )
         with (
             httpx.Client(timeout=settings.nara_api_timeout_seconds, limits=limits) as client,
-            ThreadPoolExecutor(max_workers=max_workers) as executor,
+            ThreadPoolExecutor(max_workers=effective_workers) as executor,
         ):
             future_map = {
                 executor.submit(
@@ -631,7 +738,7 @@ def search_bid_notices(
     }
     logger.info(
         "bid_search timing total=%.3fs source=%s api=%.3fs filter=%.3fs sort=%.3fs "
-        "requests=%d pages=%d raw_items=%d filtered=%d errors=%d",
+        "requests=%d pages=%d demand_disk_pages=%d raw_items=%d filtered=%d errors=%d",
         time.perf_counter() - search_started_at,
         "raw_cache" if raw_cache_hit else "nara_api",
         raw_elapsed,
@@ -639,6 +746,7 @@ def search_bid_notices(
         sort_elapsed,
         api_request_count,
         len(fetched_pages),
+        sum(1 for page in fetched_pages if page.get("source") == "demand_disk_cache"),
         sum(len(page.get("items") or []) for page in fetched_pages),
         len(all_matches),
         len(errors),

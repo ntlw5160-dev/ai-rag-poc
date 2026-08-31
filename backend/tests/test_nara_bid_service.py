@@ -45,6 +45,60 @@ def test_base_params_passes_pps_search_conditions_to_api():
     assert params["dminsttNm"] == "인천국제공항공사"
 
 
+def test_demand_search_starts_all_first_page_jobs_concurrently():
+    assert service._effective_search_workers(8, 12, demand_search=True) == 12
+    assert service._effective_search_workers(8, 20, demand_search=True) == 16
+    assert service._effective_search_workers(8, 12, demand_search=False) == 8
+
+
+def test_demand_page_disk_cache_reuses_api_response(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "_DEMAND_PAGE_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(service.settings, "nara_bid_search_cache_ttl_seconds", 300)
+    monkeypatch.setattr(service.settings, "nara_demand_history_cache_ttl_seconds", 86400)
+
+    calls = 0
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {"totalCount": 1, "items": [_raw_notice("R26BK00000100", "000")]},
+                }
+            }
+
+    class FakeClient:
+        def get(self, _url, *, params):
+            nonlocal calls
+            calls += 1
+            assert params["dminsttNm"] == "인천국제공항공사"
+            return FakeResponse()
+
+    kwargs = {
+        "api_key": "secret",
+        "item_type": "물품",
+        "operation": service.BID_OPERATION_BY_TYPE["물품"],
+        "page_no": 1,
+        "rows": 999,
+        "start_date": date(2026, 8, 1),
+        "end_date": date(2026, 8, 31),
+        "keyword": None,
+        "demand_org_name": "인천국제공항공사",
+        "client": FakeClient(),
+    }
+
+    first = service._fetch_bid_page(**kwargs)
+    second = service._fetch_bid_page(**kwargs)
+
+    assert calls == 1
+    assert first["source"] == "nara_api"
+    assert second["source"] == "demand_disk_cache"
+    assert second["total_count"] == 1
+
+
 def test_collect_matches_splits_service_types_and_keeps_latest_order():
     pages = [
         {
