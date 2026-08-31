@@ -193,7 +193,7 @@ with st.container(border=True):
     with name_cols[2]:
         demand_org_name = st.text_input("수요기관", placeholder="수요기관명을 입력하세요", key="bid_result_search_demand_org")
     with name_cols[3]:
-        company_name = st.text_input("업체명", placeholder="낙찰예정자명을 입력하세요", key="bid_result_search_company_name")
+        company_name = st.text_input("업체명", placeholder="개찰결과 업체명을 입력하세요", key="bid_result_search_company_name")
 
     filter_cols = st.columns(2, gap="large")
     with filter_cols[0]:

@@ -74,6 +74,18 @@ RAW_COMPANY_NAME_FIELDS = (
     "corpNm",
 )
 
+# 나라장터 "개찰결과" 상세의 업체명에 대응하는 필드만 사용한다.
+# 최종낙찰자/낙찰예정자 전용 필드는 의도적으로 포함하지 않는다.
+OPENING_COMPANY_NAME_FIELDS = (
+    "prcbdrNm",
+    "opengEntrpsNm",
+    "bidEntrpsNm",
+    "entrpsNm",
+    "opengCorpNm",
+    "corpNm",
+    "grpNm",
+)
+
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
     "용역": "getOpengResultListInfoServc",
@@ -290,16 +302,11 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     award_date = _first_text(item, "sucsfbidDate", "scsbidDt", "fnlSucsfDate", "cntrctCnclsDt")
     winner_name = _first_text(
         item,
-        "prcbdrNm",
         "sucsfbidEntrpsNm",
         "sucsfbidCorpNm",
         "fnlSucsfEntrpsNm",
         "fnlSucsfCorpNm",
         "bidwinnrNm",
-        "bidEntrpsNm",
-        "opengEntrpsNm",
-        "corpNm",
-        "entrpsNm",
     )
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
     result_status = _first_text(item, "opengRsltDivNm", "opengResultDivNm", "bidResultNm", "bidRsltNm", "bidPrcsStatNm", "progrsDivCdNm")
@@ -726,10 +733,12 @@ def _matches_result_filters(
     if _text(demand_org_name).lower() not in _text(result.get("demand_org_name")).lower():
         return False
     if _text(company_name):
-        # 화면의 "업체명" 조건은 결과 표의 "낙찰예정자" 한 컬럼에만
-        # 대응한다. 참가업체/개찰업체/원문 전체 값으로 범위를 넓히지 않는다.
-        prospective_winner = _text(result.get("prospective_winner_name") or result.get("winner_name"))
-        if _text(company_name).lower() not in prospective_winner.lower():
+        # 화면의 "업체명"은 나라장터 개찰결과 상세의 참가업체명이다.
+        # 공고명이나 낙찰예정자 등 다른 값에 우연히 포함된 경우는 제외한다.
+        matched_opening_company = _text(result.get("matched_company_name")) or _opening_company_name_match(
+            result.get("raw") or {}, company_name
+        )
+        if not matched_opening_company:
             return False
     if business_types and _text(result.get("business_type")) not in business_types:
         return False
@@ -770,6 +779,27 @@ def _raw_company_name_match(
             value = _text(value)
             if value and keyword in value.lower():
                 return value
+    return ""
+
+
+def _opening_company_name_match(item: dict[str, Any], keyword: str | None) -> str:
+    """Match only company names shown in the G2B opening-result bidder list."""
+    keyword = _text(keyword).lower()
+    if not keyword:
+        return ""
+
+    for field in OPENING_COMPANY_NAME_FIELDS:
+        value = _text(item.get(field))
+        if value and keyword in value.lower():
+            return value
+
+    # 목록 API는 여러 개찰업체를 ``업체명^사업자번호^...`` 형식의 줄 목록으로
+    # 묶어서 반환하기도 한다. 각 줄의 첫 항목(업체명)만 비교한다.
+    combined = _first_text(item, "opengCorpInfo", "opengEntrpsInfo")
+    for line in re.split(r"<br\s*/?>|\r?\n", combined, flags=re.IGNORECASE):
+        company = _text(line.split("^", 1)[0])
+        if company and keyword in company.lower():
+            return company
     return ""
 
 
@@ -948,9 +978,9 @@ def _result_search_specs(
     """Build the smallest set of upstream searches for the entered fields.
 
     A notice-only search must not fan out into every company-name API mode. The
-    company field maps only to the displayed prospective winner. Using a
-    single upstream winner-name field prevents the previous fan-out over
-    participant/opening-company APIs and its unfiltered fallback scans.
+    company field maps only to the bidder-company name on the opening-result
+    detail page. Using one upstream participant-name field prevents fan-out
+    over winner/final-winner/fallback APIs.
     """
     # 번호가 함께 입력되면 가장 선택도가 높은 공고번호 직접조회를 먼저
     # 사용하고 나머지 조건은 결과 컬럼에 후처리한다.
@@ -958,7 +988,7 @@ def _result_search_specs(
         return [("notice-number", None, RESULT_OPERATION_BY_TYPE, None)]
     if _text(company_name):
         value = _text(company_name)
-        return [("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE, value)]
+        return [("opening-company", "prcbdrNm", RESULT_OPERATION_BY_TYPE, value)]
     if _text(legacy_keyword):
         return [(*spec, _text(legacy_keyword)) for spec in _keyword_search_specs(legacy_keyword)]
     label = "notice" if _text(notice_name) else "all"
@@ -1043,12 +1073,7 @@ def _collect_matching_results(
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
             if _text(company_name):
-                prospective_winner = _text(result.get("prospective_winner_name") or result.get("winner_name"))
-                matched_company_name = (
-                    prospective_winner
-                    if _text(company_name).lower() in prospective_winner.lower()
-                    else ""
-                )
+                matched_company_name = _opening_company_name_match(raw_item, company_name)
             else:
                 is_company_search = _text(search_field).lower() not in ("", "bidntcenm")
                 matched_company_name = _raw_company_name_match(
@@ -1058,7 +1083,7 @@ def _collect_matching_results(
                 )
             if matched_company_name:
                 result["matched_company_name"] = matched_company_name
-                if not result.get("winner_name") or result.get("winner_name") == "-":
+                if not _text(company_name) and (not result.get("winner_name") or result.get("winner_name") == "-"):
                     result["winner_name"] = matched_company_name
 
             if _matches_result_filters(
