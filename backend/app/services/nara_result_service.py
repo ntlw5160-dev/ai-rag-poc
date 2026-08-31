@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from datetime import date, timedelta
+import logging
 import math
 import os
+import secrets
+from threading import Lock
+import time
 from typing import Any
 
 import httpx
@@ -16,16 +21,21 @@ RESULT_OPERATION_BY_TYPE = {
     "전체": "",
     "서비스": "getOpengResultListInfoServcPPSSrch",
     "용역": "getOpengResultListInfoServcPPSSrch",
+    "일반용역": "getOpengResultListInfoServcPPSSrch",
+    "기술용역": "getOpengResultListInfoServcPPSSrch",
     "물품": "getOpengResultListInfoThngPPSSrch",
     "공사": "getOpengResultListInfoCnstwkPPSSrch",
     "외자": "getOpengResultListInfoFrgcptPPSSrch",
 }
 
 RESULT_SEARCH_TYPES = ["서비스", "물품", "공사", "외자"]
+PUBLIC_RESULT_BUSINESS_TYPES = ["물품", "일반용역", "기술용역", "공사", "기타"]
 
 SUCCESS_BID_OPERATION_BY_TYPE = {
     "서비스": "getScsbidListSttusServcPPSSrch",
     "용역": "getScsbidListSttusServcPPSSrch",
+    "일반용역": "getScsbidListSttusServcPPSSrch",
+    "기술용역": "getScsbidListSttusServcPPSSrch",
     "물품": "getScsbidListSttusThngPPSSrch",
     "공사": "getScsbidListSttusCnstwkPPSSrch",
     "외자": "getScsbidListSttusFrgcptPPSSrch",
@@ -65,6 +75,8 @@ RAW_COMPANY_NAME_FIELDS = (
 OPENING_RESULT_OPERATION_BY_TYPE = {
     "서비스": "getOpengResultListInfoServc",
     "용역": "getOpengResultListInfoServc",
+    "일반용역": "getOpengResultListInfoServc",
+    "기술용역": "getOpengResultListInfoServc",
     "물품": "getOpengResultListInfoThng",
     "공사": "getOpengResultListInfoCnstwk",
     "외자": "getOpengResultListInfoFrgcpt",
@@ -73,6 +85,22 @@ OPENING_RESULT_OPERATION_BY_TYPE = {
 OPENING_COMPLETED_OPERATION = "getOpengResultListInfoOpengCompt"
 OPENING_FAILING_OPERATION = "getOpengResultListInfoFailing"
 OPENING_REBID_OPERATION = "getOpengResultListInfoRebid"
+
+_FILTERED_RESULT_CACHE_MAX_ENTRIES = 16
+logger = logging.getLogger("uvicorn.error")
+
+
+@dataclass
+class _FilteredResultCacheEntry:
+    created_at: float
+    search_id: str
+    items: list[dict[str, Any]]
+    api_total_count: int
+
+
+_filtered_result_cache: dict[tuple[Any, ...], _FilteredResultCacheEntry] = {}
+_filtered_result_id_index: dict[str, tuple[Any, ...]] = {}
+_filtered_result_cache_lock = Lock()
 
 
 def _date_param(value: date | None, suffix: str) -> str | None:
@@ -148,6 +176,13 @@ def _date_windows_for_search(search_label: str, start_date: date | None, end_dat
     return _date_windows(start_date, end_date)
 
 
+def _normalized_result_business_type(item: dict[str, Any], business_type: str) -> str:
+    if business_type not in {"서비스", "용역", "일반용역", "기술용역"}:
+        return business_type
+    service_division = _first_text(item, "srvceDivNm", "srvceDivCdNm", "serviceDivNm")
+    return "기술용역" if "기술" in service_division else "일반용역"
+
+
 def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, Any]:
     notice_no = _first_text(item, "bidNtceNo", "bidNo")
     notice_ord = _first_text(item, "bidNtceOrd", "bidOrd", "bidNtceOdr") or "000"
@@ -169,9 +204,10 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     )
     award_amount = _first_text(item, "sucsfbidAmt", "fnlSucsfAmt", "scsbidAmt", "cntrctAmt")
     result_status = _first_text(item, "opengRsltDivNm", "opengResultDivNm", "bidResultNm", "bidRsltNm", "bidPrcsStatNm", "progrsDivCdNm")
+    normalized_type = _normalized_result_business_type(item, business_type)
     result_id = ":".join(
         [
-            business_type,
+            normalized_type,
             notice_no or "-",
             notice_ord or "-",
             open_date or award_date or "-",
@@ -182,7 +218,7 @@ def normalize_bid_result(item: dict[str, Any], business_type: str) -> dict[str, 
     )
     return {
         "result_id": result_id,
-        "business_type": business_type,
+        "business_type": normalized_type,
         "bid_notice_no": notice_no,
         "bid_notice_ord": notice_ord,
         "notice_name": notice_name,
@@ -223,6 +259,81 @@ def _pick_int(value: str) -> int | None:
         return int(digits)
     except ValueError:
         return None
+
+
+def _remove_filtered_result_cache_entry(cache_key: tuple[Any, ...]) -> None:
+    entry = _filtered_result_cache.pop(cache_key, None)
+    if entry is not None:
+        _filtered_result_id_index.pop(entry.search_id, None)
+
+
+def _get_cached_filtered_results(
+    *,
+    cache_key: tuple[Any, ...] | None = None,
+    search_id: str | None = None,
+) -> _FilteredResultCacheEntry | None:
+    ttl_seconds = max(int(settings.nara_bid_search_cache_ttl_seconds or 0), 0)
+    if ttl_seconds == 0:
+        return None
+    now = time.monotonic()
+    with _filtered_result_cache_lock:
+        resolved_key = _filtered_result_id_index.get(search_id) if search_id else cache_key
+        if resolved_key is None:
+            return None
+        entry = _filtered_result_cache.get(resolved_key)
+        if entry is None or (search_id and entry.search_id != search_id):
+            return None
+        if now - entry.created_at > ttl_seconds:
+            _remove_filtered_result_cache_entry(resolved_key)
+            return None
+        return entry
+
+
+def _set_cached_filtered_results(
+    cache_key: tuple[Any, ...],
+    items: list[dict[str, Any]],
+    api_total_count: int,
+) -> _FilteredResultCacheEntry | None:
+    if int(settings.nara_bid_search_cache_ttl_seconds or 0) <= 0:
+        return None
+    entry = _FilteredResultCacheEntry(
+        created_at=time.monotonic(),
+        search_id=secrets.token_urlsafe(18),
+        items=list(items),
+        api_total_count=api_total_count,
+    )
+    with _filtered_result_cache_lock:
+        previous = _filtered_result_cache.get(cache_key)
+        if previous is not None:
+            _filtered_result_id_index.pop(previous.search_id, None)
+        elif len(_filtered_result_cache) >= _FILTERED_RESULT_CACHE_MAX_ENTRIES:
+            oldest_key = min(
+                _filtered_result_cache,
+                key=lambda key: _filtered_result_cache[key].created_at,
+            )
+            _remove_filtered_result_cache_entry(oldest_key)
+        _filtered_result_cache[cache_key] = entry
+        _filtered_result_id_index[entry.search_id] = cache_key
+    return entry
+
+
+def _page_from_cached_results(
+    entry: _FilteredResultCacheEntry,
+    *,
+    page_no: int,
+    num_of_rows: int,
+) -> dict[str, Any]:
+    start = (page_no - 1) * num_of_rows
+    end = start + num_of_rows
+    return {
+        "search_id": entry.search_id,
+        "page_no": page_no,
+        "num_of_rows": num_of_rows,
+        "api_total_count": entry.api_total_count,
+        "filtered_count": len(entry.items),
+        "items": [dict(item) for item in entry.items[start:end]],
+        "errors": [],
+    }
 
 
 def _normalize_result_reason(participant: dict[str, Any], winner_name: str | None) -> str:
@@ -434,6 +545,51 @@ def _matches_filter(result: dict[str, Any], keyword: str | None, demand_org_name
     return True
 
 
+def _matches_result_filters(
+    result: dict[str, Any],
+    *,
+    notice_name: str | None = None,
+    bid_notice_no: str | None = None,
+    demand_org_name: str | None = None,
+    company_name: str | None = None,
+    business_types: set[str] | None = None,
+    min_estimated_price: int | None = None,
+    max_estimated_price: int | None = None,
+    legacy_keyword: str | None = None,
+) -> bool:
+    if _text(notice_name).lower() not in _text(result.get("notice_name")).lower():
+        return False
+    requested_no = "".join(ch for ch in _text(bid_notice_no).lower() if ch.isalnum())
+    actual_no = "".join(
+        ch
+        for ch in f"{_text(result.get('bid_notice_no'))}{_text(result.get('bid_notice_ord'))}".lower()
+        if ch.isalnum()
+    )
+    if requested_no and requested_no not in actual_no:
+        return False
+    if _text(demand_org_name).lower() not in _text(result.get("demand_org_name")).lower():
+        return False
+    if _text(company_name):
+        company_searchable = " ".join(
+            [
+                _text(result.get("winner_name")),
+                _text(result.get("matched_company_name")),
+            ]
+        ).lower()
+        if _text(company_name).lower() not in company_searchable:
+            return False
+    if business_types and _text(result.get("business_type")) not in business_types:
+        return False
+    price = _pick_int(result.get("estimated_price") or result.get("budget_amount") or "")
+    if min_estimated_price is not None and (price is None or price < min_estimated_price):
+        return False
+    if max_estimated_price is not None and (price is None or price > max_estimated_price):
+        return False
+    if _text(legacy_keyword) and not _matches_filter(result, legacy_keyword, None):
+        return False
+    return True
+
+
 def _raw_item_matches_keyword(item: dict[str, Any], keyword: str | None) -> bool:
     keyword = _text(keyword).lower()
     if not keyword:
@@ -556,8 +712,10 @@ def _base_params(
     page_no: int,
     rows: int,
     *,
-    keyword: str | None = None,
-    keyword_field: str | None = "bidNtceNm",
+    notice_name: str | None = None,
+    bid_notice_no: str | None = None,
+    search_value: str | None = None,
+    search_field: str | None = None,
     demand_org_name: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
@@ -565,8 +723,8 @@ def _base_params(
         "pageNo": page_no,
         "numOfRows": rows,
         "type": "json",
-        # 1: 공고일, 2: 개찰일, 3: 입찰공고번호로 쓰이는 서비스라 날짜검색은 개찰일 기준으로 맞춘다.
-        "inqryDiv": "2",
+        # 화면의 공고기간은 공고일 기준(1), 공고번호가 있으면 번호 직접조회(3)로 요청한다.
+        "inqryDiv": "3" if _text(bid_notice_no) else "1",
     }
     begin = _date_param(start_date, "0000")
     end = _date_param(end_date, "2359")
@@ -574,8 +732,12 @@ def _base_params(
         params["inqryBgnDt"] = begin
     if end:
         params["inqryEndDt"] = end
-    if _text(keyword) and keyword_field and not keyword_field.startswith("__"):
-        params[keyword_field] = _text(keyword)
+    if _text(notice_name):
+        params["bidNtceNm"] = _text(notice_name)
+    if _text(bid_notice_no):
+        params["bidNtceNo"] = _text(bid_notice_no).split("-")[0]
+    if _text(search_value) and search_field and not search_field.startswith("__"):
+        params[search_field] = _text(search_value)
     if _text(demand_org_name):
         params["dminsttNm"] = _text(demand_org_name)
     return params
@@ -610,6 +772,39 @@ def _keyword_search_specs(keyword: str | None) -> list[tuple[str, str | None, di
     ]
 
 
+def _result_search_specs(
+    *,
+    notice_name: str | None,
+    bid_notice_no: str | None,
+    company_name: str | None,
+    legacy_keyword: str | None,
+) -> list[tuple[str, str | None, dict[str, str], str | None]]:
+    """Build the smallest set of upstream searches for the entered fields.
+
+    A notice-only search must not fan out into every company-name API mode.  A
+    company search still uses the supported winner/participant fields because
+    the public result endpoints use different field names by operation.
+    """
+    if _text(company_name):
+        value = _text(company_name)
+        return [
+            (label, field, operation_map, value)
+            for label, field, operation_map in [
+                ("winner", "sucsfbidEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+                ("winner-corp", "sucsfbidCorpNm", SUCCESS_BID_OPERATION_BY_TYPE),
+                ("final-winner", "fnlSucsfEntrpsNm", SUCCESS_BID_OPERATION_BY_TYPE),
+                ("success-participant", "prcbdrNm", SUCCESS_BID_OPERATION_BY_TYPE),
+                ("opening-participant", "prcbdrNm", RESULT_OPERATION_BY_TYPE),
+                ("opening-company", "opengEntrpsNm", RESULT_OPERATION_BY_TYPE),
+                ("opening-company-fallback", "__raw_company__", RESULT_OPERATION_BY_TYPE),
+            ]
+        ]
+    if _text(legacy_keyword):
+        return [(*spec, _text(legacy_keyword)) for spec in _keyword_search_specs(legacy_keyword)]
+    label = "notice-number" if _text(bid_notice_no) else "notice" if _text(notice_name) else "all"
+    return [(label, None, RESULT_OPERATION_BY_TYPE, None)]
+
+
 def _search_mode_max_pages(search_label: str, total_pages: int, max_scan_pages: int) -> int:
     if search_label.endswith("-fallback"):
         return min(total_pages, max_scan_pages)
@@ -626,24 +821,30 @@ def _fetch_result_page(
     rows: int,
     start_date: date | None,
     end_date: date | None,
-    keyword: str | None,
-    keyword_field: str | None,
+    notice_name: str | None,
+    bid_notice_no: str | None,
+    search_value: str | None,
+    search_field: str | None,
     demand_org_name: str | None,
+    client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     url = f"{settings.nara_result_api_base_url.rstrip('/')}/{operation}"
-    response = httpx.get(
-        url,
-        params=_base_params(
-            api_key,
-            start_date,
-            end_date,
-            page_no,
-            rows,
-            keyword=keyword,
-            keyword_field=keyword_field,
-            demand_org_name=demand_org_name,
-        ),
-        timeout=settings.nara_api_timeout_seconds,
+    params = _base_params(
+        api_key,
+        start_date,
+        end_date,
+        page_no,
+        rows,
+        notice_name=notice_name,
+        bid_notice_no=bid_notice_no,
+        search_value=search_value,
+        search_field=search_field,
+        demand_org_name=demand_org_name,
+    )
+    response = (
+        client.get(url, params=params)
+        if client is not None
+        else httpx.get(url, params=params, timeout=settings.nara_api_timeout_seconds)
     )
     _raise_nara_http_error(response, service_label="나라장터 입찰결과")
     payload = response.json()
@@ -653,7 +854,7 @@ def _fetch_result_page(
     body = payload.get("response", {}).get("body", {})
     return {
         "item_type": item_type,
-        "keyword_field": keyword_field,
+        "search_field": search_field,
         "page_no": page_no,
         "total_count": int(body.get("totalCount") or 0),
         "items": _items_from_payload(payload),
@@ -662,27 +863,28 @@ def _fetch_result_page(
 
 def _collect_matching_results(
     pages: list[dict[str, Any]],
-    keyword: str | None,
+    notice_name: str | None,
+    bid_notice_no: str | None,
     demand_org_name: str | None,
-    api_key: str | None = None,
-    errors: list[str] | None = None,
+    company_name: str | None,
+    business_types: set[str] | None = None,
+    min_estimated_price: int | None = None,
+    max_estimated_price: int | None = None,
+    legacy_keyword: str | None = None,
 ) -> list[dict[str, Any]]:
     matches: list[dict[str, Any]] = []
     seen_result_ids: set[str] = set()
     for page in pages:
         item_type = page["item_type"]
-        keyword_field = page.get("keyword_field")
+        search_field = page.get("search_field")
         for raw_item in page.get("items") or []:
             result = normalize_bid_result(raw_item, item_type)
             if result["result_id"] in seen_result_ids:
                 continue
-            if not _matches_demand_filter(result, demand_org_name):
-                continue
-
-            is_company_search = _text(keyword_field).lower() not in ("", "bidntcenm")
+            is_company_search = bool(_text(company_name)) or _text(search_field).lower() not in ("", "bidntcenm")
             matched_company_name = _raw_company_name_match(
                 raw_item,
-                keyword,
+                company_name or legacy_keyword,
                 fallback_any_value=is_company_search,
             )
             if matched_company_name:
@@ -690,8 +892,16 @@ def _collect_matching_results(
                 if not result.get("winner_name") or result.get("winner_name") == "-":
                     result["winner_name"] = matched_company_name
 
-            if _matches_filter(result, keyword, demand_org_name) or (
-                is_company_search and _raw_item_matches_keyword(raw_item, keyword)
+            if _matches_result_filters(
+                result,
+                notice_name=notice_name,
+                bid_notice_no=bid_notice_no,
+                demand_org_name=demand_org_name,
+                company_name=company_name,
+                business_types=business_types,
+                min_estimated_price=min_estimated_price,
+                max_estimated_price=max_estimated_price,
+                legacy_keyword=legacy_keyword,
             ):
                 seen_result_ids.add(result["result_id"])
                 matches.append(result)
@@ -757,35 +967,120 @@ def _enrich_award_summary(api_key: str, result: dict[str, Any]) -> None:
 def search_bid_results(
     *,
     keyword: str | None = None,
+    notice_name: str | None = None,
+    bid_notice_no: str | None = None,
     demand_org_name: str | None = None,
+    company_name: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     business_type: str | None = "전체",
+    business_types: list[str] | None = None,
+    min_estimated_price: int | None = None,
+    max_estimated_price: int | None = None,
     page_no: int = 1,
-    num_of_rows: int = 10,
+    num_of_rows: int = 100,
+    search_id: str | None = None,
 ) -> dict[str, Any]:
+    search_started_at = time.perf_counter()
     api_key = _result_api_key()
     if not api_key:
         raise ValueError("NARA_RESULT_API_KEY 또는 NARA_API_KEY를 backend/.env에 설정하세요.")
 
-    selected_types = RESULT_SEARCH_TYPES if not business_type or business_type == "전체" else [business_type]
-    api_rows = 100
+    if search_id:
+        cached_by_id = _get_cached_filtered_results(search_id=search_id)
+        if cached_by_id is not None:
+            response = _page_from_cached_results(cached_by_id, page_no=page_no, num_of_rows=num_of_rows)
+            logger.info(
+                "bid_result_search timing total=%.3fs source=search_id page=%d rows=%d filtered=%d",
+                time.perf_counter() - search_started_at,
+                page_no,
+                num_of_rows,
+                len(cached_by_id.items),
+            )
+            return response
+
+    if business_types is not None:
+        selected_types = [item for item in business_types if item in PUBLIC_RESULT_BUSINESS_TYPES]
+    elif not business_type or business_type == "전체":
+        selected_types = list(PUBLIC_RESULT_BUSINESS_TYPES)
+    else:
+        selected_types = [business_type]
+    selected_type_set = set(selected_types)
+    if "서비스" in selected_type_set or "용역" in selected_type_set:
+        selected_type_set.discard("서비스")
+        selected_type_set.discard("용역")
+        selected_type_set.update({"일반용역", "기술용역"})
+
+    api_rows = max(min(int(settings.nara_api_page_size or 999), 999), 100)
     max_scan_pages = max(int(settings.nara_api_max_scan_pages or 1), 1)
     max_workers = max(min(int(settings.nara_api_parallel_workers or 4), 16), 1)
     errors: list[str] = []
+    if "기타" in selected_type_set:
+        errors.append("나라장터 낙찰정보서비스에는 '기타' 전용 조회 기능이 없어 기타 결과는 제외됩니다.")
     api_total_count = 0
     fetched_pages: list[dict[str, Any]] = []
-    keyword_specs = _keyword_search_specs(keyword)
+    search_specs = _result_search_specs(
+        notice_name=notice_name,
+        bid_notice_no=bid_notice_no,
+        company_name=company_name,
+        legacy_keyword=keyword,
+    )
+    cache_key = (
+        settings.nara_result_api_base_url.rstrip("/"),
+        _text(notice_name).lower(),
+        _text(bid_notice_no).lower(),
+        _text(demand_org_name).lower(),
+        _text(company_name).lower(),
+        _text(keyword).lower(),
+        start_date,
+        end_date,
+        tuple(sorted(selected_type_set)),
+        min_estimated_price,
+        max_estimated_price,
+        api_rows,
+        max_scan_pages,
+    )
+    cached_filtered = _get_cached_filtered_results(cache_key=cache_key)
+    if cached_filtered is not None:
+        response = _page_from_cached_results(cached_filtered, page_no=page_no, num_of_rows=num_of_rows)
+        if "기타" in selected_type_set:
+            response["errors"].append(errors[0])
+        logger.info(
+            "bid_result_search timing total=%.3fs source=filtered_cache page=%d rows=%d filtered=%d",
+            time.perf_counter() - search_started_at,
+            page_no,
+            num_of_rows,
+            len(cached_filtered.items),
+        )
+        return response
 
-    first_page_jobs = [
-        (item_type, operation, 1, window_start, window_end, search_label, keyword_field)
-        for item_type in selected_types
-        for search_label, keyword_field, operation_map in keyword_specs
-        for window_start, window_end in _date_windows_for_search(search_label, start_date, end_date)
-        if (operation := operation_map.get(item_type)) is not None
-    ]
+    # 일반/기술용역은 같은 API operation을 한 번만 호출하고 srvceDivNm으로 구분한다.
+    job_keys: set[tuple[Any, ...]] = set()
+    first_page_jobs: list[tuple[str, str, int, date | None, date | None, str, str | None, str | None]] = []
+    for search_label, search_field, operation_map, search_value in search_specs:
+        for selected_type in selected_types:
+            if selected_type == "기타":
+                continue
+            operation = operation_map.get(selected_type)
+            if not operation:
+                continue
+            item_type = "서비스" if "Servc" in operation else selected_type
+            for window_start, window_end in _date_windows_for_search(search_label, start_date, end_date):
+                key = (item_type, operation, window_start, window_end, search_label, search_field, search_value)
+                if key in job_keys:
+                    continue
+                job_keys.add(key)
+                first_page_jobs.append(
+                    (item_type, operation, 1, window_start, window_end, search_label, search_field, search_value)
+                )
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+    api_started_at = time.perf_counter()
+    api_request_count = 0
+    limits = httpx.Limits(max_connections=max_workers, max_keepalive_connections=max_workers)
+    with (
+        httpx.Client(timeout=settings.nara_api_timeout_seconds, limits=limits) as client,
+        ThreadPoolExecutor(max_workers=max_workers) as executor,
+    ):
         future_map = {
             executor.submit(
                 _fetch_result_page,
@@ -796,63 +1091,78 @@ def search_bid_results(
                 api_rows,
                 window_start,
                 window_end,
-                keyword,
-                keyword_field,
+                notice_name,
+                bid_notice_no,
+                search_value,
+                search_field,
                 demand_org_name,
-            ): (item_type, api_page, window_start, window_end, search_label, keyword_field)
-            for item_type, operation, api_page, window_start, window_end, search_label, keyword_field in first_page_jobs
+                client,
+            ): (item_type, operation, api_page, window_start, window_end, search_label, search_field, search_value)
+            for item_type, operation, api_page, window_start, window_end, search_label, search_field, search_value in first_page_jobs
         }
-        remaining_jobs: list[tuple[str, str, int, date | None, date | None, str, str | None]] = []
-        for future in as_completed(future_map):
-            item_type, api_page, window_start, window_end, search_label, keyword_field = future_map[future]
-            try:
-                page = future.result()
-                fetched_pages.append(page)
-                total_count = int(page.get("total_count") or 0)
-                total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
-                scan_pages = _search_mode_max_pages(search_label, total_pages, max_scan_pages)
-                api_total_count += min(total_count, scan_pages * api_rows)
-                for next_page in range(2, scan_pages + 1):
-                    remaining_jobs.append((item_type, operation, next_page, window_start, window_end, search_label, keyword_field))
-            except Exception as exc:
-                range_label = f"{window_start or '-'}~{window_end or '-'}"
-                errors.append(f"{item_type} {range_label} {search_label}: {exc}")
+        api_request_count = len(future_map)
+        while future_map:
+            completed, _ = wait(future_map, return_when=FIRST_COMPLETED)
+            for future in completed:
+                item_type, operation, api_page, window_start, window_end, search_label, search_field, search_value = future_map.pop(future)
+                try:
+                    page = future.result()
+                    fetched_pages.append(page)
+                    if api_page == 1:
+                        total_count = int(page.get("total_count") or 0)
+                        total_pages = max(math.ceil(total_count / api_rows), 1) if total_count else 1
+                        scan_pages = _search_mode_max_pages(search_label, total_pages, max_scan_pages)
+                        api_total_count += min(total_count, scan_pages * api_rows)
+                        for next_page in range(2, scan_pages + 1):
+                            next_future = executor.submit(
+                                _fetch_result_page,
+                                api_key,
+                                item_type,
+                                operation,
+                                next_page,
+                                api_rows,
+                                window_start,
+                                window_end,
+                                notice_name,
+                                bid_notice_no,
+                                search_value,
+                                search_field,
+                                demand_org_name,
+                                client,
+                            )
+                            future_map[next_future] = (
+                                item_type, operation, next_page, window_start, window_end,
+                                search_label, search_field, search_value,
+                            )
+                            api_request_count += 1
+                except Exception as exc:
+                    range_label = f"{window_start or '-'}~{window_end or '-'}"
+                    page_label = "" if api_page == 1 else f" {api_page}페이지"
+                    errors.append(f"{item_type} {range_label} {search_label}{page_label}: {exc}")
 
-        future_map = {
-            executor.submit(
-                _fetch_result_page,
-                api_key,
-                item_type,
-                operation,
-                api_page,
-                api_rows,
-                window_start,
-                window_end,
-                keyword,
-                keyword_field,
-                demand_org_name,
-            ): (item_type, api_page, window_start, window_end, search_label)
-            for item_type, operation, api_page, window_start, window_end, search_label, keyword_field in remaining_jobs
-        }
-        for future in as_completed(future_map):
-            item_type, api_page, window_start, window_end, search_label = future_map[future]
-            try:
-                fetched_pages.append(future.result())
-            except Exception as exc:
-                range_label = f"{window_start or '-'}~{window_end or '-'}"
-                errors.append(f"{item_type} {range_label} {api_page}페이지: {exc}")
-
-    errors = list(dict.fromkeys(errors))
-    all_matches = _collect_matching_results(fetched_pages, keyword, demand_org_name, api_key=api_key, errors=errors)
+    api_elapsed = time.perf_counter() - api_started_at
+    filter_started_at = time.perf_counter()
+    all_matches = _collect_matching_results(
+        fetched_pages,
+        notice_name,
+        bid_notice_no,
+        demand_org_name,
+        company_name,
+        business_types=selected_type_set,
+        min_estimated_price=min_estimated_price,
+        max_estimated_price=max_estimated_price,
+        legacy_keyword=keyword,
+    )
+    filter_elapsed = time.perf_counter() - filter_started_at
     errors = list(dict.fromkeys(errors))
     all_matches.sort(key=_sort_result_key, reverse=True)
     start = (page_no - 1) * num_of_rows
     end = start + num_of_rows
-    page_items = all_matches[start:end]
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        list(executor.map(lambda item: _enrich_award_summary(api_key, item), page_items))
+    page_items = [dict(item) for item in all_matches[start:end]]
+    cache_entry = _set_cached_filtered_results(cache_key, all_matches, api_total_count) if not [e for e in errors if "기타" not in e] else None
 
-    return {
+    response = {
+        "search_id": cache_entry.search_id if cache_entry else None,
         "page_no": page_no,
         "num_of_rows": num_of_rows,
         "api_total_count": api_total_count,
@@ -860,3 +1170,16 @@ def search_bid_results(
         "items": page_items,
         "errors": errors,
     }
+    logger.info(
+        "bid_result_search timing total=%.3fs source=nara_api api=%.3fs filter=%.3fs "
+        "requests=%d pages=%d raw_items=%d filtered=%d errors=%d",
+        time.perf_counter() - search_started_at,
+        api_elapsed,
+        filter_elapsed,
+        api_request_count,
+        len(fetched_pages),
+        sum(len(page.get("items") or []) for page in fetched_pages),
+        len(all_matches),
+        len(errors),
+    )
+    return response

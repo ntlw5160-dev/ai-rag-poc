@@ -1,5 +1,8 @@
-from datetime import date, timedelta
+import calendar
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 import math
+import re
 import time
 
 import site_setup  # noqa: F401
@@ -15,10 +18,85 @@ require_login()
 
 hero("입찰결과 조회", "나라장터 낙찰/개찰 결과를 검색하고 낙찰업체, 낙찰금액, 낙찰률을 확인합니다.")
 
-business_types = ["전체", "서비스", "물품", "공사", "외자"]
+public_business_types = ["물품", "일반용역", "기술용역", "공사", "기타"]
+business_type_options = ["전체", *public_business_types]
+page_size_options = [10, 30, 50, 100]
 
 if "bid_result_search_page_no" not in st.session_state:
     st.session_state.bid_result_search_page_no = 1
+
+
+def _months_ago(months: int) -> date:
+    today = date.today()
+    month_index = today.year * 12 + today.month - 1 - months
+    year, zero_based_month = divmod(month_index, 12)
+    month = zero_based_month + 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _set_period(months: int) -> None:
+    st.session_state.bid_result_search_start_date = _months_ago(months)
+    st.session_state.bid_result_search_end_date = date.today()
+    st.session_state.bid_result_search_page_no = 1
+
+
+def _reset_search() -> None:
+    st.session_state.bid_result_search_notice_name = ""
+    st.session_state.bid_result_search_notice_no = ""
+    st.session_state.bid_result_search_demand_org = ""
+    st.session_state.bid_result_search_company_name = ""
+    st.session_state.bid_result_search_start_date = _months_ago(1)
+    st.session_state.bid_result_search_end_date = date.today()
+    st.session_state.bid_result_search_min_price = ""
+    st.session_state.bid_result_search_max_price = ""
+    st.session_state.bid_result_search_business_types = business_type_options.copy()
+    st.session_state.bid_result_search_business_types_previous = business_type_options.copy()
+    st.session_state.bid_result_search_page_size = 100
+    st.session_state.bid_result_search_page_no = 1
+    st.session_state.bid_result_search_result = None
+    st.session_state.bid_result_search_status = None
+    st.session_state.selected_bid_result_id = None
+
+
+search_defaults = {
+    "bid_result_search_notice_name": "",
+    "bid_result_search_notice_no": "",
+    "bid_result_search_demand_org": "",
+    "bid_result_search_company_name": "",
+    "bid_result_search_start_date": _months_ago(1),
+    "bid_result_search_end_date": date.today(),
+    "bid_result_search_min_price": "",
+    "bid_result_search_max_price": "",
+    "bid_result_search_business_types": business_type_options.copy(),
+    "bid_result_search_business_types_previous": business_type_options.copy(),
+    "bid_result_search_page_size": 100,
+}
+for state_key, default_value in search_defaults.items():
+    if state_key not in st.session_state:
+        st.session_state[state_key] = default_value
+
+# 이전 화면의 단일 업무구분/서비스·외자 상태를 새 복수 선택 형식으로 전환한다.
+saved_types = list(st.session_state.get("bid_result_search_business_types") or [])
+if "전체" in saved_types:
+    saved_types = business_type_options.copy()
+else:
+    migrated_types: list[str] = []
+    for item in saved_types:
+        if item in {"서비스", "용역"}:
+            migrated_types.extend(["일반용역", "기술용역"])
+        elif item in public_business_types:
+            migrated_types.append(item)
+    saved_types = list(dict.fromkeys(migrated_types))
+st.session_state.bid_result_search_business_types = saved_types
+st.session_state.bid_result_search_business_types_previous = saved_types.copy()
+
+for price_state_key in ("bid_result_search_min_price", "bid_result_search_max_price"):
+    previous_price = st.session_state.get(price_state_key)
+    if previous_price is None:
+        st.session_state[price_state_key] = ""
+    elif isinstance(previous_price, (int, float)):
+        st.session_state[price_state_key] = f"{int(previous_price):,}원"
 
 
 def _amount(value: str | None) -> str:
@@ -34,44 +112,172 @@ def _safe(value: str | None) -> str:
     return str(value or "").strip()
 
 
-def _date_text_input(label: str, value: date, key: str) -> date:
-    raw = st.text_input(label, value=value.strftime("%Y/%m/%d"), placeholder="YYYY/MM/DD", key=key)
-    normalized = raw.strip().replace(".", "/").replace("-", "/")
+def _parse_price(value: str | int | None) -> int | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    normalized = re.sub(r"[\s,원]", "", text)
+    if not normalized.isdigit():
+        raise ValueError("추정가격은 숫자로 입력하세요.")
+    return int(normalized)
+
+
+def _format_price_input(state_key: str) -> None:
     try:
-        year, month, day = [int(part) for part in normalized.split("/")]
-        return date(year, month, day)
-    except Exception:
-        st.warning(f"{label}은 YYYY/MM/DD 형식으로 입력하세요. 예: 2026/07/21")
-        return value
+        value = _parse_price(st.session_state.get(state_key))
+    except ValueError:
+        return
+    st.session_state[state_key] = f"{value:,}원" if value is not None else ""
 
 
-col1, col2 = st.columns(2)
-with col1:
-    keyword = st.text_input("검색 키워드", placeholder="공고명, 공고번호, 낙찰/참여업체명을 입력하세요")
-    start_date = korean_date_picker("조회 시작일", date.today() - timedelta(days=30), "bid_result_search_start_date")
-    business_type = st.selectbox("업무구분", business_types, index=0)
-    num_of_rows = st.number_input("페이지당 건수", min_value=1, max_value=100, value=100, step=10)
-with col2:
-    demand_org_name = st.text_input("수요기관명", placeholder="수요기관명을 입력하세요")
-    end_date = korean_date_picker("조회 종료일", date.today(), "bid_result_search_end_date")
-    st.write("")
-submitted = st.button("결과 조회", type="primary", use_container_width=True)
+def _sync_business_types() -> None:
+    current = list(st.session_state.get("bid_result_search_business_types") or [])
+    previous = list(st.session_state.get("bid_result_search_business_types_previous") or [])
+    all_options = set(business_type_options)
+    if "전체" in current and "전체" not in previous:
+        current = business_type_options.copy()
+    elif "전체" not in current and "전체" in previous:
+        current = []
+    elif "전체" in current and set(current) != all_options:
+        current = [item for item in current if item != "전체"]
+    st.session_state.bid_result_search_business_types = current
+    st.session_state.bid_result_search_business_types_previous = current.copy()
 
 
-def run_bid_result_search(target_page_no: int) -> None:
+st.markdown(
+    """
+    <style>
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+      background: rgba(255,255,255,0.52);
+      border-color: #a9aaa3;
+      border-radius: 0;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+with st.container(border=True):
+    name_cols = st.columns(4, gap="large")
+    with name_cols[0]:
+        notice_name = st.text_input("공고명", placeholder="공고명을 입력하세요", key="bid_result_search_notice_name")
+    with name_cols[1]:
+        bid_notice_no = st.text_input("공고번호", placeholder="공고번호를 입력하세요", key="bid_result_search_notice_no")
+    with name_cols[2]:
+        demand_org_name = st.text_input("수요기관", placeholder="수요기관명을 입력하세요", key="bid_result_search_demand_org")
+    with name_cols[3]:
+        company_name = st.text_input("업체명", placeholder="낙찰/참여업체명을 입력하세요", key="bid_result_search_company_name")
+
+    filter_cols = st.columns(2, gap="large")
+    with filter_cols[0]:
+        date_cols = st.columns([1, 1, 0.72, 0.72], gap="small")
+        with date_cols[0]:
+            start_date = korean_date_picker("공고시작일", _months_ago(1), "bid_result_search_start_date")
+        with date_cols[1]:
+            end_date = korean_date_picker("공고종료일", date.today(), "bid_result_search_end_date")
+        with date_cols[2]:
+            st.write("")
+            st.button("최근1개월", on_click=_set_period, args=(1,), use_container_width=True, key="bid_result_recent_1m")
+        with date_cols[3]:
+            st.write("")
+            st.button("최근3개월", on_click=_set_period, args=(3,), use_container_width=True, key="bid_result_recent_3m")
+    with filter_cols[1]:
+        price_cols = st.columns(2, gap="large")
+        with price_cols[0]:
+            st.text_input(
+                "추정가격 최소", placeholder="최소 금액", key="bid_result_search_min_price",
+                on_change=_format_price_input, args=("bid_result_search_min_price",),
+            )
+        with price_cols[1]:
+            st.text_input(
+                "추정가격 최대", placeholder="최대 금액", key="bid_result_search_max_price",
+                on_change=_format_price_input, args=("bid_result_search_max_price",),
+            )
+
+    action_cols = st.columns(2, gap="large")
+    with action_cols[0]:
+        selected_business_types = st.pills(
+            "업무구분", business_type_options, selection_mode="multi",
+            key="bid_result_search_business_types", on_change=_sync_business_types,
+        ) or []
+    with action_cols[1]:
+        page_action_cols = st.columns([1.15, 0.8, 0.9, 0.9], gap="small")
+        with page_action_cols[0]:
+            num_of_rows = st.selectbox("페이지당 건수", page_size_options, key="bid_result_search_page_size")
+        with page_action_cols[1]:
+            st.write("")
+            apply_page_size = st.button("적용", use_container_width=True, key="bid_result_apply_page_size")
+        with page_action_cols[2]:
+            st.write("")
+            st.button("초기화", on_click=_reset_search, use_container_width=True, key="bid_result_reset")
+        with page_action_cols[3]:
+            st.write("")
+            submitted = st.button("검색", type="primary", use_container_width=True, key="bid_result_submit")
+
+try:
+    min_estimated_price = _parse_price(st.session_state.get("bid_result_search_min_price"))
+    max_estimated_price = _parse_price(st.session_state.get("bid_result_search_max_price"))
+    price_input_error = None
+except ValueError as exc:
+    min_estimated_price = None
+    max_estimated_price = None
+    price_input_error = str(exc)
+
+
+def run_bid_result_search(target_page_no: int, *, reuse_search: bool = False) -> None:
+    if price_input_error:
+        st.error(price_input_error)
+        return
+    if start_date > end_date:
+        st.error("공고시작일은 공고종료일보다 늦을 수 없습니다.")
+        return
+    if min_estimated_price is not None and max_estimated_price is not None and min_estimated_price > max_estimated_price:
+        st.error("추정가격 최소 금액은 최대 금액보다 클 수 없습니다.")
+        return
+    chosen_types = [item for item in selected_business_types if item != "전체"]
+    if not chosen_types:
+        st.error("업무구분을 하나 이상 선택하세요.")
+        return
+
     started_at = time.perf_counter()
     status_box = st.empty()
     status_box.info("조회중 · 경과 0초")
     try:
-        st.session_state.bid_result_search_result = api.search_bid_results(
-            keyword=keyword.strip(),
-            demand_org_name=demand_org_name.strip(),
-            start_date=start_date.isoformat(),
-            end_date=end_date.isoformat(),
-            business_type=business_type,
-            page_no=int(target_page_no),
-            num_of_rows=int(num_of_rows),
-        )
+        request_params = {
+            "notice_name": notice_name.strip(),
+            "bid_notice_no": bid_notice_no.strip(),
+            "demand_org_name": demand_org_name.strip(),
+            "company_name": company_name.strip(),
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "business_types": ",".join(chosen_types),
+            "min_estimated_price": min_estimated_price,
+            "max_estimated_price": max_estimated_price,
+            "page_no": int(target_page_no),
+            "num_of_rows": int(num_of_rows),
+        }
+        if reuse_search:
+            previous_result = st.session_state.get("bid_result_search_result") or {}
+            if previous_result.get("search_id"):
+                request_params["search_id"] = previous_result["search_id"]
+        clean_params = {key: value for key, value in request_params.items() if value not in (None, "")}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                api._request,
+                "GET",
+                "/bids/results",
+                params=clean_params,
+                headers=api._headers(),
+                timeout=300,
+            )
+            displayed_elapsed = -1
+            while not future.done():
+                elapsed = int(time.perf_counter() - started_at)
+                if elapsed != displayed_elapsed:
+                    status_box.info(f"조회중 · 경과 {elapsed}초")
+                    displayed_elapsed = elapsed
+                time.sleep(0.2)
+            st.session_state.bid_result_search_result = future.result()
         st.session_state.bid_result_search_page_no = int(target_page_no)
         st.session_state.selected_bid_result_id = None
         elapsed = int(time.perf_counter() - started_at)
@@ -86,11 +292,8 @@ def run_bid_result_search(target_page_no: int) -> None:
 
 if submitted:
     run_bid_result_search(1)
-
-search_status = st.session_state.get("bid_result_search_status")
-if search_status:
-    label = "조회완료" if search_status.get("status") == "COMPLETED" else "조회실패"
-    st.caption(f"{label} · 경과 {search_status.get('elapsed_seconds') or 0}초")
+elif apply_page_size and st.session_state.get("bid_result_search_result"):
+    run_bid_result_search(1, reuse_search=True)
 
 result = st.session_state.get("bid_result_search_result")
 if not result:
@@ -124,7 +327,7 @@ end_index = min(current_page * page_size, filtered_count)
 
 pager_cols = st.columns([1, 2, 1])
 if pager_cols[0].button("← 이전 페이지", disabled=current_page <= 1, use_container_width=True, key="bid_result_prev_page"):
-    run_bid_result_search(current_page - 1)
+    run_bid_result_search(current_page - 1, reuse_search=True)
     st.rerun()
 pager_cols[1].markdown(
                 f"<div style='text-align:center;padding-top:0.45rem;color:#68736d'>"
@@ -133,7 +336,7 @@ pager_cols[1].markdown(
     unsafe_allow_html=True,
 )
 if pager_cols[2].button("다음 페이지 →", disabled=current_page >= total_pages, use_container_width=True, key="bid_result_next_page"):
-    run_bid_result_search(current_page + 1)
+    run_bid_result_search(current_page + 1, reuse_search=True)
     st.rerun()
 
 rows = []
