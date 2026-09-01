@@ -12,6 +12,7 @@ from procurement_ui import (  # noqa: E402
     _visible_graph,
     analysis_context_html,
     filter_relationship_graph,
+    hide_internal_parameter_markers,
     merge_other_agency_business_rows,
     relationship_graph_html,
     search_supplier_nodes,
@@ -19,6 +20,14 @@ from procurement_ui import (  # noqa: E402
 
 
 class ProcurementUiTests(unittest.TestCase):
+    def test_hides_internal_parameter_markers_in_saved_answers(self) -> None:
+        answer = "유사 사업 (`similar_bids`) 데이터와 순위(`rankings`)를 확인했습니다."
+
+        self.assertEqual(
+            hide_internal_parameter_markers(answer),
+            "유사 사업 데이터와 순위를 확인했습니다.",
+        )
+
     def test_merges_same_supplier_agency_contract_and_demand_roles(self) -> None:
         rows = merge_other_agency_business_rows(
             [

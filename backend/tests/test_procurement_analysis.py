@@ -624,7 +624,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         def fake_generate(prompt, *, system):
             captured["prompt"] = prompt
-            return "추천도는 (`final_score`: 0.996812)입니다."
+            return "유사 사업(`similar_bids`) 데이터의 추천도는 (`final_score`: 0.996812)입니다."
 
         ollama_stub.generate_with_ollama = fake_generate
         builder = ResultBuilder()
@@ -645,11 +645,13 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 [],
             )
 
-        self.assertEqual(answer, "추천도는 (0.996812)입니다.")
+        self.assertEqual(answer, "유사 사업 데이터의 추천도는 (0.996812)입니다.")
         self.assertIn('"primary_scope"', captured["prompt"])
         self.assertIn('"other_agency_scope"', captured["prompt"])
         self.assertIn("질문 대상 기관의 수주 건수로 절대 표현하지 마세요", captured["prompt"])
         self.assertIn("내부 영문 필드명은 답변에 표시하지 말고", captured["prompt"])
+        self.assertIn("similar_bids", captured["prompt"])
+        self.assertIn("자연스러운 한국어로만 설명하세요", captured["prompt"])
 
     def test_resolves_agency_name_from_free_question(self) -> None:
         class FakeGraph:

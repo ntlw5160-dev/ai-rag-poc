@@ -55,6 +55,7 @@ INTERNAL_TERM_LABELS = {
     "category_timeline": "사업 분야 연도별 변화",
     "technology_timeline": "기술 분야 연도별 변화",
     "other_agency_business": "다른 공공기관 수행사업",
+    "similar_bids": "유사 사업",
     "project_titles": "관련 사업명",
     "award_count": "수주 건수",
     "win_count": "수주 건수",
@@ -127,7 +128,25 @@ def _display_answer(answer: Any) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(r"\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
+    hidden_parameters = set(INTERNAL_TERM_LABELS) | {
+        "business_type_results",
+        "evidence",
+        "filters",
+        "graph_edges",
+        "graph_nodes",
+        "metrics",
+        "question_type",
+        "rows",
+        "similar_bids",
+    }
+    for parameter in hidden_parameters:
+        text = re.sub(
+            rf"\s*\(\s*`?\s*{re.escape(parameter)}\s*`?\s*\)",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
+    text = re.sub(r"\s*\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
     for internal_name, korean_name in INTERNAL_TERM_LABELS.items():
         text = re.sub(
             rf"`?\b{re.escape(internal_name)}\b`?",

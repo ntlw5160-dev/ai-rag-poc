@@ -10,6 +10,7 @@ from navigation import P
 from procurement_ui import (
     analysis_context_html,
     filter_relationship_graph,
+    hide_internal_parameter_markers,
     merge_other_agency_business_rows,
     relationship_graph_html,
 )
@@ -69,6 +70,7 @@ INTERNAL_TERM_LABELS = {
     "category_timeline": "사업 분야 연도별 변화",
     "technology_timeline": "기술 분야 연도별 변화",
     "other_agency_business": "다른 공공기관 수행사업",
+    "similar_bids": "유사 사업",
     "project_titles": "관련 사업명",
     "award_count": "수주 건수",
     "win_count": "수주 건수",
@@ -210,7 +212,7 @@ def _display_answer(answer: str | None) -> str:
         text,
         flags=re.IGNORECASE,
     )
-    text = re.sub(r"\(\s*Similar\s+Bids\s*\)", "", text, flags=re.IGNORECASE)
+    text = hide_internal_parameter_markers(text)
     for internal_name, korean_name in INTERNAL_TERM_LABELS.items():
         text = re.sub(
             rf"`?\b{re.escape(internal_name)}\b`?",
@@ -498,11 +500,32 @@ labels = {
 }
 preferred_id = st.session_state.get("selected_procurement_analysis_run_id")
 label_options = list(labels)
-selected_index = next(
-    (index for index, label in enumerate(label_options) if labels[label] == preferred_id),
-    0,
+label_by_id = {run_id: label for label, run_id in labels.items()}
+try:
+    preferred_id = int(preferred_id) if preferred_id is not None else None
+except (TypeError, ValueError):
+    preferred_id = None
+if preferred_id not in label_by_id:
+    preferred_id = labels[label_options[0]]
+
+history_selector_key = "procurement_analysis_history_selector"
+current_selector_label = st.session_state.get(history_selector_key)
+if labels.get(current_selector_label) != preferred_id:
+    st.session_state[history_selector_key] = label_by_id[preferred_id]
+
+
+def _select_procurement_history() -> None:
+    selected = st.session_state.get(history_selector_key)
+    if selected in labels:
+        st.session_state.selected_procurement_analysis_run_id = labels[selected]
+
+
+selected_label = st.selectbox(
+    "분석 이력",
+    label_options,
+    key=history_selector_key,
+    on_change=_select_procurement_history,
 )
-selected_label = st.selectbox("분석 이력", label_options, index=selected_index)
 analysis_run_id = labels[selected_label]
 st.session_state.selected_procurement_analysis_run_id = analysis_run_id
 selected_history_item = next(

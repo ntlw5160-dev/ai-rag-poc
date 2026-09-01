@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -52,6 +53,39 @@ RELATIONSHIP_LABELS = {
     "SIGNED_OR_DEMANDED": "계약 또는 수요",
     "USES_TECH": "사용 기술",
 }
+
+INTERNAL_ANALYSIS_PARAMETERS = {
+    "business_type_results",
+    "evidence",
+    "filters",
+    "graph_edges",
+    "graph_nodes",
+    "metrics",
+    "other_agency_business",
+    "other_agency_scope",
+    "primary_scope",
+    "question_type",
+    "rankings",
+    "rows",
+    "similar_bids",
+}
+
+
+def hide_internal_parameter_markers(text: str) -> str:
+    cleaned = text
+    for parameter in INTERNAL_ANALYSIS_PARAMETERS:
+        cleaned = re.sub(
+            rf"\s*\(\s*`?\s*{re.escape(parameter)}\s*`?\s*\)",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(
+        r"\s*\(\s*Similar\s+Bids\s*\)",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
 
 
 def merge_other_agency_business_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
