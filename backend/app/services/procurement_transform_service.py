@@ -37,6 +37,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATHS = (
     PROJECT_ROOT / "database" / "migrations" / "005_procurement_graph_normalized.sql",
     PROJECT_ROOT / "database" / "migrations" / "006_procurement_it_classification.sql",
+    PROJECT_ROOT / "database" / "migrations" / "008_procurement_tracked_suppliers.sql",
 )
 
 

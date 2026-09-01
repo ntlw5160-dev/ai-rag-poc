@@ -92,8 +92,12 @@ class ProcurementGraphSyncService:
         summary = GraphSyncSummary()
         try:
             from app.services.procurement_enrichment_service import ProcurementEnrichmentService
+            from app.services.procurement_tracked_supplier_service import (
+                ProcurementTrackedSupplierService,
+            )
 
             ProcurementEnrichmentService.ensure_storage()
+            ProcurementTrackedSupplierService(progress=self.progress).seed_configured_targets()
             driver.verify_connectivity()
             with driver.session(database=settings.neo4j_database) as session:
                 self._ensure_graph_schema(session)
@@ -125,6 +129,57 @@ class ProcurementGraphSyncService:
             return ""
         values = self._agency_sql_values()
         return "(" + " OR ".join(f"{column} IN ({values})" for column in columns) + ")"
+
+    @staticmethod
+    def _tracked_supplier_scope(supplier_alias: str = "s") -> str:
+        return (
+            "EXISTS (SELECT 1 FROM procurement_graph.tracked_suppliers tracked "
+            "WHERE tracked.enabled=TRUE AND ("
+            f"tracked.supplier_key={supplier_alias}.supplier_key "
+            f"OR (COALESCE(tracked.business_no,'')<>'' AND tracked.business_no={supplier_alias}.business_no) "
+            f"OR tracked.normalized_name={supplier_alias}.normalized_name))"
+        )
+
+    def _tracked_bid_scope(self, bid_alias: str = "b") -> str:
+        supplier_scope = self._tracked_supplier_scope("tracked_bid_supplier")
+        return (
+            "EXISTS (SELECT 1 FROM procurement_graph.bid_participations tracked_participation "
+            "JOIN procurement_graph.suppliers tracked_bid_supplier "
+            "ON tracked_bid_supplier.supplier_key=tracked_participation.supplier_key "
+            f"WHERE tracked_participation.bid_key={bid_alias}.bid_key AND {supplier_scope})"
+        )
+
+    def _tracked_contract_scope(self, contract_alias: str = "c") -> str:
+        supplier_scope = self._tracked_supplier_scope("tracked_contract_supplier")
+        return (
+            "EXISTS (SELECT 1 FROM procurement_graph.contract_suppliers tracked_contract_link "
+            "JOIN procurement_graph.suppliers tracked_contract_supplier "
+            "ON tracked_contract_supplier.supplier_key=tracked_contract_link.supplier_key "
+            f"WHERE tracked_contract_link.contract_key={contract_alias}.contract_key "
+            f"AND {supplier_scope})"
+        )
+
+    def _tracked_agency_scope(self, agency_alias: str = "a") -> str:
+        tracked_bid = self._tracked_bid_scope("tracked_bid")
+        tracked_contract = self._tracked_contract_scope("tracked_contract")
+        return (
+            "EXISTS (SELECT 1 FROM procurement_graph.bid_notices tracked_bid "
+            "WHERE COALESCE(tracked_bid.is_it,FALSE)=TRUE "
+            f"AND (tracked_bid.notice_agency_key={agency_alias}.agency_key "
+            f"OR tracked_bid.demand_agency_key={agency_alias}.agency_key "
+            f"OR tracked_bid.notice_agency_key={agency_alias}.agency_code "
+            f"OR tracked_bid.demand_agency_key={agency_alias}.agency_code) "
+            f"AND {tracked_bid}) OR "
+            "EXISTS (SELECT 1 FROM procurement_graph.contracts tracked_contract "
+            "WHERE COALESCE(tracked_contract.is_it,FALSE)=TRUE "
+            f"AND (tracked_contract.contract_agency_key={agency_alias}.agency_key "
+            f"OR tracked_contract.contract_agency_key={agency_alias}.agency_code "
+            "OR EXISTS (SELECT 1 FROM procurement_graph.contract_demands tracked_demand "
+            "WHERE tracked_demand.contract_key=tracked_contract.contract_key "
+            f"AND (tracked_demand.agency_key={agency_alias}.agency_key "
+            f"OR tracked_demand.agency_key={agency_alias}.agency_code))) "
+            f"AND {tracked_contract})"
+        )
 
     def _repeat_winner_external_contract_scope(self, contract_alias: str = "c") -> str:
         """Include IT contracts that target-agency repeat winners performed elsewhere.
@@ -408,8 +463,11 @@ class ProcurementGraphSyncService:
         external_agency_scope = (
             self._repeat_winner_external_agency_scope("a") if it_only else ""
         )
+        tracked_agency_scope = self._tracked_agency_scope("a") if it_only else ""
         agency_conditions = [
-            value for value in (agency_filter, external_agency_scope) if value
+            value
+            for value in (agency_filter, external_agency_scope, tracked_agency_scope)
+            if value
         ]
         where_clause = (
             "WHERE (" + " OR ".join(agency_conditions) + ")"
@@ -507,6 +565,22 @@ class ProcurementGraphSyncService:
             if self._sync_agency_codes
             else ""
         )
+        tracked_contract_scope = self._tracked_contract_scope("c")
+        tracked_bid_scope = self._tracked_bid_scope("b")
+        tracked_supplier_scope = self._tracked_supplier_scope("s")
+        contract_selection = " OR ".join(
+            value
+            for value in (
+                contract_scope,
+                demand_scope.removeprefix(" OR "),
+                linked_bid_scope.removeprefix(" OR "),
+                tracked_contract_scope,
+            )
+            if value
+        )
+        bid_selection = " OR ".join(
+            value for value in (bid_scope, tracked_bid_scope) if value
+        )
         supplier_filter = f"""
             WHERE EXISTS (
                 SELECT 1
@@ -514,7 +588,7 @@ class ProcurementGraphSyncService:
                 JOIN procurement_graph.contracts c ON c.contract_key=cs.contract_key
                 WHERE cs.supplier_key=s.supplier_key
                   AND COALESCE(c.is_it, FALSE)=TRUE
-                  {f'AND ({contract_scope}{demand_scope}{linked_bid_scope})' if contract_scope else ''}
+                  {f'AND ({contract_selection})' if contract_selection else ''}
             )
             OR EXISTS (
                 SELECT 1
@@ -522,8 +596,9 @@ class ProcurementGraphSyncService:
                 JOIN procurement_graph.bid_notices b ON b.bid_key=bp.bid_key
                 WHERE bp.supplier_key=s.supplier_key
                   AND COALESCE(b.is_it, FALSE)=TRUE
-                  {f'AND {bid_scope}' if bid_scope else ''}
+                  {f'AND ({bid_selection})' if bid_selection else ''}
             )
+            OR {tracked_supplier_scope}
         """ if it_only else ""
         rows = self._fetch_rows(
             f"""
@@ -545,6 +620,22 @@ class ProcurementGraphSyncService:
                        WHERE pr.supplier_key=s.supplier_key
                        ORDER BY pr.is_representative DESC, pr.product_name
                    ) AS supplied_products
+                   , EXISTS (
+                       SELECT 1 FROM procurement_graph.tracked_suppliers tracked
+                       WHERE tracked.enabled=TRUE AND (
+                           tracked.supplier_key=s.supplier_key
+                           OR (COALESCE(tracked.business_no,'')<>'' AND tracked.business_no=s.business_no)
+                           OR tracked.normalized_name=s.normalized_name
+                       )
+                   ) AS is_tracked
+                   , EXISTS (
+                       SELECT 1 FROM procurement_graph.tracked_suppliers tracked
+                       WHERE tracked.enabled=TRUE AND tracked.is_our_company=TRUE AND (
+                           tracked.supplier_key=s.supplier_key
+                           OR (COALESCE(tracked.business_no,'')<>'' AND tracked.business_no=s.business_no)
+                           OR tracked.normalized_name=s.normalized_name
+                       )
+                   ) AS is_our_company
             FROM procurement_graph.suppliers s
             LEFT JOIN procurement_graph.supplier_profiles p
               ON p.supplier_key=s.supplier_key
@@ -579,6 +670,8 @@ class ProcurementGraphSyncService:
                 s.changed_at=row.changed_at,
                 s.industries=row.industries,
                 s.supplied_products=row.supplied_products
+                , s.is_tracked=row.is_tracked
+                , s.is_our_company=row.is_our_company
             """,
             rows,
         )
@@ -593,9 +686,13 @@ class ProcurementGraphSyncService:
         it_only: bool = False,
     ) -> None:
         conditions = ["COALESCE(is_it, FALSE)=TRUE"] if it_only else []
-        agency_scope = self._agency_column_filter("notice_agency_key", "demand_agency_key")
-        if agency_scope:
-            conditions.append(agency_scope)
+        agency_scope = self._agency_column_filter("b.notice_agency_key", "b.demand_agency_key")
+        if it_only:
+            scope = " OR ".join(
+                value for value in (agency_scope, self._tracked_bid_scope("b")) if value
+            )
+            if scope:
+                conditions.append(f"({scope})")
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
             f"""
@@ -604,7 +701,7 @@ class ProcurementGraphSyncService:
                    category_code, category_name, budget_amount, estimated_price,
                    search_text, technologies, is_it, it_category, it_categories,
                    classification_basis, it_classification_version, detail_url
-            FROM procurement_graph.bid_notices
+            FROM procurement_graph.bid_notices b
             {where_clause}
             """
         )
@@ -708,8 +805,11 @@ class ProcurementGraphSyncService:
                 + "OR b.bid_notice_no || b.bid_notice_ord=c.bid_notice_no) "
                 + f"AND (b.notice_agency_key IN ({values}) OR b.demand_agency_key IN ({values})))"
                 + external_repeat_scope
+                + " OR " + self._tracked_contract_scope("c")
                 + ")"
             )
+        elif it_only:
+            conditions.append(self._tracked_contract_scope("c"))
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
             f"""
@@ -865,8 +965,12 @@ class ProcurementGraphSyncService:
     ) -> None:
         conditions = ["COALESCE(b.is_it, FALSE)=TRUE"] if it_only else []
         agency_scope = self._agency_column_filter("b.notice_agency_key", "b.demand_agency_key")
-        if agency_scope:
-            conditions.append(agency_scope)
+        if it_only:
+            scope = " OR ".join(
+                value for value in (agency_scope, self._tracked_bid_scope("b")) if value
+            )
+            if scope:
+                conditions.append(f"({scope})")
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._fetch_rows(
             f"""

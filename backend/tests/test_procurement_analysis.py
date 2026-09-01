@@ -208,6 +208,11 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(requested_subject_name(question), "국립과학수사연구원")
         self.assertEqual(requested_year_range(question), (2023, 2025))
         self.assertEqual(requested_year_range("2023~2025년 사업"), (2023, 2025))
+        self.assertEqual(
+            requested_year_range("국민건강보험공단의 2025년 반복 수주업체를 보여줘"),
+            (2025, 2025),
+        )
+        self.assertEqual(requested_year_range("2025년도 IT 사업"), (2025, 2025))
 
     def test_does_not_infer_subject_without_explicit_time_scope(self) -> None:
         self.assertIsNone(requested_subject_name("해당 업체들이 다른 기관에서 수행한 사업도 보여줘"))
@@ -246,6 +251,38 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(response.filters["start_year"], 2023)
         self.assertEqual(response.filters["end_year"], 2025)
         self.assertEqual(searched_periods, [(2023, 2025)] * 3)
+
+    def test_single_year_question_overrides_default_period(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                if "RETURN entity.name AS matched_name" in query:
+                    return [{"matched_name": "국민건강보험공단"}]
+                return []
+
+        searched_periods: list[tuple[int, int]] = []
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+
+        def fake_search(*args, **kwargs):
+            searched_periods.append((kwargs["start_year"], kwargs["end_year"]))
+            return [], {"warnings": []}
+
+        service.search_service.search = fake_search
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question=(
+                    "국민건강보험공단의 2025년 반복 수주업체가 다른 공공기관에서 "
+                    "수행한 IT 사업도 함께 보여줘"
+                ),
+                start_year=2022,
+                end_year=2025,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(response.filters["start_year"], 2025)
+        self.assertEqual(response.filters["end_year"], 2025)
+        self.assertEqual(searched_periods, [(2025, 2025)] * 3)
 
     def test_classifies_five_question_types(self) -> None:
         cases = {

@@ -530,6 +530,8 @@ def _result_api_key() -> str:
     return (
         settings.nara_result_api_key
         or os.getenv("NARA_RESULT_API_KEY", "")
+        or settings.data_go_kr_service_key
+        or os.getenv("DATA_GO_KR_SERVICE_KEY", "")
         or settings.nara_api_key
         or os.getenv("PUBLIC_DATA_API_KEY", "")
     )

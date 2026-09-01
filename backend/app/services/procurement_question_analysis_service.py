@@ -110,15 +110,24 @@ def requested_top_k(question: str, default: int) -> int:
 
 
 def requested_year_range(question: str) -> tuple[int, int] | None:
-    """Extract an explicit year range from a natural-language question."""
+    """Extract an explicit year or year range from a natural-language question."""
+    text = question or ""
     match = re.search(
         r"(?<!\d)(20\d{2})\s*년?\s*(?:부터|~|〜|～|-|–|—)\s*(20\d{2})\s*년?\s*(?:까지)?",
-        question or "",
+        text,
     )
-    if not match:
-        return None
-    start_year, end_year = int(match.group(1)), int(match.group(2))
-    return (start_year, end_year) if start_year <= end_year else None
+    if match:
+        start_year, end_year = int(match.group(1)), int(match.group(2))
+        return (start_year, end_year) if start_year <= end_year else None
+
+    # A single explicit year is a closed one-year analysis period. Previously
+    # questions such as "2025년 반복 수주업체" silently fell back to the
+    # configured 2022-2025 default and mixed older awards into the result.
+    single_year = re.search(r"(?<!\d)(20\d{2})\s*년(?:도)?(?!\s*(?:부터|~|〜|～|-|–|—))", text)
+    if single_year:
+        year = int(single_year.group(1))
+        return year, year
+    return None
 
 
 def requested_subject_name(question: str) -> str | None:

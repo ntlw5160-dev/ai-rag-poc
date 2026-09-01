@@ -30,6 +30,8 @@ if importlib.util.find_spec("pydantic_settings") is None:
 from app.services.procurement_graph_sync_service import ProcurementGraphSyncService
 from app.services import procurement_enrichment_service as enrichment_module
 from app.services.procurement_enrichment_service import ProcurementEnrichmentService
+from app.services.procurement_tracked_supplier_service import ProcurementTrackedSupplierService
+from app.config import settings
 
 
 class _Result:
@@ -94,6 +96,26 @@ class _CompetitionSession:
 
 
 class ProcurementGraphSyncTests(unittest.TestCase):
+    def test_builds_six_tracked_targets_from_existing_environment_values(self) -> None:
+        original_business_no = settings.procurement_our_company_bizno
+        original_names = settings.procurement_tracked_supplier_names
+        settings.procurement_our_company_bizno = "107-86-53160"
+        settings.procurement_tracked_supplier_names = (
+            "굿모닝아이텍(주),나무기술,타임게이트,오픈베이스,"
+            "(주)글로벌텔레콤,씨엠티정보통신(주)"
+        )
+        try:
+            targets = ProcurementTrackedSupplierService.configured_targets()
+        finally:
+            settings.procurement_our_company_bizno = original_business_no
+            settings.procurement_tracked_supplier_names = original_names
+
+        self.assertEqual(len(targets), 6)
+        self.assertEqual(targets[0].business_no, "1078653160")
+        self.assertTrue(targets[0].is_our_company)
+        self.assertEqual(targets[0].search_name, "굿모닝아이텍")
+        self.assertEqual(targets[4].search_name, "글로벌텔레콤")
+
     def test_participant_targets_are_it_only_and_scoped_to_four_agencies(self) -> None:
         class MappingResult:
             def mappings(self):
@@ -164,6 +186,25 @@ class ProcurementGraphSyncTests(unittest.TestCase):
         self.assertIn("COALESCE(is_it, FALSE)=TRUE", captured[0])
         self.assertIn("notice_agency_key IN ('B550928', 'B553991')", captured[0])
         self.assertIn("demand_agency_key IN ('B550928', 'B553991')", captured[0])
+        self.assertIn("procurement_graph.tracked_suppliers", captured[0])
+        self.assertIn("tracked_participation.bid_key=b.bid_key", captured[0])
+
+    def test_it_only_supplier_sync_force_includes_tracked_suppliers(self) -> None:
+        service = ProcurementGraphSyncService(batch_size=100)
+        service._sync_agency_codes = ("B550928",)
+        captured: list[str] = []
+        service._fetch_rows = lambda query: captured.append(query) or []
+
+        service._sync_suppliers(
+            _Session(),
+            types.SimpleNamespace(nodes={}, relationships={}),
+            it_only=True,
+        )
+
+        supplier_query = captured[0]
+        self.assertIn("OR EXISTS (SELECT 1 FROM procurement_graph.tracked_suppliers", supplier_query)
+        self.assertIn("AS is_tracked", supplier_query)
+        self.assertIn("AS is_our_company", supplier_query)
 
     def test_it_only_contract_sync_includes_repeat_winners_external_contracts(self) -> None:
         service = ProcurementGraphSyncService(batch_size=100)
