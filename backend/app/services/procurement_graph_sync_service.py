@@ -99,7 +99,7 @@ class ProcurementGraphSyncService:
                 self._ensure_graph_schema(session)
                 if rebuild_procurement:
                     self._delete_procurement_graph(session)
-                self._sync_agencies(session, summary)
+                self._sync_agencies(session, summary, it_only=it_only)
                 self._sync_suppliers(session, summary, it_only=it_only)
                 self._sync_bid_notices(session, summary, it_only=it_only)
                 self._sync_contracts(session, summary, it_only=it_only)
@@ -129,7 +129,7 @@ class ProcurementGraphSyncService:
     def _repeat_winner_external_contract_scope(self, contract_alias: str = "c") -> str:
         """Include IT contracts that target-agency repeat winners performed elsewhere.
 
-        The four-agency rebuild is the primary analysis scope, but an agency-relationship
+        The target-agency rebuild is the primary analysis scope, but an agency-relationship
         question also needs the repeat winners' contracts with other public institutions.
         Keep only suppliers with at least two distinct target-scope IT contracts so this
         comparison scope does not expand to every one-time bidder or winner.
@@ -165,6 +165,37 @@ class ProcurementGraphSyncService:
             "GROUP BY target_supplier.supplier_key "
             "HAVING COUNT(DISTINCT target_contract.contract_key) > 1"
             ")"
+            ")"
+        )
+
+    def _repeat_winner_external_agency_scope(self, agency_alias: str = "a") -> str:
+        """Select institutions connected to repeat winners' external IT contracts.
+
+        A scoped IT rebuild deletes every procurement Agency node first.  Loading the
+        external contracts without their signing/demand institutions makes the
+        SIGNED and DEMANDED_CONTRACT MERGEs silently skip those relationships, so the
+        agency analysis cannot show a repeat winner's work for another institution.
+        """
+        if not self._sync_agency_codes:
+            return ""
+        repeat_contract_scope = self._repeat_winner_external_contract_scope(
+            "external_contract"
+        ).removeprefix(" OR ")
+        return (
+            "EXISTS ("
+            "SELECT 1 FROM procurement_graph.contracts external_contract "
+            "WHERE COALESCE(external_contract.is_it, FALSE)=TRUE "
+            "AND (external_contract.contract_agency_key="
+            f"{agency_alias}.agency_key "
+            "OR external_contract.contract_agency_key="
+            f"{agency_alias}.agency_code "
+            "OR EXISTS ("
+            "SELECT 1 FROM procurement_graph.contract_demands external_demand "
+            "WHERE external_demand.contract_key=external_contract.contract_key "
+            f"AND (external_demand.agency_key={agency_alias}.agency_key "
+            f"OR external_demand.agency_key={agency_alias}.agency_code)"
+            ")) "
+            f"AND ({repeat_contract_scope})"
             ")"
         )
 
@@ -366,8 +397,25 @@ class ProcurementGraphSyncService:
         for batch in _chunks(rows, self.batch_size):
             session.run(cypher, rows=batch).consume()
 
-    def _sync_agencies(self, session: Any, summary: GraphSyncSummary) -> None:
+    def _sync_agencies(
+        self,
+        session: Any,
+        summary: GraphSyncSummary,
+        *,
+        it_only: bool = False,
+    ) -> None:
         agency_filter = self._agency_column_filter("a.agency_key", "a.agency_code")
+        external_agency_scope = (
+            self._repeat_winner_external_agency_scope("a") if it_only else ""
+        )
+        agency_conditions = [
+            value for value in (agency_filter, external_agency_scope) if value
+        ]
+        where_clause = (
+            "WHERE (" + " OR ".join(agency_conditions) + ")"
+            if agency_conditions
+            else ""
+        )
         rows = self._fetch_rows(
             f"""
             SELECT a.agency_key, a.agency_code, a.name, a.normalized_name, a.source_roles,
@@ -380,7 +428,7 @@ class ProcurementGraphSyncService:
                    p.top_level_agency_name
             FROM procurement_graph.agencies a
             LEFT JOIN procurement_graph.agency_profiles p ON p.agency_key=a.agency_key
-            {f'WHERE {agency_filter}' if agency_filter else ''}
+            {where_clause}
             """
         )
         self._run_batches(

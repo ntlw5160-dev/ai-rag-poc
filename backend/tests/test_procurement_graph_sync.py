@@ -182,6 +182,38 @@ class ProcurementGraphSyncTests(unittest.TestCase):
         self.assertIn("HAVING COUNT(DISTINCT target_contract.contract_key) > 1", contract_query)
         self.assertIn("target_contract.contract_agency_key IN ('B550928', 'B553991')", contract_query)
 
+    def test_it_only_agency_sync_includes_repeat_winners_external_agencies(self) -> None:
+        service = ProcurementGraphSyncService(batch_size=100)
+        service._sync_agency_codes = ("B550928", "B553991")
+        captured: list[str] = []
+        service._fetch_rows = lambda query: captured.append(query) or []
+
+        service._sync_agencies(
+            _Session(),
+            types.SimpleNamespace(nodes={}, relationships={}),
+            it_only=True,
+        )
+
+        agency_query = captured[0]
+        self.assertIn("a.agency_key IN ('B550928', 'B553991')", agency_query)
+        self.assertIn("procurement_graph.contracts external_contract", agency_query)
+        self.assertIn(
+            "external_contract.contract_agency_key=a.agency_key",
+            agency_query,
+        )
+        self.assertIn(
+            "external_demand.agency_key=a.agency_key",
+            agency_query,
+        )
+        self.assertIn(
+            "external_supplier.contract_key=external_contract.contract_key",
+            agency_query,
+        )
+        self.assertIn(
+            "HAVING COUNT(DISTINCT target_contract.contract_key) > 1",
+            agency_query,
+        )
+
     def test_procurement_rebuild_deletes_in_small_batches(self) -> None:
         class DeleteSession:
             def __init__(self) -> None:

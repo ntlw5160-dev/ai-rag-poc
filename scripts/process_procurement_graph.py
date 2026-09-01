@@ -115,6 +115,7 @@ def main() -> int:
                     "B553991",
                     "B410004",
                     "1741054",
+                    "B551182",
                 ]
                 summary = graph.sync(
                     include_embeddings=not args.skip_embeddings,

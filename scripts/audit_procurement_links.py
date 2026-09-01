@@ -20,6 +20,7 @@ TARGET_AGENCIES = (
     ("B553991", "국립공원공단"),
     ("B410004", "대한석탄공사"),
     ("1741054", "행정안전부 국립과학수사연구원"),
+    ("B551182", "건강보험심사평가원"),
 )
 
 
@@ -31,7 +32,8 @@ def _postgres_rows() -> list[dict[str, object]]:
                 ('B550928', '국민건강보험공단'),
                 ('B553991', '국립공원공단'),
                 ('B410004', '대한석탄공사'),
-                ('1741054', '행정안전부 국립과학수사연구원')
+                ('1741054', '행정안전부 국립과학수사연구원'),
+                ('B551182', '건강보험심사평가원')
         ),
         target_notices AS (
             SELECT DISTINCT target.agency_code, bid.bid_key
@@ -101,7 +103,9 @@ def _postgres_rows() -> list[dict[str, object]]:
                    COALESCE(SUM(job.collected_count), 0) AS collected_items
             FROM procurement_graph.collection_jobs job
             WHERE job.api_name = 'contract'
-              AND job.agency_code IN ('B550928', 'B553991', 'B410004', '1741054')
+              AND job.agency_code IN (
+                  'B550928', 'B553991', 'B410004', '1741054', 'B551182'
+              )
             GROUP BY job.agency_code
         )
         SELECT target.agency_code,
