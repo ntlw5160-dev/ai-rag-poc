@@ -195,15 +195,19 @@ class ProcurementUiTests(unittest.TestCase):
                     "lexical_candidates": 3,
                     "reranker_used": True,
                 },
+                "metrics": {"gds_competition_centrality": []},
+                "similar_bids": [{"bid_key": "B1"}, {"bid_key": "B2"}],
             }
         )
 
         self.assertIn("기관 중심 사업관계", rendered)
         self.assertIn("기관 &lt;A&gt;", rendered)
         self.assertNotIn("기관 <A>", rendered)
-        self.assertIn("하이브리드 검색 10건", rendered)
+        self.assertIn("Neo4j 직접 근거 조회", rendered)
         self.assertIn("GDS 네트워크 분석", rendered)
-        self.assertIn("유사도 재정렬", rendered)
+        self.assertIn("유사사업 참고 목록 2건", rendered)
+        self.assertNotIn("하이브리드 검색", rendered)
+        self.assertNotIn("유사도 재정렬", rendered)
 
     def test_graph_supports_compact_preview_height(self) -> None:
         rendered = relationship_graph_html(

@@ -395,6 +395,8 @@ class ProcurementQuestionAnalysisService:
                     "reranker_reason": "공고번호 직접 조회에는 유사도 재정렬을 사용하지 않습니다.",
                 }
             )
+        else:
+            search_metadata["similar_results_usage"] = "display_only"
 
         builder = ResultBuilder()
         try:
@@ -407,7 +409,9 @@ class ProcurementQuestionAnalysisService:
             elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
                 self._maintenance_relationship(builder, request, agency_name)
             else:
-                self._similar_business_network(builder, request, similar_bids)
+                # 유사사업은 화면의 참고 목록에만 제공하며 분석 근거·순위·그래프를
+                # 생성하는 데 사용하지 않는다.
+                pass
         except ProcurementGraphError as exc:
             raise ProcurementAnalysisError(f"관계분석 쿼리 실패: {exc}") from exc
 
@@ -424,7 +428,8 @@ class ProcurementQuestionAnalysisService:
                 elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
                     self._maintenance_relationship(type_builder, type_request, agency_name)
                 else:
-                    self._similar_business_network(type_builder, type_request, type_hits)
+                    # 업무구분별 유사사업도 참고 목록으로만 보존한다.
+                    pass
             except ProcurementGraphError as exc:
                 warnings.append(f"{business_type} 업무구분 분석 제외: {exc}")
             business_type_results[business_type] = {
@@ -433,7 +438,7 @@ class ProcurementQuestionAnalysisService:
                 "metrics": type_builder.metrics,
             }
 
-        if not exact_bid_notice_no and request.use_gds and question_type in {
+        if not exact_bid_notice_no and builder.evidence and request.use_gds and question_type in {
             ProcurementQuestionType.COMPETITION_LANDSCAPE,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
             ProcurementQuestionType.MARKET_ECOSYSTEM,
@@ -487,14 +492,13 @@ class ProcurementQuestionAnalysisService:
             "bid_notice_no": exact_bid_notice_no,
         }
         answer = self._fallback_answer(question_type, builder)
-        if request.generate_summary:
+        if request.generate_summary and builder.evidence:
             try:
                 answer = self._generate_answer(
                     request.question,
                     question_type,
                     filters,
                     builder,
-                    similar_bids,
                 )
             except RuntimeError as exc:
                 warnings.append(f"자연어 요약 제외: {exc}")
@@ -1805,7 +1809,6 @@ class ProcurementQuestionAnalysisService:
         question_type: ProcurementQuestionType,
         filters: dict[str, Any],
         builder: ResultBuilder,
-        similar_bids: list[dict[str, Any]],
     ) -> str:
         from app.services.ollama_service import generate_with_ollama
 
@@ -1834,8 +1837,6 @@ class ProcurementQuestionAnalysisService:
                 "rows": other_agency_business,
             },
         }
-        if question_type != ProcurementQuestionType.AGENCY_RELATIONSHIP:
-            context["similar_bids"] = similar_bids[:10]
         prompt = (
             "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
             "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
@@ -1849,10 +1850,10 @@ class ProcurementQuestionAnalysisService:
             "질문 대상 기관은 filters의 agency_name에 적힌 기관으로만 한정하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
             "다른 기관은 other_agency_scope의 실제 계약 행에 존재할 때만 거래기관으로 설명하세요. "
-            "유사 공고 검색 후보의 기관을 질문 대상 기관이나 순위 업체의 거래기관으로 설명하지 마세요. "
+            "유사사업 검색 결과는 이 분석 데이터에 포함되지 않으며 분석 근거로 사용해서는 안 됩니다. "
             "두 범위의 건수를 합치거나 서로 바꾸어 설명하지 마세요. "
             "final_score 같은 내부 영문 필드명은 답변에 표시하지 말고 점수 값만 표시하세요. "
-            "question_type, primary_scope, other_agency_scope, rankings, evidence, similar_bids, "
+            "question_type, primary_scope, other_agency_scope, rankings, evidence, "
             "metrics, rows 같은 JSON 내부 키를 괄호나 영문으로 노출하지 말고 자연스러운 한국어로만 설명하세요. "
             "결론, 핵심 근거, 주의사항 순서의 간결한 한국어 보고서로 작성하세요.\n\n"
             f"질문: {question}\n분석 데이터: {json.dumps(context, ensure_ascii=False, default=str)[:24000]}"

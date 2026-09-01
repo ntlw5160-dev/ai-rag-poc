@@ -211,24 +211,22 @@ def analysis_context_html(result: dict[str, Any]) -> str:
     entity_values.extend(str(value) for value in (filters.get("it_categories") or []) if value)
     entity_values = list(dict.fromkeys(entity_values)) or ["질문에서 분석 대상 추출"]
 
-    vector_count = int(metadata.get("vector_candidates") or 0)
-    lexical_count = int(metadata.get("lexical_candidates") or 0)
-    reranker_used = bool(metadata.get("reranker_used"))
-    use_gds = bool(filters.get("use_gds", True))
+    use_gds = any(
+        key in metrics
+        for key in ("gds_competition_centrality", "gds_cooperation_centrality")
+    )
     exact_bid_lookup = metadata.get("search_mode") == "exact_bid_notice"
     plan = [
-        (
-            f"공고번호 {metadata.get('exact_bid_notice_no')} 직접 조회"
-            if exact_bid_lookup
-            else f"하이브리드 검색 {vector_count + lexical_count}건"
-        ),
-        "Neo4j 관계 조회",
+        f"공고번호 {metadata.get('exact_bid_notice_no')} 직접 조회"
+        if exact_bid_lookup
+        else "Neo4j 직접 근거 조회"
     ]
     if use_gds and not exact_bid_lookup:
         plan.append("GDS 네트워크 분석")
-    if reranker_used:
-        plan.append("유사도 재정렬")
     plan.append("근거 기반 결과 해석")
+    if not exact_bid_lookup:
+        reference_count = len(result.get("similar_bids") or [])
+        plan.append(f"유사사업 참고 목록 {reference_count}건")
 
     tags = "".join(f'<span class="analysis-tag">{html.escape(value)}</span>' for value in entity_values[:8])
     stages = '<i>→</i>'.join(f'<span>{html.escape(value)}</span>' for value in plan)

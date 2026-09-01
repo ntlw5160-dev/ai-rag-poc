@@ -861,6 +861,53 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(searched_types, [["물품"], ["공사"], ["용역"]])
         self.assertEqual(set(response.business_type_results), {"물품", "공사", "용역"})
 
+    def test_similar_businesses_are_display_only_not_analysis_evidence(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return []
+
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service.search_service.search = lambda *args, **kwargs: (
+            [
+                {
+                    "bid_key": "SIMILAR-1",
+                    "bid_notice_no": "20250000001",
+                    "title": "참고용 유사사업",
+                    "business_type": kwargs["business_types"][0],
+                    "is_it": True,
+                    "it_categories": ["AI"],
+                    "agency_name": "참고기관",
+                    "final_score": 0.99,
+                }
+            ],
+            {
+                "vector_candidates": 1,
+                "lexical_candidates": 1,
+                "reranker_used": True,
+                "reranker_status": "applied",
+                "warnings": [],
+            },
+        )
+
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="AI 사업의 경쟁업체를 분석해줘",
+                question_type=ProcurementQuestionType.COMPETITION_LANDSCAPE,
+                generate_summary=True,
+                use_gds=True,
+            )
+        )
+
+        self.assertEqual(len(response.similar_bids), 1)
+        self.assertEqual(response.rankings, [])
+        self.assertEqual(response.evidence, [])
+        self.assertEqual(response.graph_nodes, [])
+        self.assertEqual(response.graph_edges, [])
+        self.assertEqual(
+            response.search_metadata["similar_results_usage"], "display_only"
+        )
+        self.assertIn("근거 데이터를 찾지 못했습니다", response.answer)
+
     def test_repeats_primary_analysis_for_each_business_type(self) -> None:
         service = ProcurementQuestionAnalysisService(object())
         service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
@@ -885,7 +932,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
             [["물품", "공사", "용역"], ["물품"], ["공사"], ["용역"]],
         )
 
-    def test_summary_prompt_separates_target_and_other_agency_counts(self) -> None:
+    def test_summary_prompt_excludes_similar_business_results(self) -> None:
         captured: dict[str, str] = {}
         ollama_stub = types.ModuleType("app.services.ollama_service")
 
@@ -909,7 +956,6 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 ProcurementQuestionType.AGENCY_RELATIONSHIP,
                 {"agency_name": "국민건강보험공단"},
                 builder,
-                [{"agency_name": "조달청 강원지방조달청", "title": "무관한 유사 공고"}],
             )
 
         self.assertEqual(answer, "유사 사업 데이터의 추천도는 (0.996812)입니다.")
@@ -917,9 +963,8 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn('"other_agency_scope"', captured["prompt"])
         self.assertIn("질문 대상 기관의 수주 건수로 절대 표현하지 마세요", captured["prompt"])
         self.assertIn("내부 영문 필드명은 답변에 표시하지 말고", captured["prompt"])
-        self.assertIn("similar_bids", captured["prompt"])
+        self.assertNotIn("similar_bids", captured["prompt"])
         self.assertIn("자연스러운 한국어로만 설명하세요", captured["prompt"])
-        self.assertNotIn("조달청 강원지방조달청", captured["prompt"])
         self.assertIn("실제 계약 행에 존재할 때만 거래기관", captured["prompt"])
 
     def test_resolves_agency_name_from_free_question(self) -> None:

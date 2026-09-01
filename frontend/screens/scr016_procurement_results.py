@@ -739,7 +739,7 @@ metric_items.append(("Reranker", reranker_display))
 if metric_items:
     columns = st.columns(len(metric_items))
     for column, (key, value) in zip(columns, metric_items):
-        label = "유사도 재정렬" if key == "Reranker" else _metric_label(str(key))
+        label = "유사사업 참고목록 재정렬" if key == "Reranker" else _metric_label(str(key))
         column.metric(label, value)
 
 agency_results = metrics.get("agency_results") or []
