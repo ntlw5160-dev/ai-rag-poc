@@ -8,6 +8,7 @@ import streamlit.components.v1 as components
 from api_client import api
 from navigation import P
 from procurement_ui import (
+    DEFAULT_PROCUREMENT_AGENCY_NAMES,
     analysis_context_html,
     awarded_supplier_path_graph,
     escape_markdown_tildes,
@@ -512,6 +513,8 @@ def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
             for name in str(filters["agency_name"]).split(" · ")
             if name.strip()
         ]
+    if not scoped_agency_names and result.get("question_type") == "supplier_expansion":
+        scoped_agency_names = list(DEFAULT_PROCUREMENT_AGENCY_NAMES)
     if graph_mode == "supplier_timeline" and scoped_agency_names:
         nodes, edges = scoped_agency_graph(nodes, edges, scoped_agency_names)
     ranking_mode = str((result.get("metrics") or {}).get("target_agency_ranking_mode") or "")
@@ -806,6 +809,8 @@ if not preview_agency_names and preview_filters.get("agency_name"):
         for name in str(preview_filters["agency_name"]).split(" · ")
         if name.strip()
     ]
+if not preview_agency_names and result.get("question_type") == "supplier_expansion":
+    preview_agency_names = list(DEFAULT_PROCUREMENT_AGENCY_NAMES)
 if graph_view_mode == "supplier_timeline" and preview_agency_names:
     preview_nodes, preview_edges = scoped_agency_graph(
         preview_nodes,

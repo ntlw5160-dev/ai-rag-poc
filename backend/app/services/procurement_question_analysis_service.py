@@ -454,9 +454,34 @@ class ProcurementQuestionAnalysisService:
             )
         supplier_agency_names: list[str] = []
         if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
-            # Resolve only agencies explicitly mentioned in a supplier question.
-            # If none are mentioned, keep the existing nationwide scope.
-            supplier_agency_names = self._resolve_entity_names("Agency", request.question)
+            collected_agency_names = [
+                name.strip()
+                for name in settings.procurement_analysis_agency_names.split(",")
+                if name.strip()
+            ]
+            explicit_supplier_agencies = self._resolve_entity_names(
+                "Agency", request.question
+            )
+            if explicit_supplier_agencies:
+                collected_by_normalized_name = {
+                    normalized_name(name): name for name in collected_agency_names
+                }
+                out_of_scope_agencies = [
+                    name
+                    for name in explicit_supplier_agencies
+                    if normalized_name(name) not in collected_by_normalized_name
+                ]
+                if out_of_scope_agencies:
+                    raise ProcurementAnalysisError(
+                        "업체 분석은 수집 대상 5개 기관 범위에서만 지원합니다: "
+                        + ", ".join(collected_agency_names)
+                    )
+                supplier_agency_names = [
+                    collected_by_normalized_name[normalized_name(name)]
+                    for name in explicit_supplier_agencies
+                ]
+            else:
+                supplier_agency_names = collected_agency_names
         selected_graph_view = graph_view_mode(
             request.question,
             question_type,

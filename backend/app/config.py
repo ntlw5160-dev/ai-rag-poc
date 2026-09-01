@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     procurement_end_month: str = "2025-12"
     procurement_target_agency_code: str = "B550928"
     procurement_target_agency_name: str = "국민건강보험공단"
+    procurement_analysis_agency_names: str = (
+        "국민건강보험공단,국립공원공단,대한석탄공사,"
+        "행정안전부 국립과학수사연구원,건강보험심사평가원"
+    )
     procurement_our_company_bizno: str = ""
     procurement_tracked_supplier_names: str = (
         "굿모닝아이텍(주),나무기술,타임게이트,오픈베이스,"

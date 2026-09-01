@@ -81,6 +81,14 @@ INTERNAL_ANALYSIS_PARAMETERS = {
     "similar_bids",
 }
 
+DEFAULT_PROCUREMENT_AGENCY_NAMES = (
+    "국민건강보험공단",
+    "국립공원공단",
+    "대한석탄공사",
+    "행정안전부 국립과학수사연구원",
+    "건강보험심사평가원",
+)
+
 
 def hide_internal_parameter_markers(text: str) -> str:
     cleaned = text
@@ -504,7 +512,12 @@ def scoped_agency_graph(
     agency_names: list[str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Remove co-procuring agencies that were not named in a scoped question."""
-    normalize = lambda value: "".join(str(value or "").split()).casefold()
+    def normalize(value: Any) -> str:
+        return "".join(str(value or "").split()).casefold()
+
+    node_by_id = {
+        str(node.get("id")): node for node in nodes if node.get("id") is not None
+    }
     normalized_scope = {
         normalize(name) for name in agency_names if normalize(name)
     }
@@ -524,14 +537,28 @@ def scoped_agency_graph(
         if node.get("label") == "Agency"
         and str(node.get("id")) not in target_agency_ids
     }
+    work_labels = {"BidNotice", "Contract"}
+    scoped_work_ids: set[str] = set()
+    for edge in edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if source in target_agency_ids and node_by_id.get(target, {}).get("label") in work_labels:
+            scoped_work_ids.add(target)
+        if target in target_agency_ids and node_by_id.get(source, {}).get("label") in work_labels:
+            scoped_work_ids.add(source)
+    excluded_work_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if node.get("label") in work_labels and node_id not in scoped_work_ids
+    }
+    excluded_ids = excluded_agency_ids | excluded_work_ids
     filtered_nodes = [
-        node for node in nodes if str(node.get("id")) not in excluded_agency_ids
+        node for node in nodes if str(node.get("id")) not in excluded_ids
     ]
     filtered_edges = [
         edge
         for edge in edges
-        if str(edge.get("source")) not in excluded_agency_ids
-        and str(edge.get("target")) not in excluded_agency_ids
+        if str(edge.get("source")) not in excluded_ids
+        and str(edge.get("target")) not in excluded_ids
     ]
     return filtered_nodes, filtered_edges
 

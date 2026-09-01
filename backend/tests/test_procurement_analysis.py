@@ -674,6 +674,45 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 )
             )
 
+    def test_supplier_expansion_defaults_to_five_collected_agencies(self) -> None:
+        class FakeGraph:
+            def __init__(self) -> None:
+                self.supplier_parameters: list[dict[str, object]] = []
+
+            def run(self, query, parameters=None):
+                if "MATCH (supplier:Supplier)" in query:
+                    self.supplier_parameters.append(parameters or {})
+                return []
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="(주)엔디에스가 어느 기관에서 어떤 IT 사업을 수주했는지 보여줘",
+                question_type=ProcurementQuestionType.SUPPLIER_EXPANSION,
+                supplier_name="(주)엔디에스",
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        expected_agencies = [
+            "국민건강보험공단",
+            "국립공원공단",
+            "대한석탄공사",
+            "행정안전부 국립과학수사연구원",
+            "건강보험심사평가원",
+        ]
+        self.assertTrue(graph.supplier_parameters)
+        self.assertTrue(
+            all(
+                parameters["agency_names"] == expected_agencies
+                for parameters in graph.supplier_parameters
+            )
+        )
+        self.assertEqual(response.filters["agency_names"], expected_agencies)
+
     def test_explicit_question_type_takes_precedence(self) -> None:
         self.assertEqual(
             classify_question(

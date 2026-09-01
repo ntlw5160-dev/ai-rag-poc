@@ -209,12 +209,15 @@ class ProcurementUiTests(unittest.TestCase):
             {"id": "Agency:HIRA", "label": "Agency", "name": "건강보험심사평가원"},
             {"id": "Agency:PPS", "label": "Agency", "name": "조달청"},
             {"id": "Contract:C", "label": "Contract", "name": "IT 유지관리"},
+            {"id": "Contract:PPS", "label": "Contract", "name": "조달청 전용 사업"},
             {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
         ]
         edges = [
             {"source": "Agency:HIRA", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
             {"source": "Agency:PPS", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Agency:PPS", "target": "Contract:PPS", "relationship": "SIGNED_OR_DEMANDED"},
             {"source": "Contract:C", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "Contract:PPS", "target": "Supplier:S", "relationship": "AWARDED_TO"},
         ]
 
         filtered_nodes, filtered_edges = scoped_agency_graph(
@@ -226,6 +229,7 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertNotIn("Agency:PPS", {node["id"] for node in filtered_nodes})
         self.assertIn("Agency:HIRA", {node["id"] for node in filtered_nodes})
         self.assertIn("Contract:C", {node["id"] for node in filtered_nodes})
+        self.assertNotIn("Contract:PPS", {node["id"] for node in filtered_nodes})
         self.assertTrue(
             all("Agency:PPS" not in (edge["source"], edge["target"]) for edge in filtered_edges)
         )
