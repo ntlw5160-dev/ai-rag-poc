@@ -835,6 +835,9 @@ class ProcurementAnalysisTests(unittest.TestCase):
         )
         self.assertIn("agency_role:SIGNED|DEMANDED_CONTRACT", source)
         self.assertIn("END AS institution_role", source)
+        self.assertIn("collect(DISTINCT CASE type(agency_role)", source)
+        self.assertIn("THEN '계약·수요기관'", source)
+        self.assertIn("count(DISTINCT contract) AS contract_count", source)
 
     def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:
         class FakeGraph:

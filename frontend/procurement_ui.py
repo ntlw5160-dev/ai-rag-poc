@@ -52,6 +52,52 @@ RELATIONSHIP_LABELS = {
     "SIGNED_OR_DEMANDED": "계약 또는 수요",
     "USES_TECH": "사용 기술",
 }
+
+
+def merge_other_agency_business_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge legacy rows split only by contract/demand agency role."""
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    roles_by_key: dict[tuple[str, str], set[str]] = defaultdict(set)
+    titles_by_key: dict[tuple[str, str], list[str]] = defaultdict(list)
+
+    for item in items:
+        supplier_identity = str(item.get("supplier_key") or item.get("supplier_name") or "")
+        agency_identity = str(item.get("agency_key") or item.get("agency_name") or "")
+        key = (supplier_identity, agency_identity)
+        if key not in merged:
+            merged[key] = dict(item)
+        else:
+            merged[key]["contract_count"] = max(
+                int(merged[key].get("contract_count") or 0),
+                int(item.get("contract_count") or 0),
+            )
+
+        role = str(item.get("institution_role") or "")
+        if "계약" in role:
+            roles_by_key[key].add("계약기관")
+        if "수요" in role:
+            roles_by_key[key].add("수요기관")
+        if role and not roles_by_key[key]:
+            roles_by_key[key].add(role)
+
+        for title in item.get("contract_titles") or []:
+            title_text = str(title)
+            if title_text and title_text not in titles_by_key[key]:
+                titles_by_key[key].append(title_text)
+
+    for key, item in merged.items():
+        roles = roles_by_key[key]
+        if {"계약기관", "수요기관"}.issubset(roles):
+            item["institution_role"] = "계약·수요기관"
+        elif roles:
+            item["institution_role"] = next(iter(roles))
+        else:
+            item["institution_role"] = "미분류"
+        item["contract_titles"] = titles_by_key[key]
+
+    return list(merged.values())
+
+
 PROPERTY_LABELS = {
     "agency_code": "기관 코드",
     "business_no": "사업자등록번호",

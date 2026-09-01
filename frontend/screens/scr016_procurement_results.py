@@ -10,6 +10,7 @@ from navigation import P
 from procurement_ui import (
     analysis_context_html,
     filter_relationship_graph,
+    merge_other_agency_business_rows,
     relationship_graph_html,
 )
 from utils import init_session, require_login, show_api_error
@@ -297,6 +298,7 @@ def _render_similar_and_rankings(
     question: str,
     other_agency_business: list[dict] | None = None,
 ) -> None:
+    other_agency_business = merge_other_agency_business_rows(other_agency_business or [])
     display_top_k = _question_top_k(question)
     if display_top_k is not None:
         rankings = rankings[:display_top_k]

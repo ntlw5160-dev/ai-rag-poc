@@ -709,15 +709,26 @@ class ProcurementQuestionAnalysisService:
                   AND contract.contract_date IS NOT NULL
                   AND left(toString(contract.contract_date), 10) >= $start_date
                   AND left(toString(contract.contract_date), 10) <= $end_date
-                RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
-                       other.agency_code AS agency_key, other.name AS agency_name,
-                       CASE type(agency_role)
-                           WHEN 'SIGNED' THEN '계약기관'
-                           WHEN 'DEMANDED_CONTRACT' THEN '수요기관'
-                           ELSE type(agency_role)
+                WITH supplier.supplier_key AS supplier_key,
+                     supplier.name AS supplier_name,
+                     other.agency_code AS agency_key,
+                     other.name AS agency_name,
+                     collect(DISTINCT CASE type(agency_role)
+                         WHEN 'SIGNED' THEN '계약기관'
+                         WHEN 'DEMANDED_CONTRACT' THEN '수요기관'
+                         ELSE type(agency_role)
+                     END) AS institution_roles,
+                     count(DISTINCT contract) AS contract_count,
+                     collect(DISTINCT contract.title)[0..5] AS contract_titles
+                RETURN supplier_key, supplier_name, agency_key, agency_name,
+                       CASE
+                           WHEN '계약기관' IN institution_roles AND '수요기관' IN institution_roles
+                               THEN '계약·수요기관'
+                           WHEN '계약기관' IN institution_roles THEN '계약기관'
+                           WHEN '수요기관' IN institution_roles THEN '수요기관'
+                           ELSE coalesce(head(institution_roles), '미분류')
                        END AS institution_role,
-                       count(DISTINCT contract) AS contract_count,
-                       collect(DISTINCT contract.title)[0..5] AS contract_titles
+                       contract_count, contract_titles
                 ORDER BY contract_count DESC
                 LIMIT 30
                 """,

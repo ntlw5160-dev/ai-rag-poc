@@ -12,12 +12,62 @@ from procurement_ui import (  # noqa: E402
     _visible_graph,
     analysis_context_html,
     filter_relationship_graph,
+    merge_other_agency_business_rows,
     relationship_graph_html,
     search_supplier_nodes,
 )
 
 
 class ProcurementUiTests(unittest.TestCase):
+    def test_merges_same_supplier_agency_contract_and_demand_roles(self) -> None:
+        rows = merge_other_agency_business_rows(
+            [
+                {
+                    "supplier_key": "supplier-1",
+                    "supplier_name": "주식회사 트루본",
+                    "agency_key": "B553991",
+                    "agency_name": "국립공원공단",
+                    "institution_role": "수요기관",
+                    "contract_count": 9,
+                    "contract_titles": ["통합 유지관리"],
+                },
+                {
+                    "supplier_key": "supplier-1",
+                    "supplier_name": "주식회사 트루본",
+                    "agency_key": "B553991",
+                    "agency_name": "국립공원공단",
+                    "institution_role": "계약기관",
+                    "contract_count": 9,
+                    "contract_titles": ["통합 유지관리"],
+                },
+            ]
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["institution_role"], "계약·수요기관")
+        self.assertEqual(rows[0]["contract_count"], 9)
+        self.assertEqual(rows[0]["contract_titles"], ["통합 유지관리"])
+
+    def test_keeps_different_agencies_as_separate_rows(self) -> None:
+        rows = merge_other_agency_business_rows(
+            [
+                {
+                    "supplier_key": "supplier-1",
+                    "agency_key": "A",
+                    "institution_role": "계약기관",
+                    "contract_count": 1,
+                },
+                {
+                    "supplier_key": "supplier-1",
+                    "agency_key": "B",
+                    "institution_role": "수요기관",
+                    "contract_count": 1,
+                },
+            ]
+        )
+
+        self.assertEqual(len(rows), 2)
+
     def test_graph_selects_connected_nodes_and_adds_interaction_controls(self) -> None:
         nodes = [
             {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
