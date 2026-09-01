@@ -101,7 +101,7 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("zoomIn", rendered)
         self.assertIn("cytoscape.min.js", rendered)
         self.assertIn("cytoscape({", rendered)
-        self.assertIn("이웃 확장 및 강조", rendered)
+        self.assertIn("전체 분석 관계를 표시합니다", rendered)
         self.assertIn('id="relationshipFilter"', rendered)
         self.assertIn('id="coreView"', rendered)
         self.assertIn('id="allView"', rendered)
@@ -196,6 +196,28 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertIn("height:340px", rendered)
         self.assertIn("layout:{name:'preset'", rendered)
+        self.assertIn("cy.ready(()=>setTimeout(showCore,0))", rendered)
+
+    def test_full_graph_opens_with_all_available_relationships(self) -> None:
+        rendered = relationship_graph_html(
+            [{"id": "Agency:A", "label": "Agency", "name": "기관 A"}],
+            [],
+            canvas_height=720,
+        )
+
+        self.assertIn("전체 분석 관계를 표시합니다", rendered)
+        self.assertIn("cy.ready(()=>setTimeout(showAll,0))", rendered)
+
+    def test_two_target_agencies_are_both_emphasized(self) -> None:
+        rendered = relationship_graph_html(
+            [
+                {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+                {"id": "Agency:B", "label": "Agency", "name": "기관 B"},
+            ],
+            [],
+        )
+
+        self.assertEqual(rendered.count('"classes": "primary"'), 2)
 
 
 if __name__ == "__main__":

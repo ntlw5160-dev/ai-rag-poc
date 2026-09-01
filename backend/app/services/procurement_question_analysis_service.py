@@ -67,7 +67,6 @@ def classify_question(
         (ProcurementQuestionType.MAINTENANCE_RELATIONSHIP, ("유지보수", "통합유지", "운영사업자")),
         (ProcurementQuestionType.MARKET_ECOSYSTEM, ("생태계", "전체관계", "연결돼", "연결되어")),
         (ProcurementQuestionType.COMPETITION_LANDSCAPE, ("경쟁구도", "경쟁가능", "유사사업", "비슷한사업")),
-        (ProcurementQuestionType.SUPPLIER_EXPANSION, ("사업영역", "사업을넓", "확장", "새롭게거래")),
         (
             ProcurementQuestionType.AGENCY_RELATIONSHIP,
             (
@@ -78,8 +77,11 @@ def classify_question(
                 "반복수주",
                 "다른공공기관에서수행",
                 "타공공기관에서수행",
+                "수주건수상위",
+                "상위업체를선정",
             ),
         ),
+        (ProcurementQuestionType.SUPPLIER_EXPANSION, ("사업영역", "사업을넓", "확장", "새롭게거래")),
     )
     for question_type, keywords in rules:
         if any(keyword in text for keyword in keywords):
@@ -107,6 +109,25 @@ def requested_top_k(question: str, default: int) -> int:
     if requested is not None:
         return requested
     return default
+
+
+def requests_other_agency_scope(question: str) -> bool:
+    """Return whether the question explicitly asks for suppliers' external agencies."""
+    text = (question or "").replace(" ", "")
+    return any(
+        keyword in text
+        for keyword in (
+            "다른공공기관",
+            "다른기관",
+            "타공공기관",
+            "타기관",
+            "외부기관",
+            "거래한기관",
+            "거래기관",
+            "새롭게거래",
+            "신규거래",
+        )
+    )
 
 
 def requested_year_range(question: str) -> tuple[int, int] | None:
@@ -243,24 +264,29 @@ class ProcurementQuestionAnalysisService:
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
         }
         explicit_subject = requested_subject_name(request.question)
-        agency_name = None
+        agency_names: list[str] = []
         if question_type in agency_question_types:
             # Prefer the canonical graph entity mentioned anywhere in the question.
             # This also resolves shortened names such as "국립과학수사연구원" to
             # "행정안전부 국립과학수사연구원" without institution-specific aliases.
-            if explicit_subject:
-                agency_name = self._resolve_entity_name("Agency", request.question)
-                agency_name = agency_name or explicit_subject
-            elif request.agency_name:
-                agency_name = request.agency_name
-            else:
-                agency_name = self._resolve_entity_name("Agency", request.question)
-        agency_name = agency_name or settings.procurement_target_agency_name
+            if explicit_subject or not request.agency_name:
+                agency_names = self._resolve_entity_names("Agency", request.question)
+            if not agency_names and explicit_subject:
+                agency_names = [explicit_subject]
+            elif not agency_names and request.agency_name:
+                agency_names = [request.agency_name]
+        if not agency_names:
+            agency_names = [settings.procurement_target_agency_name]
+        agency_name = agency_names[0]
+        agency_display_name = " · ".join(agency_names)
 
         supplier_name = request.supplier_name
         if not supplier_name and question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
             supplier_name = self._resolve_entity_name("Supplier", request.question)
-        supplier_name = supplier_name or self._default_supplier_name()
+        if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION and not supplier_name:
+            raise ProcurementAnalysisError(
+                "업체 사업영역 확장 분석에는 분석할 업체명이 필요합니다. 질문에 업체명을 명시하세요."
+            )
         warnings: list[str] = []
         similar_bids: list[dict[str, Any]] = []
         search_metadata: dict[str, Any] = {
@@ -335,7 +361,7 @@ class ProcurementQuestionAnalysisService:
         builder = ResultBuilder()
         try:
             if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
-                self._agency_relationship(builder, request, agency_name)
+                self._agency_relationship(builder, request, agency_names)
             elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
                 self._supplier_expansion(builder, request, supplier_name)
             elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
@@ -352,7 +378,7 @@ class ProcurementQuestionAnalysisService:
             type_request = request.model_copy(update={"business_types": [business_type]})
             try:
                 if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
-                    self._agency_relationship(type_builder, type_request, agency_name)
+                    self._agency_relationship(type_builder, type_request, agency_names)
                 elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
                     self._supplier_expansion(type_builder, type_request, supplier_name)
                 elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
@@ -405,10 +431,13 @@ class ProcurementQuestionAnalysisService:
                     warnings.append(f"GDS 협력 중심성 제외: {exc}")
 
         filters = {
-            "agency_name": agency_name if question_type in {
-                ProcurementQuestionType.AGENCY_RELATIONSHIP,
-                ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
-            } else request.agency_name,
+            "agency_name": (
+                agency_display_name
+                if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP
+                else agency_name
+                if question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP
+                else request.agency_name
+            ),
             "supplier_name": supplier_name if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION else request.supplier_name,
             "start_year": request.start_year,
             "end_year": request.end_year,
@@ -449,9 +478,13 @@ class ProcurementQuestionAnalysisService:
     @staticmethod
     def _default_supplier_name() -> str:
         names = [name.strip() for name in settings.procurement_tracked_supplier_names.split(",")]
-        return names[0] if names else "굿모닝아이텍(주)"
+        return names[0] if names else ""
 
     def _resolve_entity_name(self, label: str, question: str) -> str | None:
+        names = self._resolve_entity_names(label, question)
+        return names[0] if names else None
+
+    def _resolve_entity_names(self, label: str, question: str) -> list[str]:
         if label not in {"Agency", "Supplier"}:
             raise ValueError(f"지원하지 않는 엔터티 라벨입니다: {label}")
         rows = self.graph.run(
@@ -477,16 +510,27 @@ class ProcurementQuestionAnalysisService:
                      WHEN $normalized_question CONTAINS toLower(entity.normalized_name) THEN 2
                      ELSE 1
                  END AS match_score
-            RETURN entity.name AS matched_name
+            RETURN entity.name AS matched_name, match_score
             ORDER BY match_score DESC, size(coalesce(entity.normalized_name, entity.name)) DESC
-            LIMIT 1
+            LIMIT 20
             """,
             {
                 "question": question,
                 "normalized_question": normalized_name(question),
             },
         )
-        return str(rows[0]["matched_name"]) if rows and rows[0].get("matched_name") else None
+        strong_matches = [
+            row for row in rows
+            if row.get("matched_name") and int(row.get("match_score") or 0) >= 2
+        ]
+        selected = strong_matches or rows[:1]
+        return list(
+            dict.fromkeys(
+                str(row["matched_name"])
+                for row in selected
+                if row.get("matched_name")
+            )
+        )
 
     @staticmethod
     def _base_params(request: ProcurementAnalysisRequest) -> dict[str, Any]:
@@ -506,17 +550,21 @@ class ProcurementQuestionAnalysisService:
         self,
         builder: ResultBuilder,
         request: ProcurementAnalysisRequest,
-        agency_name: str,
+        agency_name: str | list[str],
     ) -> None:
+        agency_names = [agency_name] if isinstance(agency_name, str) else agency_name
         rows = self.graph.run(
             """
             MATCH (agency:Agency)
-            WHERE toLower(agency.name) CONTAINS toLower($agency_name)
-               OR toLower(coalesce(agency.normalized_name, '')) CONTAINS toLower($agency_name)
-               OR agency.source_code = $agency_name
-            WITH agency ORDER BY CASE WHEN agency.name = $agency_name THEN 0 ELSE 1 END LIMIT 1
-            CALL (agency) {
-                MATCH (agency)-[:ISSUED|DEMANDED]->(metric_bid:BidNotice)
+            WHERE any(requested_name IN $agency_names WHERE
+                toLower(agency.name) = toLower(requested_name)
+                OR agency.source_code = requested_name
+                OR agency.agency_code = requested_name
+            )
+            WITH collect(DISTINCT agency) AS agencies
+            CALL (agencies) {
+                UNWIND agencies AS metric_agency
+                MATCH (metric_agency)-[:ISSUED|DEMANDED]->(metric_bid:BidNotice)
                 WHERE metric_bid.business_type IN $business_types
                   AND (NOT $it_only OR coalesce(metric_bid.is_it, false))
                   AND (
@@ -530,8 +578,9 @@ class ProcurementQuestionAnalysisService:
                 RETURN count(DISTINCT metric_bid) AS analyzed_bid_total,
                        count(DISTINCT participant) AS participant_supplier_count
             }
-            CALL (agency) {
-                OPTIONAL MATCH (agency)-[:SIGNED|DEMANDED_CONTRACT]->(metric_contract:Contract)
+            CALL (agencies) {
+                UNWIND agencies AS metric_agency
+                OPTIONAL MATCH (metric_agency)-[:SIGNED|DEMANDED_CONTRACT]->(metric_contract:Contract)
                 WHERE metric_contract.business_type IN $business_types
                   AND (NOT $it_only OR coalesce(metric_contract.is_it, false))
                   AND (
@@ -543,6 +592,7 @@ class ProcurementQuestionAnalysisService:
                   AND left(toString(metric_contract.contract_date), 10) <= $end_date
                 RETURN count(DISTINCT metric_contract) AS analyzed_contract_count
             }
+            UNWIND agencies AS agency
             OPTIONAL MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
               AND (NOT $it_only OR coalesce(bid.is_it, false))
@@ -560,25 +610,37 @@ class ProcurementQuestionAnalysisService:
                    coalesce(bid.it_categories, []) AS it_categories,
                    toString(bid.notice_date) AS notice_date,
                    collect(DISTINCT category.name) AS categories,
-                   collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers
+                   collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers,
+                   collect(DISTINCT {
+                       key: supplier.supplier_key,
+                       name: supplier.name,
+                       contract_key: contract.contract_key
+                   }) AS awards
             ORDER BY notice_date DESC
             LIMIT $row_limit
             """,
-            {**self._base_params(request), "agency_name": agency_name},
+            {**self._base_params(request), "agency_names": agency_names},
         )
         supplier_counts: Counter[tuple[str, str]] = Counter()
         supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
         supplier_bid_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
         category_counts: Counter[str] = Counter()
         it_category_counts: Counter[str] = Counter()
-        agency_key = None
+        agency_keys: list[str] = []
+        matched_agency_names: list[str] = []
+        seen_bid_keys: set[str] = set()
+        seen_supplier_contracts: set[tuple[str, str]] = set()
         analyzed_bid_count = 0
         for row in rows:
             agency_key = row.get("agency_key")
-            agency_node = builder.node("Agency", agency_key, row.get("agency_name"))
+            matched_agency_name = row.get("agency_name")
+            if agency_key and str(agency_key) not in agency_keys:
+                agency_keys.append(str(agency_key))
+            if matched_agency_name and str(matched_agency_name) not in matched_agency_names:
+                matched_agency_names.append(str(matched_agency_name))
+            agency_node = builder.node("Agency", agency_key, matched_agency_name)
             if not row.get("bid_key"):
                 continue
-            analyzed_bid_count += 1
             bid_node = builder.node(
                 "BidNotice",
                 row.get("bid_key"),
@@ -589,6 +651,11 @@ class ProcurementQuestionAnalysisService:
                 it_categories=row.get("it_categories") or [],
             )
             builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+            bid_key = str(row.get("bid_key"))
+            if bid_key in seen_bid_keys:
+                continue
+            seen_bid_keys.add(bid_key)
+            analyzed_bid_count += 1
             business_type = row.get("business_type")
             if business_type:
                 type_node = builder.node("BusinessType", business_type, business_type)
@@ -602,9 +669,17 @@ class ProcurementQuestionAnalysisService:
                 category_counts[category] += 1
                 category_node = builder.node("Category", category, category)
                 builder.edge(bid_node, category_node, "IN_CATEGORY")
-            for supplier in row.get("suppliers") or []:
+            awards = row.get("awards") or row.get("suppliers") or []
+            for supplier in awards:
                 if not supplier or not supplier.get("key"):
                     continue
+                award_identity = (
+                    str(supplier["key"]),
+                    str(supplier.get("contract_key") or row.get("bid_key")),
+                )
+                if award_identity in seen_supplier_contracts:
+                    continue
+                seen_supplier_contracts.add(award_identity)
                 key = (supplier["key"], supplier.get("name") or supplier["key"])
                 supplier_counts[key] += 1
                 if row.get("bid_title"):
@@ -647,8 +722,9 @@ class ProcurementQuestionAnalysisService:
         builder.ranking(ranked)
         builder.metrics.update(
             {
-                "agency_key": agency_key,
-                "agency_name": rows[0].get("agency_name") if rows else agency_name,
+                "agency_key": agency_keys[0] if len(agency_keys) == 1 else None,
+                "agency_keys": agency_keys,
+                "agency_name": " · ".join(matched_agency_names) if matched_agency_names else " · ".join(agency_names),
                 "bid_count": (
                     int(rows[0]["analyzed_bid_total"])
                     if rows and rows[0].get("analyzed_bid_total") is not None
@@ -676,13 +752,17 @@ class ProcurementQuestionAnalysisService:
                 "target_agency_ranking_scope": "선택 기관의 해당 기간 반복 수주 건수",
             }
         )
-        if supplier_counts:
+        if ranked and requests_other_agency_scope(request.question):
             other_rows = self.graph.run(
                 """
                 UNWIND $supplier_keys AS supplier_key
                 MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
                 MATCH (other:Agency)-[agency_role:SIGNED|DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
+                  AND NOT (
+                      coalesce(other.agency_code, '') IN $agency_keys
+                      OR other.name IN $matched_agency_names
+                  )
                   AND (
                       contract.business_type IN $business_types
                       OR EXISTS {
@@ -734,8 +814,10 @@ class ProcurementQuestionAnalysisService:
                 """,
                 {
                     **self._base_params(request),
-                    "supplier_keys": [key for key, _ in supplier_counts],
-                    "agency_key": agency_key,
+                    "supplier_keys": [key for key, _, _, _ in ranked],
+                    "agency_key": agency_keys[0] if agency_keys else "",
+                    "agency_keys": agency_keys,
+                    "matched_agency_names": matched_agency_names,
                 },
             )
             builder.metrics["other_agency_business"] = other_rows
@@ -1307,13 +1389,17 @@ class ProcurementQuestionAnalysisService:
                 "description": "위 순위 업체가 질문 대상이 아닌 다른 기관에서 수행한 계약. contract_count는 다른 기관 계약 건수이며 질문 대상 기관 수주 건수가 아님",
                 "rows": other_agency_business,
             },
-            "similar_bids": similar_bids[:10],
         }
+        if question_type != ProcurementQuestionType.AGENCY_RELATIONSHIP:
+            context["similar_bids"] = similar_bids[:10]
         prompt = (
             "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
             "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
             "primary_scope의 rankings만 질문 대상 기관의 수주 순위로 사용하세요. "
+            "질문 대상 기관은 filters의 agency_name에 적힌 기관으로만 한정하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
+            "다른 기관은 other_agency_scope의 실제 계약 행에 존재할 때만 거래기관으로 설명하세요. "
+            "유사 공고 검색 후보의 기관을 질문 대상 기관이나 순위 업체의 거래기관으로 설명하지 마세요. "
             "두 범위의 건수를 합치거나 서로 바꾸어 설명하지 마세요. "
             "final_score 같은 내부 영문 필드명은 답변에 표시하지 말고 점수 값만 표시하세요. "
             "question_type, primary_scope, other_agency_scope, rankings, evidence, similar_bids, "

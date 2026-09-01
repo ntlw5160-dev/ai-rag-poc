@@ -376,6 +376,12 @@ def relationship_graph_html(
     canvas_height: int = 720,
 ) -> str:
     compact = canvas_height <= 400
+    default_view = "showCore" if compact else "showAll"
+    graph_hint = (
+        "미리보기는 핵심 공고·업체만 표시합니다 · 상세 화면에서 전체 관계를 확인할 수 있습니다"
+        if compact
+        else "전체 분석 관계를 표시합니다 · 핵심 보기로 축약하거나 노드 클릭으로 이웃을 강조할 수 있습니다"
+    )
     initial_bid_limit = min(max_bid_nodes, 6 if compact else 10)
     initial, initial_edges = _visible_graph(
         nodes,
@@ -410,11 +416,14 @@ def relationship_graph_html(
         degree[str(edge.get("target"))] += 1
 
     agencies = [node for node in expansion if str(node.get("label")) == "Agency"]
-    primary_agency_id = ""
+    primary_agency_ids: set[str] = set()
     if agencies:
         priority_agencies = [node for node in agencies if str(node.get("id")) in (priority_node_ids or set())]
-        primary = max(priority_agencies or agencies, key=lambda node: degree[str(node.get("id"))])
-        primary_agency_id = str(primary.get("id"))
+        if len(agencies) == 2 and not priority_agencies:
+            primary_agency_ids = {str(node.get("id")) for node in agencies}
+        else:
+            primary = max(priority_agencies or agencies, key=lambda node: degree[str(node.get("id"))])
+            primary_agency_ids = {str(primary.get("id"))}
 
     column_by_label = {
         "Agency": (0, "기관"),
@@ -442,7 +451,7 @@ def relationship_graph_html(
         short_name = name if len(name) <= max_chars else f"{name[:max_chars - 1]}…"
         column, column_name = column_by_label.get(label, (5, "기술·분류"))
         classes = []
-        if node_id == primary_agency_id:
+        if node_id in primary_agency_ids:
             classes.append("primary")
         if node_id not in initial_ids:
             classes.append("hidden")
@@ -525,7 +534,7 @@ def relationship_graph_html(
     <div class="legend">{legend}</div>
     <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView">핵심 보기</button><button id="allView">전체 보기</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
   </div>
-  <div class="hint">최초 화면은 핵심 공고·업체만 표시합니다 · 노드 클릭: 이웃 확장 및 강조 · 관계 필터·전체 보기 지원</div>
+  <div class="hint">{graph_hint}</div>
   <div class="graph-stage">
     <div id="columnHeadings" class="column-headings"></div>
     <div id="cy" role="img" aria-label="공공조달 관계 그래프"></div>
@@ -640,7 +649,7 @@ def relationship_graph_html(
   document.getElementById('closeDetail').onclick=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;clearFocus();}};
   document.getElementById('zoomIn').onclick=()=>cy.zoom({{level:Math.min(2.8,cy.zoom()*1.2),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('zoomOut').onclick=()=>cy.zoom({{level:Math.max(.3,cy.zoom()*.82),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
-  document.getElementById('reset').onclick=showCore;
-  cy.ready(()=>setTimeout(showCore,0));
+  document.getElementById('reset').onclick={default_view};
+  cy.ready(()=>setTimeout({default_view},0));
 }})();
 </script>"""

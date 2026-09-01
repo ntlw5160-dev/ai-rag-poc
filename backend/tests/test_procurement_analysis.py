@@ -27,6 +27,7 @@ from app.services.procurement_hybrid_search_service import (
 )
 from app.services.procurement_gds_service import ProcurementGdsService
 from app.services.procurement_question_analysis_service import (
+    ProcurementAnalysisError,
     ProcurementQuestionAnalysisService,
     ResultBuilder,
     classify_question,
@@ -34,6 +35,7 @@ from app.services.procurement_question_analysis_service import (
     requested_subject_name,
     requested_top_k,
     requested_year_range,
+    requests_other_agency_scope,
 )
 
 
@@ -44,6 +46,8 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(requested_top_k("주요 업체를 보여줘", 10), 10)
         self.assertEqual(explicit_top_k("수주업체 Top3만 보여줘"), 3)
         self.assertIsNone(explicit_top_k("실제 수주업체를 보여줘"))
+        self.assertFalse(requests_other_agency_scope("수주 건수 상위 5개 업체를 선정해줘"))
+        self.assertTrue(requests_other_agency_scope("각 업체가 새롭게 거래한 기관도 보여줘"))
 
     def test_similar_business_graph_excludes_bid_only_participants(self) -> None:
         class FakeGraph:
@@ -306,6 +310,129 @@ class ProcurementAnalysisTests(unittest.TestCase):
             classify_question(question, ProcurementQuestionType.AUTO),
             ProcurementQuestionType.AGENCY_RELATIONSHIP,
         )
+
+    def test_classifies_multi_agency_top_suppliers_before_expansion_terms(self) -> None:
+        question = (
+            "국민건강보험공단, 건강보험심사평가원의 IT 사업에서 반복 수주한 업체 중 "
+            "수주 건수 상위 5개 업체를 선정해줘. 각 업체가 새로운 분야로 확장했는지도 보여줘."
+        )
+
+        self.assertEqual(
+            classify_question(question, ProcurementQuestionType.AUTO),
+            ProcurementQuestionType.AGENCY_RELATIONSHIP,
+        )
+        self.assertEqual(explicit_top_k(question), 5)
+
+    def test_resolves_only_strong_multi_agency_matches(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return [
+                    {"matched_name": "국민건강보험공단", "match_score": 3},
+                    {"matched_name": "건강보험심사평가원", "match_score": 3},
+                    {"matched_name": "조달청 강원지방조달청", "match_score": 1},
+                ]
+
+        names = ProcurementQuestionAnalysisService(FakeGraph())._resolve_entity_names(
+            "Agency",
+            "국민건강보험공단과 건강보험심사평가원을 분석해줘",
+        )
+
+        self.assertEqual(names, ["국민건강보험공단", "건강보험심사평가원"])
+
+    def test_multi_agency_analysis_ranks_combined_top_five_contract_winners(self) -> None:
+        class FakeGraph:
+            agency_parameters: list[dict] = []
+
+            def run(self, query, parameters=None):
+                if "RETURN entity.name AS matched_name, match_score" in query:
+                    return [
+                        {"matched_name": "국민건강보험공단", "match_score": 3},
+                        {"matched_name": "건강보험심사평가원", "match_score": 3},
+                    ]
+                if "UNWIND $supplier_keys AS supplier_key" in query:
+                    return []
+                if "$agency_names" not in query:
+                    return []
+                self.agency_parameters.append(parameters or {})
+                rows = []
+                for supplier_index in range(1, 7):
+                    for contract_index in range(1, 3):
+                        agency_index = (supplier_index + contract_index) % 2
+                        rows.append(
+                            {
+                                "agency_key": ["B550928", "B551182"][agency_index],
+                                "agency_name": ["국민건강보험공단", "건강보험심사평가원"][agency_index],
+                                "analyzed_bid_total": 12,
+                                "analyzed_contract_count": 12,
+                                "participant_supplier_count": 6,
+                                "bid_key": f"B-{supplier_index}-{contract_index}",
+                                "bid_title": f"IT 사업 {supplier_index}-{contract_index}",
+                                "business_type": "용역",
+                                "is_it": True,
+                                "it_categories": ["SW개발"],
+                                "notice_date": "2025-01-01",
+                                "categories": [],
+                                "suppliers": [{"key": f"S-{supplier_index}", "name": f"업체{supplier_index}"}],
+                                "awards": [
+                                    {
+                                        "key": f"S-{supplier_index}",
+                                        "name": f"업체{supplier_index}",
+                                        "contract_key": f"C-{supplier_index}-{contract_index}",
+                                    }
+                                ],
+                            }
+                        )
+                return rows
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question=(
+                    "국민건강보험공단, 건강보험심사평가원의 IT 사업에서 반복 수주한 업체 중 "
+                    "수주 건수 상위 5개 업체를 선정해줘."
+                ),
+                it_only=True,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+
+        self.assertEqual(response.question_type, ProcurementQuestionType.AGENCY_RELATIONSHIP)
+        self.assertEqual(len(response.rankings), 5)
+        self.assertTrue(all(item.metrics["award_count"] == 2 for item in response.rankings))
+        self.assertNotIn("굿모닝아이텍(주)", [item.name for item in response.rankings])
+        self.assertEqual(
+            response.filters["agency_name"],
+            "국민건강보험공단 · 건강보험심사평가원",
+        )
+        self.assertEqual(
+            {node.name for node in response.graph_nodes if node.label == "Agency"},
+            {"국민건강보험공단", "건강보험심사평가원"},
+        )
+        self.assertTrue(
+            all(
+                item["agency_names"] == ["국민건강보험공단", "건강보험심사평가원"]
+                for item in graph.agency_parameters
+            )
+        )
+
+    def test_supplier_expansion_requires_an_explicit_supplier(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return []
+
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+
+        with self.assertRaisesRegex(ProcurementAnalysisError, "업체명이 필요"):
+            service.analyze(
+                ProcurementAnalysisRequest(
+                    question="최근 사업영역을 어떻게 확장했는지 보여줘",
+                    generate_summary=False,
+                    use_gds=False,
+                )
+            )
 
     def test_explicit_question_type_takes_precedence(self) -> None:
         self.assertEqual(
@@ -642,7 +769,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 ProcurementQuestionType.AGENCY_RELATIONSHIP,
                 {"agency_name": "국민건강보험공단"},
                 builder,
-                [],
+                [{"agency_name": "조달청 강원지방조달청", "title": "무관한 유사 공고"}],
             )
 
         self.assertEqual(answer, "유사 사업 데이터의 추천도는 (0.996812)입니다.")
@@ -652,6 +779,8 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn("내부 영문 필드명은 답변에 표시하지 말고", captured["prompt"])
         self.assertIn("similar_bids", captured["prompt"])
         self.assertIn("자연스러운 한국어로만 설명하세요", captured["prompt"])
+        self.assertNotIn("조달청 강원지방조달청", captured["prompt"])
+        self.assertIn("실제 계약 행에 존재할 때만 거래기관", captured["prompt"])
 
     def test_resolves_agency_name_from_free_question(self) -> None:
         class FakeGraph:
