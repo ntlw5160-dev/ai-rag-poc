@@ -258,7 +258,15 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     business_type_results = result.get("business_type_results") or {}
     display_top_k = _question_top_k(row.question)
     if display_top_k is not None:
-        rankings = rankings[:display_top_k]
+        agency_results = metrics.get("agency_results") or []
+        if len(agency_results) > 1:
+            rankings = [
+                item
+                for agency_result in agency_results
+                for item in (agency_result.get("rankings") or [])[:display_top_k]
+            ]
+        else:
+            rankings = rankings[:display_top_k]
         similar = similar[:display_top_k]
         metrics["other_agency_business"] = _filter_ranked_supplier_business(
             metrics.get("other_agency_business") or [],
@@ -267,10 +275,18 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         limited_type_results: dict[str, dict[str, Any]] = {}
         for business_type, section in business_type_results.items():
             section = dict(section or {})
-            section_rankings = (section.get("rankings") or [])[:display_top_k]
+            section_metrics = dict(section.get("metrics") or {})
+            section_agency_results = section_metrics.get("agency_results") or []
+            if len(section_agency_results) > 1:
+                section_rankings = [
+                    item
+                    for agency_result in section_agency_results
+                    for item in (agency_result.get("rankings") or [])[:display_top_k]
+                ]
+            else:
+                section_rankings = (section.get("rankings") or [])[:display_top_k]
             section["rankings"] = section_rankings
             section["similar_bids"] = (section.get("similar_bids") or [])[:display_top_k]
-            section_metrics = dict(section.get("metrics") or {})
             section_metrics["other_agency_business"] = _filter_ranked_supplier_business(
                 section_metrics.get("other_agency_business") or [],
                 section_rankings,
@@ -287,6 +303,13 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         )
         return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
+    agency_results = metrics.get("agency_results") or []
+    combined_metric_keys = {
+        "bid_count",
+        "contract_count",
+        "participant_supplier_count",
+        "repeat_award_suppliers",
+    }
     metric_table = table(
         ["지표", "값"],
         [
@@ -294,8 +317,27 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             for key, value in metrics.items()
             if isinstance(value, (str, int, float, bool))
             and not (key == "it_bid_count" and "bid_count" in metrics)
+            and not (len(agency_results) > 1 and key in combined_metric_keys)
         ],
     )
+    agency_metric_table = ""
+    if len(agency_results) > 1:
+        agency_metric_table = (
+            "<h2>기관별 분석 지표</h2>"
+            + table(
+                ["기관", "분석 공고 수", "계약 수", "참여업체 수", "반복 수주업체 수"],
+                [
+                    [
+                        item.get("agency_name"),
+                        item.get("bid_count", 0),
+                        item.get("contract_count", 0),
+                        item.get("participant_supplier_count", 0),
+                        item.get("repeat_award_suppliers", 0),
+                    ]
+                    for item in agency_results
+                ],
+            )
+        )
     def project_titles(item: dict[str, Any]) -> str:
         detail = item.get("metrics") or {}
         projects = detail.get("projects") or []
@@ -305,23 +347,29 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         return " · ".join(str(title) for title in list(dict.fromkeys(titles))[:10]) or "-"
 
     def ranking_html(items: list[dict[str, Any]]) -> str:
+        has_agency = any((item.get("metrics") or {}).get("agency_name") for item in items)
+        headers = ["기관", "순위", "대상", "계약·수주 건수", "참여 건수", "관련 사업"]
+        if not has_agency:
+            headers = headers[1:]
+        ranking_rows = []
+        for item in items:
+            detail = item.get("metrics") or {}
+            values = [
+                item.get("rank"),
+                item.get("name"),
+                detail.get(
+                    "contract_count",
+                    detail.get("award_count", detail.get("win_count", 0)),
+                ),
+                detail.get("participation_count", 0),
+                project_titles(item),
+            ]
+            if has_agency:
+                values.insert(0, detail.get("agency_name") or "-")
+            ranking_rows.append(values)
         return table(
-            ["순위", "대상", "계약·수주 건수", "참여 건수", "관련 사업"],
-            [
-                [
-                    item.get("rank"),
-                    item.get("name"),
-                    (item.get("metrics") or {}).get(
-                        "contract_count",
-                        (item.get("metrics") or {}).get(
-                            "award_count", (item.get("metrics") or {}).get("win_count", 0)
-                        ),
-                    ),
-                    (item.get("metrics") or {}).get("participation_count", 0),
-                    project_titles(item),
-                ]
-                for item in items
-            ],
+            headers,
+            ranking_rows,
         )
 
     ranking_table = ranking_html(rankings)
@@ -380,7 +428,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 <p class="meta">분석 ID #{row.analysis_run_id} · {escape(str(row.created_at))}</p>
 <h2>질문</h2><p>{escape(row.question)}</p>
 <h2>분석 요약</h2><div class="answer">{escape(_display_answer(result.get('answer')))}</div>
-<h2>핵심 지표</h2>{metric_table}<h2>순위</h2>{ranking_table}
+<h2>핵심 지표</h2>{metric_table}{agency_metric_table}<h2>순위</h2>{ranking_table}
 <h2>반복 수주업체의 다른 공공기관 수행사업</h2>{other_agency_table}
 <h2>근거 데이터</h2>{evidence_table}<h2>입력 질문과 유사한 사업</h2>{similar_table}
 <h2>업무구분별 경쟁업체·유사사업</h2>{business_type_sections}</body></html>"""

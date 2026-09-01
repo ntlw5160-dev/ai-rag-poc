@@ -110,6 +110,7 @@ def _source_type_label(source_type: str | None) -> str:
 
 def _display_metrics(result: dict) -> list[tuple[str, object]]:
     metrics = result.get("metrics") or {}
+    agency_results = metrics.get("agency_results") or []
     agency_name = metrics.get("agency_name")
     if not agency_name:
         agency_key = metrics.get("agency_key")
@@ -141,6 +142,8 @@ def _display_metrics(result: dict) -> list[tuple[str, object]]:
         )
 
     if str(result.get("question_type") or "") == "agency_relationship":
+        if len(agency_results) > 1:
+            return [("agency_name", f"{len(agency_results)}개 기관")]
         graph_nodes = result.get("graph_nodes") or []
         values = {
             "bid_count": metrics.get("bid_count", metrics.get("it_bid_count", 0)),
@@ -299,11 +302,20 @@ def _render_similar_and_rankings(
     similar: list[dict],
     question: str,
     other_agency_business: list[dict] | None = None,
+    agency_results: list[dict] | None = None,
 ) -> None:
     other_agency_business = merge_other_agency_business_rows(other_agency_business or [])
+    agency_results = agency_results or []
     display_top_k = _question_top_k(question)
     if display_top_k is not None:
-        rankings = rankings[:display_top_k]
+        if question_type == "agency_relationship" and len(agency_results) > 1:
+            rankings = [
+                item
+                for agency_result in agency_results
+                for item in (agency_result.get("rankings") or [])[:display_top_k]
+            ]
+        else:
+            rankings = rankings[:display_top_k]
         similar = similar[:display_top_k]
         ranked_supplier_keys = {
             str(item.get("key")) for item in rankings if item.get("key")
@@ -319,12 +331,36 @@ def _render_similar_and_rankings(
                 )
                 or str(item.get("supplier_name")) in ranked_supplier_names
             ]
-    heading, rows = _ranking_rows(question_type, rankings)
-    st.markdown(f"#### {heading}")
-    if rows:
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+    if question_type == "agency_relationship" and len(agency_results) > 1:
+        st.markdown("#### 기관별 반복 수주업체 순위")
+        for agency_result in agency_results:
+            agency_name = str(agency_result.get("agency_name") or "기관명 미확인")
+            agency_rankings = list(agency_result.get("rankings") or [])
+            if display_top_k is not None:
+                agency_rankings = agency_rankings[:display_top_k]
+            st.markdown(f"##### {agency_name}")
+            st.caption(
+                " · ".join(
+                    [
+                        f"분석 공고 {int(agency_result.get('bid_count') or 0):,}건",
+                        f"계약 {int(agency_result.get('contract_count') or 0):,}건",
+                        f"참여업체 {int(agency_result.get('participant_supplier_count') or 0):,}개",
+                        f"반복 수주업체 {int(agency_result.get('repeat_award_suppliers') or 0):,}개",
+                    ]
+                )
+            )
+            _, agency_rows = _ranking_rows(question_type, agency_rankings)
+            if agency_rows:
+                st.dataframe(agency_rows, use_container_width=True, hide_index=True)
+            else:
+                st.info(f"{agency_name}의 해당 조건 반복 수주업체가 없습니다.")
     else:
-        st.info("해당 조건의 업체 순위가 없습니다.")
+        heading, rows = _ranking_rows(question_type, rankings)
+        st.markdown(f"#### {heading}")
+        if rows:
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("해당 조건의 업체 순위가 없습니다.")
 
     if question_type == "agency_relationship":
         st.markdown("#### 반복 수주업체의 다른 공공기관 수행사업")
@@ -605,6 +641,24 @@ if metric_items:
         label = "유사도 재정렬" if key == "Reranker" else _metric_label(str(key))
         column.metric(label, value)
 
+agency_results = metrics.get("agency_results") or []
+if question_type_code == "agency_relationship" and len(agency_results) > 1:
+    st.markdown("#### 기관별 분석 지표")
+    st.dataframe(
+        [
+            {
+                "기관": item.get("agency_name"),
+                "분석 공고 수": item.get("bid_count", 0),
+                "계약 수": item.get("contract_count", 0),
+                "참여업체 수": item.get("participant_supplier_count", 0),
+                "반복 수주업체 수": item.get("repeat_award_suppliers", 0),
+            }
+            for item in agency_results
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+
 st.markdown("### 분석 결과 미리보기")
 preview_summary, preview_graph, preview_evidence = st.columns([0.9, 1.15, 1.15], gap="medium")
 with preview_summary:
@@ -716,6 +770,7 @@ with ranking_tab:
             similar,
             question,
             (result.get("metrics") or {}).get("other_agency_business") or [],
+            (result.get("metrics") or {}).get("agency_results") or [],
         )
     for tab, business_type in zip(category_tabs[1:], tab_names[1:]):
         with tab:
@@ -727,6 +782,7 @@ with ranking_tab:
                 type_result.get("similar_bids") or [],
                 question,
                 (type_result.get("metrics") or {}).get("other_agency_business") or [],
+                (type_result.get("metrics") or {}).get("agency_results") or [],
             )
     if not business_type_results:
         st.caption("기존 분석 이력에는 업무구분별 결과가 없습니다. 새 질문 분석을 실행하면 용역·물품·공사별 결과가 생성됩니다.")

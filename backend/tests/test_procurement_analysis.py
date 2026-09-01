@@ -339,7 +339,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertEqual(names, ["국민건강보험공단", "건강보험심사평가원"])
 
-    def test_multi_agency_analysis_ranks_combined_top_five_contract_winners(self) -> None:
+    def test_multi_agency_analysis_ranks_top_five_per_agency(self) -> None:
         class FakeGraph:
             agency_parameters: list[dict] = []
 
@@ -355,33 +355,38 @@ class ProcurementAnalysisTests(unittest.TestCase):
                     return []
                 self.agency_parameters.append(parameters or {})
                 rows = []
-                for supplier_index in range(1, 7):
-                    for contract_index in range(1, 3):
-                        agency_index = (supplier_index + contract_index) % 2
-                        rows.append(
-                            {
-                                "agency_key": ["B550928", "B551182"][agency_index],
-                                "agency_name": ["국민건강보험공단", "건강보험심사평가원"][agency_index],
-                                "analyzed_bid_total": 12,
-                                "analyzed_contract_count": 12,
-                                "participant_supplier_count": 6,
-                                "bid_key": f"B-{supplier_index}-{contract_index}",
-                                "bid_title": f"IT 사업 {supplier_index}-{contract_index}",
-                                "business_type": "용역",
-                                "is_it": True,
-                                "it_categories": ["SW개발"],
-                                "notice_date": "2025-01-01",
-                                "categories": [],
-                                "suppliers": [{"key": f"S-{supplier_index}", "name": f"업체{supplier_index}"}],
-                                "awards": [
-                                    {
-                                        "key": f"S-{supplier_index}",
-                                        "name": f"업체{supplier_index}",
-                                        "contract_key": f"C-{supplier_index}-{contract_index}",
-                                    }
-                                ],
-                            }
-                        )
+                for agency_index, agency_name in enumerate(
+                    ["국민건강보험공단", "건강보험심사평가원"]
+                ):
+                    for supplier_index in range(1, 7):
+                        for contract_index in range(1, 3):
+                            supplier_key = f"S-{agency_index}-{supplier_index}"
+                            rows.append(
+                                {
+                                    "agency_key": ["B550928", "B551182"][agency_index],
+                                    "agency_name": agency_name,
+                                    "analyzed_bid_total": 12,
+                                    "analyzed_contract_count": 12,
+                                    "participant_supplier_count": 6,
+                                    "bid_key": f"B-{agency_index}-{supplier_index}-{contract_index}",
+                                    "bid_title": f"{agency_name} IT 사업 {supplier_index}-{contract_index}",
+                                    "business_type": "용역",
+                                    "is_it": True,
+                                    "it_categories": ["SW개발"],
+                                    "notice_date": "2025-01-01",
+                                    "categories": [],
+                                    "suppliers": [
+                                        {"key": supplier_key, "name": f"{agency_name} 업체{supplier_index}"}
+                                    ],
+                                    "awards": [
+                                        {
+                                            "key": supplier_key,
+                                            "name": f"{agency_name} 업체{supplier_index}",
+                                            "contract_key": f"C-{agency_index}-{supplier_index}-{contract_index}",
+                                        }
+                                    ],
+                                }
+                            )
                 return rows
 
         graph = FakeGraph()
@@ -400,8 +405,22 @@ class ProcurementAnalysisTests(unittest.TestCase):
         )
 
         self.assertEqual(response.question_type, ProcurementQuestionType.AGENCY_RELATIONSHIP)
-        self.assertEqual(len(response.rankings), 5)
+        self.assertEqual(len(response.rankings), 10)
         self.assertTrue(all(item.metrics["award_count"] == 2 for item in response.rankings))
+        self.assertEqual(len(response.metrics["agency_results"]), 2)
+        for agency_result in response.metrics["agency_results"]:
+            self.assertEqual(len(agency_result["rankings"]), 5)
+            self.assertEqual(
+                [item["rank"] for item in agency_result["rankings"]],
+                [1, 2, 3, 4, 5],
+            )
+            self.assertTrue(
+                all(
+                    item["metrics"]["agency_name"] == agency_result["agency_name"]
+                    for item in agency_result["rankings"]
+                )
+            )
+            self.assertEqual(agency_result["contract_count"], 12)
         self.assertNotIn("굿모닝아이텍(주)", [item.name for item in response.rankings])
         self.assertEqual(
             response.filters["agency_name"],

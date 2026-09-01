@@ -562,9 +562,9 @@ class ProcurementQuestionAnalysisService:
                 OR agency.agency_code = requested_name
             )
             WITH collect(DISTINCT agency) AS agencies
-            CALL (agencies) {
-                UNWIND agencies AS metric_agency
-                MATCH (metric_agency)-[:ISSUED|DEMANDED]->(metric_bid:BidNotice)
+            UNWIND agencies AS agency
+            CALL (agency) {
+                MATCH (agency)-[:ISSUED|DEMANDED]->(metric_bid:BidNotice)
                 WHERE metric_bid.business_type IN $business_types
                   AND (NOT $it_only OR coalesce(metric_bid.is_it, false))
                   AND (
@@ -578,9 +578,8 @@ class ProcurementQuestionAnalysisService:
                 RETURN count(DISTINCT metric_bid) AS analyzed_bid_total,
                        count(DISTINCT participant) AS participant_supplier_count
             }
-            CALL (agencies) {
-                UNWIND agencies AS metric_agency
-                OPTIONAL MATCH (metric_agency)-[:SIGNED|DEMANDED_CONTRACT]->(metric_contract:Contract)
+            CALL (agency) {
+                OPTIONAL MATCH (agency)-[:SIGNED|DEMANDED_CONTRACT]->(metric_contract:Contract)
                 WHERE metric_contract.business_type IN $business_types
                   AND (NOT $it_only OR coalesce(metric_contract.is_it, false))
                   AND (
@@ -592,7 +591,6 @@ class ProcurementQuestionAnalysisService:
                   AND left(toString(metric_contract.contract_date), 10) <= $end_date
                 RETURN count(DISTINCT metric_contract) AS analyzed_contract_count
             }
-            UNWIND agencies AS agency
             OPTIONAL MATCH (agency)-[:ISSUED|DEMANDED]->(bid:BidNotice)
             WHERE bid.business_type IN $business_types
               AND (NOT $it_only OR coalesce(bid.is_it, false))
@@ -621,23 +619,32 @@ class ProcurementQuestionAnalysisService:
             """,
             {**self._base_params(request), "agency_names": agency_names},
         )
-        supplier_counts: Counter[tuple[str, str]] = Counter()
-        supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
-        supplier_bid_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
+        supplier_counts_by_agency: dict[str, Counter[tuple[str, str]]] = defaultdict(Counter)
+        supplier_projects: dict[tuple[str, tuple[str, str]], set[str]] = defaultdict(set)
+        supplier_bid_nodes: dict[tuple[str, tuple[str, str]], set[str]] = defaultdict(set)
         category_counts: Counter[str] = Counter()
         it_category_counts: Counter[str] = Counter()
         agency_keys: list[str] = []
         matched_agency_names: list[str] = []
-        seen_bid_keys: set[str] = set()
-        seen_supplier_contracts: set[tuple[str, str]] = set()
+        agency_info: dict[str, dict[str, Any]] = {}
+        seen_bid_keys: set[tuple[str, str]] = set()
+        seen_supplier_contracts: set[tuple[str, str, str]] = set()
         analyzed_bid_count = 0
         for row in rows:
             agency_key = row.get("agency_key")
             matched_agency_name = row.get("agency_name")
+            agency_identity = str(agency_key or matched_agency_name or "미분류기관")
             if agency_key and str(agency_key) not in agency_keys:
                 agency_keys.append(str(agency_key))
             if matched_agency_name and str(matched_agency_name) not in matched_agency_names:
                 matched_agency_names.append(str(matched_agency_name))
+            agency_info[agency_identity] = {
+                "agency_key": agency_key,
+                "agency_name": matched_agency_name or agency_identity,
+                "bid_count": int(row.get("analyzed_bid_total") or 0),
+                "contract_count": int(row.get("analyzed_contract_count") or 0),
+                "participant_supplier_count": int(row.get("participant_supplier_count") or 0),
+            }
             agency_node = builder.node("Agency", agency_key, matched_agency_name)
             if not row.get("bid_key"):
                 continue
@@ -652,9 +659,10 @@ class ProcurementQuestionAnalysisService:
             )
             builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
             bid_key = str(row.get("bid_key"))
-            if bid_key in seen_bid_keys:
+            bid_identity = (agency_identity, bid_key)
+            if bid_identity in seen_bid_keys:
                 continue
-            seen_bid_keys.add(bid_key)
+            seen_bid_keys.add(bid_identity)
             analyzed_bid_count += 1
             business_type = row.get("business_type")
             if business_type:
@@ -674,6 +682,7 @@ class ProcurementQuestionAnalysisService:
                 if not supplier or not supplier.get("key"):
                     continue
                 award_identity = (
+                    agency_identity,
                     str(supplier["key"]),
                     str(supplier.get("contract_key") or row.get("bid_key")),
                 )
@@ -681,11 +690,11 @@ class ProcurementQuestionAnalysisService:
                     continue
                 seen_supplier_contracts.add(award_identity)
                 key = (supplier["key"], supplier.get("name") or supplier["key"])
-                supplier_counts[key] += 1
+                supplier_counts_by_agency[agency_identity][key] += 1
                 if row.get("bid_title"):
-                    supplier_projects[key].add(str(row["bid_title"]))
+                    supplier_projects[(agency_identity, key)].add(str(row["bid_title"]))
                 if bid_node:
-                    supplier_bid_nodes[key].add(bid_node)
+                    supplier_bid_nodes[(agency_identity, key)].add(bid_node)
             builder.evidence_item(
                 "BidNotice",
                 row.get("bid_key"),
@@ -694,51 +703,74 @@ class ProcurementQuestionAnalysisService:
                 bid_notice_no=row.get("bid_notice_no"),
                 categories=categories,
             )
-        graph_supplier_keys = sorted(
-            supplier_counts,
-            key=lambda item: (-supplier_counts[item], item[1], item[0]),
-        )
         graph_top_k = explicit_top_k(request.question)
-        if graph_top_k is not None:
-            graph_supplier_keys = graph_supplier_keys[:graph_top_k]
-        for key in graph_supplier_keys:
-            supplier_node = builder.node("Supplier", key[0], key[1])
-            for bid_node in sorted(supplier_bid_nodes[key]):
-                builder.edge(bid_node, supplier_node, "AWARDED_TO")
-
-        ranked = [
-            (
-                key,
-                name,
-                count,
+        agency_results: list[dict[str, Any]] = []
+        flattened_rankings: list[dict[str, Any]] = []
+        ranked_supplier_keys: list[str] = []
+        for agency_identity, info in agency_info.items():
+            supplier_counts = supplier_counts_by_agency[agency_identity]
+            ranked = [
+                (
+                    key,
+                    name,
+                    count,
+                    {
+                        "agency_key": info["agency_key"],
+                        "agency_name": info["agency_name"],
+                        "award_count": count,
+                        "project_titles": sorted(
+                            supplier_projects[(agency_identity, (key, name))]
+                        ),
+                    },
+                )
+                for (key, name), count in supplier_counts.most_common()
+                if count > 1
+            ][: request.top_k]
+            agency_rankings = [
                 {
-                    "award_count": count,
-                    "project_titles": sorted(supplier_projects[(key, name)]),
-                },
+                    "rank": rank,
+                    "key": key,
+                    "name": name,
+                    "score": round(float(score), 6),
+                    "metrics": metrics,
+                }
+                for rank, (key, name, score, metrics) in enumerate(ranked, start=1)
+            ]
+            flattened_rankings.extend(agency_rankings)
+            for key, _, _, _ in ranked:
+                if str(key) not in ranked_supplier_keys:
+                    ranked_supplier_keys.append(str(key))
+
+            graph_supplier_keys = sorted(
+                supplier_counts,
+                key=lambda item: (-supplier_counts[item], item[1], item[0]),
             )
-            for (key, name), count in supplier_counts.most_common()
-            if count > 1
-        ][: request.top_k]
-        builder.ranking(ranked)
+            if graph_top_k is not None:
+                graph_supplier_keys = graph_supplier_keys[:graph_top_k]
+            for key in graph_supplier_keys:
+                supplier_node = builder.node("Supplier", key[0], key[1])
+                for bid_node in sorted(supplier_bid_nodes[(agency_identity, key)]):
+                    builder.edge(bid_node, supplier_node, "AWARDED_TO")
+
+            agency_results.append(
+                {
+                    **info,
+                    "repeat_award_suppliers": sum(
+                        1 for count in supplier_counts.values() if count > 1
+                    ),
+                    "rankings": agency_rankings,
+                }
+            )
+        builder.rankings = flattened_rankings
         builder.metrics.update(
             {
                 "agency_key": agency_keys[0] if len(agency_keys) == 1 else None,
                 "agency_keys": agency_keys,
                 "agency_name": " · ".join(matched_agency_names) if matched_agency_names else " · ".join(agency_names),
-                "bid_count": (
-                    int(rows[0]["analyzed_bid_total"])
-                    if rows and rows[0].get("analyzed_bid_total") is not None
-                    else analyzed_bid_count
-                ),
-                "contract_count": (
-                    int(rows[0]["analyzed_contract_count"])
-                    if rows and rows[0].get("analyzed_contract_count") is not None
-                    else 0
-                ),
-                "participant_supplier_count": (
-                    int(rows[0]["participant_supplier_count"])
-                    if rows and rows[0].get("participant_supplier_count") is not None
-                    else len(supplier_counts)
+                "bid_count": sum(item["bid_count"] for item in agency_results) or analyzed_bid_count,
+                "contract_count": sum(item["contract_count"] for item in agency_results),
+                "participant_supplier_count": sum(
+                    item["participant_supplier_count"] for item in agency_results
                 ),
                 "top_categories": [
                     {"name": name, "count": count}
@@ -748,11 +780,14 @@ class ProcurementQuestionAnalysisService:
                     {"name": name, "count": count}
                     for name, count in it_category_counts.most_common(request.top_k)
                 ],
-                "repeat_award_suppliers": sum(1 for count in supplier_counts.values() if count > 1),
-                "target_agency_ranking_scope": "선택 기관의 해당 기간 반복 수주 건수",
+                "repeat_award_suppliers": sum(
+                    item["repeat_award_suppliers"] for item in agency_results
+                ),
+                "agency_results": agency_results,
+                "target_agency_ranking_scope": "기관별 해당 기간 반복 수주 건수",
             }
         )
-        if ranked and requests_other_agency_scope(request.question):
+        if ranked_supplier_keys and requests_other_agency_scope(request.question):
             other_rows = self.graph.run(
                 """
                 UNWIND $supplier_keys AS supplier_key
@@ -814,7 +849,7 @@ class ProcurementQuestionAnalysisService:
                 """,
                 {
                     **self._base_params(request),
-                    "supplier_keys": [key for key, _, _, _ in ranked],
+                    "supplier_keys": ranked_supplier_keys,
                     "agency_key": agency_keys[0] if agency_keys else "",
                     "agency_keys": agency_keys,
                     "matched_agency_names": matched_agency_names,
@@ -1376,13 +1411,22 @@ class ProcurementQuestionAnalysisService:
 
         primary_metrics = dict(builder.metrics)
         other_agency_business = primary_metrics.pop("other_agency_business", [])
+        agency_results = primary_metrics.get("agency_results") or []
+        if len(agency_results) > 1:
+            for combined_metric in (
+                "bid_count",
+                "contract_count",
+                "participant_supplier_count",
+                "repeat_award_suppliers",
+            ):
+                primary_metrics.pop(combined_metric, None)
         context = {
             "question_type": question_type.value,
             "filters": filters,
             "primary_scope": {
                 "description": "질문 대상 기관·업체와 선택 기간의 직접 분석 결과",
                 "metrics": primary_metrics,
-                "rankings": builder.rankings[:10],
+                "rankings": [] if len(agency_results) > 1 else builder.rankings[:10],
                 "evidence": builder.evidence[:20],
             },
             "other_agency_scope": {
@@ -1396,6 +1440,8 @@ class ProcurementQuestionAnalysisService:
             "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
             "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
             "primary_scope의 rankings만 질문 대상 기관의 수주 순위로 사용하세요. "
+            "기관별 결과가 2개 이상이면 agency_results에서 기관마다 계약과 순위를 완전히 분리해 설명하고, "
+            "기관 간 계약 건수나 수주업체 건수를 합쳐 하나의 통합 순위를 만들지 마세요. "
             "질문 대상 기관은 filters의 agency_name에 적힌 기관으로만 한정하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
             "다른 기관은 other_agency_scope의 실제 계약 행에 존재할 때만 거래기관으로 설명하세요. "
