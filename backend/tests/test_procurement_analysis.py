@@ -30,6 +30,7 @@ from app.services.procurement_question_analysis_service import (
     ProcurementQuestionAnalysisService,
     ResultBuilder,
     classify_question,
+    explicit_top_k,
     requested_subject_name,
     requested_top_k,
     requested_year_range,
@@ -41,6 +42,163 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(requested_top_k("업체는 Top5까지만 보여줘", 10), 5)
         self.assertEqual(requested_top_k("상위 7개 업체", 10), 7)
         self.assertEqual(requested_top_k("주요 업체를 보여줘", 10), 10)
+        self.assertEqual(explicit_top_k("수주업체 Top3만 보여줘"), 3)
+        self.assertIsNone(explicit_top_k("실제 수주업체를 보여줘"))
+
+    def test_similar_business_graph_excludes_bid_only_participants(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return [
+                    {
+                        "bid_key": "B1",
+                        "bid_title": "AI 구축",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["AI"],
+                        "agencies": [],
+                        "suppliers": [
+                            {"key": "P1", "name": "투찰전용업체", "winner": False},
+                            {"key": "W1", "name": "수주업체1", "winner": False},
+                        ],
+                        "winners": [{"key": "W1", "name": "수주업체1"}],
+                        "categories": [],
+                        "technologies": [],
+                    },
+                    {
+                        "bid_key": "B2",
+                        "bid_title": "클라우드 구축",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["클라우드"],
+                        "agencies": [],
+                        "suppliers": [
+                            {"key": "P2", "name": "다른투찰업체", "winner": False},
+                        ],
+                        "winners": [{"key": "W2", "name": "수주업체2"}],
+                        "categories": [],
+                        "technologies": [],
+                    },
+                ]
+
+        builder = ResultBuilder()
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service._similar_business_network(
+            builder,
+            ProcurementAnalysisRequest(question="유사사업 수주업체를 모두 보여줘"),
+            [
+                {"bid_key": "B1", "business_type": "용역"},
+                {"bid_key": "B2", "business_type": "용역"},
+            ],
+        )
+
+        supplier_ids = {
+            node_id
+            for node_id, node in builder.nodes.items()
+            if node["label"] == "Supplier"
+        }
+        self.assertEqual(supplier_ids, {"Supplier:W1", "Supplier:W2"})
+        self.assertNotIn("Supplier:P1", builder.nodes)
+        self.assertNotIn("Supplier:P2", builder.nodes)
+        self.assertTrue(
+            all(
+                edge["relationship"] != "PARTICIPATED_IN"
+                for edge in builder.edges.values()
+            )
+        )
+
+    def test_similar_business_graph_honors_explicit_top_three_winners(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return [
+                    {
+                        "bid_key": f"B{index}",
+                        "bid_title": f"사업 {index}",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["AI"],
+                        "agencies": [],
+                        "suppliers": [],
+                        "winners": winners,
+                        "categories": [],
+                        "technologies": [],
+                    }
+                    for index, winners in enumerate(
+                        (
+                            [{"key": "W1", "name": "수주업체1"}],
+                            [
+                                {"key": "W1", "name": "수주업체1"},
+                                {"key": "W2", "name": "수주업체2"},
+                            ],
+                            [{"key": "W3", "name": "수주업체3"}],
+                            [{"key": "W4", "name": "수주업체4"}],
+                        ),
+                        start=1,
+                    )
+                ]
+
+        builder = ResultBuilder()
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service._similar_business_network(
+            builder,
+            ProcurementAnalysisRequest(question="수주업체 Top3만 보여줘"),
+            [
+                {"bid_key": f"B{index}", "business_type": "용역"}
+                for index in range(1, 5)
+            ],
+        )
+
+        supplier_ids = {
+            node_id
+            for node_id, node in builder.nodes.items()
+            if node["label"] == "Supplier"
+        }
+        self.assertEqual(
+            supplier_ids,
+            {"Supplier:W1", "Supplier:W2", "Supplier:W3"},
+        )
+
+    def test_agency_graph_honors_explicit_top_three_awardees(self) -> None:
+        class FakeGraph:
+            call_count = 0
+
+            def run(self, query, parameters=None):
+                self.call_count += 1
+                if self.call_count > 1:
+                    return []
+                winners = ("W1", "W1", "W2", "W3", "W4")
+                return [
+                    {
+                        "agency_key": "A1",
+                        "agency_name": "분석기관",
+                        "bid_key": f"B{index}",
+                        "bid_title": f"사업 {index}",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["AI"],
+                        "notice_date": f"2025-01-{index:02d}",
+                        "categories": [],
+                        "suppliers": [{"key": key, "name": f"수주업체{key[1:]}"}],
+                    }
+                    for index, key in enumerate(winners, start=1)
+                ]
+
+        builder = ResultBuilder()
+        service = ProcurementQuestionAnalysisService(FakeGraph())
+        service._agency_relationship(
+            builder,
+            ProcurementAnalysisRequest(question="반복 수주업체 Top3만 보여줘"),
+            "분석기관",
+        )
+
+        supplier_ids = {
+            node_id
+            for node_id, node in builder.nodes.items()
+            if node["label"] == "Supplier"
+        }
+        self.assertEqual(
+            supplier_ids,
+            {"Supplier:W1", "Supplier:W2", "Supplier:W3"},
+        )
 
     def test_extracts_explicit_subject_and_period_from_question(self) -> None:
         question = (

@@ -87,8 +87,8 @@ def classify_question(
     return ProcurementQuestionType.COMPETITION_LANDSCAPE
 
 
-def requested_top_k(question: str, default: int) -> int:
-    """Honor an explicit Top-N instruction written in the natural-language question."""
+def explicit_top_k(question: str) -> int | None:
+    """Return a Top-N limit only when the natural-language question states one."""
     patterns = (
         r"\btop\s*(\d{1,2})(?!\d)",
         r"상위\s*(\d{1,2})\s*(?:개|곳|개사|위)?",
@@ -98,6 +98,14 @@ def requested_top_k(question: str, default: int) -> int:
         match = re.search(pattern, question or "", flags=re.IGNORECASE)
         if match:
             return max(3, min(30, int(match.group(1))))
+    return None
+
+
+def requested_top_k(question: str, default: int) -> int:
+    """Honor an explicit Top-N instruction written in the natural-language question."""
+    requested = explicit_top_k(question)
+    if requested is not None:
+        return requested
     return default
 
 
@@ -551,6 +559,7 @@ class ProcurementQuestionAnalysisService:
         )
         supplier_counts: Counter[tuple[str, str]] = Counter()
         supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+        supplier_bid_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
         category_counts: Counter[str] = Counter()
         it_category_counts: Counter[str] = Counter()
         agency_key = None
@@ -591,8 +600,8 @@ class ProcurementQuestionAnalysisService:
                 supplier_counts[key] += 1
                 if row.get("bid_title"):
                     supplier_projects[key].add(str(row["bid_title"]))
-                supplier_node = builder.node("Supplier", key[0], key[1])
-                builder.edge(bid_node, supplier_node, "AWARDED_TO")
+                if bid_node:
+                    supplier_bid_nodes[key].add(bid_node)
             builder.evidence_item(
                 "BidNotice",
                 row.get("bid_key"),
@@ -601,6 +610,18 @@ class ProcurementQuestionAnalysisService:
                 bid_notice_no=row.get("bid_notice_no"),
                 categories=categories,
             )
+        graph_supplier_keys = sorted(
+            supplier_counts,
+            key=lambda item: (-supplier_counts[item], item[1], item[0]),
+        )
+        graph_top_k = explicit_top_k(request.question)
+        if graph_top_k is not None:
+            graph_supplier_keys = graph_supplier_keys[:graph_top_k]
+        for key in graph_supplier_keys:
+            supplier_node = builder.node("Supplier", key[0], key[1])
+            for bid_node in sorted(supplier_bid_nodes[key]):
+                builder.edge(bid_node, supplier_node, "AWARDED_TO")
+
         ranked = [
             (
                 key,
@@ -894,6 +915,7 @@ class ProcurementQuestionAnalysisService:
             MATCH (bid:BidNotice {bid_key: bid_key})
             OPTIONAL MATCH (agency:Agency)-[:ISSUED|DEMANDED]->(bid)
             OPTIONAL MATCH (supplier:Supplier)-[participation:PARTICIPATED_IN]->(bid)
+            OPTIONAL MATCH (bid)-[:RESULTED_IN]->(:Contract)-[:AWARDED_TO]->(winner:Supplier)
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:REQUIRES_TECH]->(technology:Technology)
             RETURN bid.bid_key AS bid_key, bid.title AS bid_title,
@@ -905,6 +927,9 @@ class ProcurementQuestionAnalysisService:
                        key: supplier.supplier_key, name: supplier.name,
                        winner: coalesce(participation.is_winner, false)
                    }) AS suppliers,
+                   collect(DISTINCT {
+                       key: winner.supplier_key, name: winner.name
+                   }) AS winners,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT technology.name) AS technologies
             """,
@@ -913,6 +938,7 @@ class ProcurementQuestionAnalysisService:
         participation_counts: Counter[tuple[str, str]] = Counter()
         win_counts: Counter[tuple[str, str]] = Counter()
         supplier_projects: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+        winner_bid_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
         hit_by_key = {str(item.get("bid_key")): item for item in similar_bids}
         for row in rows:
             bid_node = builder.node(
@@ -935,6 +961,7 @@ class ProcurementQuestionAnalysisService:
                     continue
                 agency_node = builder.node("Agency", agency["key"], agency.get("name"))
                 builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+            row_winners: dict[str, tuple[str, str]] = {}
             for supplier in row.get("suppliers") or []:
                 if not supplier or not supplier.get("key"):
                     continue
@@ -945,14 +972,23 @@ class ProcurementQuestionAnalysisService:
                         (hit_by_key.get(str(row.get("bid_key"))) or {}).get("business_type") or "미분류"
                     )
                 if supplier.get("winner"):
-                    win_counts[key] += 1
-                supplier_node = builder.node("Supplier", key[0], key[1])
-                builder.edge(
-                    supplier_node,
-                    bid_node,
-                    "PARTICIPATED_IN",
-                    is_winner=bool(supplier.get("winner")),
-                )
+                    row_winners[key[0]] = key
+            for winner in row.get("winners") or []:
+                if not winner or not winner.get("key"):
+                    continue
+                key = (winner["key"], winner.get("name") or winner["key"])
+                row_winners[key[0]] = key
+            for key in row_winners.values():
+                win_counts[key] += 1
+                if row.get("bid_title"):
+                    supplier_projects[key][str(row["bid_title"])] = str(
+                        (hit_by_key.get(str(row.get("bid_key"))) or {}).get(
+                            "business_type"
+                        )
+                        or "미분류"
+                    )
+                if bid_node:
+                    winner_bid_nodes[key].add(bid_node)
             for category in filter(None, row.get("categories") or []):
                 category_node = builder.node("Category", category, category)
                 builder.edge(bid_node, category_node, "IN_CATEGORY")
@@ -964,13 +1000,32 @@ class ProcurementQuestionAnalysisService:
                 "BidNotice",
                 row.get("bid_key"),
                 row.get("bid_title"),
-                "유사사업 검색 및 참여업체 관계 근거",
+                "유사사업 검색 및 경쟁·수주 관계 근거",
                 score=(hit or {}).get("final_score"),
                 categories=row.get("categories") or [],
                 technologies=row.get("technologies") or [],
             )
+        graph_winner_keys = sorted(
+            win_counts,
+            key=lambda item: (
+                -win_counts[item],
+                -participation_counts[item],
+                item[1],
+                item[0],
+            ),
+        )
+        graph_top_k = explicit_top_k(request.question)
+        if graph_top_k is not None:
+            graph_winner_keys = graph_winner_keys[:graph_top_k]
+        for key in graph_winner_keys:
+            supplier_node = builder.node("Supplier", key[0], key[1])
+            for bid_node in sorted(winner_bid_nodes[key]):
+                builder.edge(bid_node, supplier_node, "AWARDED_TO")
+
         ranking_rows = []
-        for (key, name), count in participation_counts.items():
+        ranking_supplier_keys = set(participation_counts) | set(win_counts)
+        for key, name in sorted(ranking_supplier_keys, key=lambda item: (item[1], item[0])):
+            count = participation_counts[(key, name)]
             wins = win_counts[(key, name)]
             ranking_rows.append(
                 (
@@ -988,7 +1043,9 @@ class ProcurementQuestionAnalysisService:
                     },
                 )
             )
-        ranking_rows.sort(key=lambda item: (item[2], item[3]["win_count"]), reverse=True)
+        ranking_rows.sort(
+            key=lambda item: (-item[2], -item[3]["win_count"], item[1], item[0])
+        )
         builder.ranking(ranking_rows[: request.top_k])
         builder.metrics.update(
             {
@@ -1036,6 +1093,7 @@ class ProcurementQuestionAnalysisService:
         wins: Counter[tuple[str, str]] = Counter()
         participations: Counter[tuple[str, str]] = Counter()
         supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+        winner_bid_nodes: dict[tuple[str, str], set[str]] = defaultdict(set)
         for row in rows:
             agency_node = builder.node("Agency", row.get("agency_key"), row.get("agency_name"))
             bid_node = builder.node(
@@ -1061,8 +1119,8 @@ class ProcurementQuestionAnalysisService:
                     wins[key] += 1
                     if row.get("bid_title"):
                         supplier_projects[key].add(str(row["bid_title"]))
-                    supplier_node = builder.node("Supplier", key[0], key[1])
-                    builder.edge(bid_node, supplier_node, "AWARDED_TO")
+                    if bid_node:
+                        winner_bid_nodes[key].add(bid_node)
             for participant in row.get("participants") or []:
                 if participant and participant.get("key"):
                     key = (participant["key"], participant.get("name") or participant["key"])
@@ -1076,6 +1134,18 @@ class ProcurementQuestionAnalysisService:
                 f"{row.get('notice_date') or '-'} · 유지보수 관계 근거",
                 winners=[item.get("name") for item in row.get("winners") or [] if item],
             )
+        graph_winner_keys = sorted(
+            wins,
+            key=lambda item: (-wins[item], -participations[item], item[1], item[0]),
+        )
+        graph_top_k = explicit_top_k(request.question)
+        if graph_top_k is not None:
+            graph_winner_keys = graph_winner_keys[:graph_top_k]
+        for key in graph_winner_keys:
+            supplier_node = builder.node("Supplier", key[0], key[1])
+            for bid_node in sorted(winner_bid_nodes[key]):
+                builder.edge(bid_node, supplier_node, "AWARDED_TO")
+
         ranking_rows = [
             (
                 key,
