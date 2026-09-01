@@ -11,6 +11,7 @@ sys.path.insert(0, str(FRONTEND))
 from procurement_ui import (  # noqa: E402
     _visible_graph,
     analysis_context_html,
+    escape_markdown_tildes,
     filter_relationship_graph,
     graph_mode_relationships,
     hide_internal_parameter_markers,
@@ -41,6 +42,12 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertEqual(
             hide_internal_parameter_markers(answer),
             "유사 사업 데이터와 순위를 확인했습니다.",
+        )
+
+    def test_escapes_year_range_tildes_for_markdown(self) -> None:
+        self.assertEqual(
+            escape_markdown_tildes("2023~2025년 정보통신시스템 유지관리"),
+            r"2023\~2025년 정보통신시스템 유지관리",
         )
 
     def test_merges_same_supplier_agency_contract_and_demand_roles(self) -> None:
@@ -315,6 +322,11 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("2025년", rendered)
         self.assertIn("#cy{position:absolute;left:0;right:0", rendered)
         self.assertIn("detail-panel{display:none", rendered)
+        self.assertIn("else if(label==='Year')", rendered)
+        self.assertIn(
+            "['BidNotice','Contract','Agency','ITDomain','Year','Supplier']",
+            rendered,
+        )
         columns = {
             node["label"]: (node.get("properties") or {}).get("visual_column")
             for node in mode_nodes

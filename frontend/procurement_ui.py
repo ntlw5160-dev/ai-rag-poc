@@ -99,6 +99,11 @@ def hide_internal_parameter_markers(text: str) -> str:
     )
 
 
+def escape_markdown_tildes(text: str) -> str:
+    """Keep year ranges such as 2023~2025 from rendering as strike-through."""
+    return re.sub(r"(?<!\\)~", r"\\~", text or "")
+
+
 def merge_other_agency_business_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Merge legacy rows split only by contract/demand agency role."""
     merged: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1043,9 +1048,11 @@ def relationship_graph_html(
       else if(label==='ITDomain'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
       else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['ITDomain','BidNotice','Contract','Supplier']);terminalLabels=new Set(['ITDomain','Supplier']);maxDepth=3;}}
     }} else if(graphMode==='supplier_timeline'){{
-      if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency','ITDomain','Year']);terminalLabels=new Set(['Agency','ITDomain','Year']);maxDepth=3;}}
-      else if(label==='Agency'||label==='ITDomain'||label==='Year'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
-      else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['Agency','ITDomain','Year','BidNotice','Contract','Supplier']);terminalLabels=new Set(['Agency','ITDomain','Year','Supplier']);maxDepth=3;}}
+      const timelineLabels=['BidNotice','Contract','Agency','ITDomain','Year','Supplier'];
+      if(label==='Supplier'){{allowedLabels=new Set(timelineLabels);terminalLabels=new Set(['Year']);maxDepth=3;}}
+      else if(label==='Year'){{allowedLabels=new Set(timelineLabels);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
+      else if(label==='Agency'||label==='ITDomain'){{allowedLabels=new Set(timelineLabels);terminalLabels=new Set(['Year','Supplier']);maxDepth=3;}}
+      else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(timelineLabels);terminalLabels=new Set(['Year','Supplier']);maxDepth=2;}}
     }} else {{
       if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency']);terminalLabels=new Set(['Agency']);maxDepth=3;}}
       else if(label==='Agency'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}

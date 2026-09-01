@@ -9,6 +9,7 @@ from api_client import api
 from navigation import P
 from procurement_ui import (
     analysis_context_html,
+    escape_markdown_tildes,
     filter_relationship_graph,
     hide_internal_parameter_markers,
     merge_other_agency_business_rows,
@@ -236,7 +237,7 @@ def _display_answer(answer: str | None) -> str:
             text,
             flags=re.IGNORECASE,
         )
-    return text
+    return escape_markdown_tildes(text)
 
 
 def _project_text(metrics: dict, *, limit: int = 6) -> str:
