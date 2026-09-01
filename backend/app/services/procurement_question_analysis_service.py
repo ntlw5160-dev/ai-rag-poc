@@ -221,7 +221,7 @@ def graph_view_mode(
     if any(keyword in normalized for keyword in common_keywords):
         return "common_supplier"
     if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
-        return "common_supplier" if len(agency_names) > 1 else "business_domain_pattern"
+        return "common_supplier" if len(agency_names) > 1 else "procurement_path"
     return "procurement_path"
 
 
@@ -1197,7 +1197,15 @@ class ProcurementQuestionAnalysisService:
                          ELSE type(agency_role)
                      END) AS institution_roles,
                      count(DISTINCT contract) AS contract_count,
-                     collect(DISTINCT contract.title)[0..5] AS contract_titles
+                     collect(DISTINCT contract.title)[0..5] AS contract_titles,
+                     collect(DISTINCT {
+                         key: contract.contract_key,
+                         title: contract.title,
+                         contract_date: toString(contract.contract_date),
+                         business_type: contract.business_type,
+                         is_it: coalesce(contract.is_it, false),
+                         it_categories: coalesce(contract.it_categories, [])
+                     })[0..8] AS contracts
                 RETURN supplier_key, supplier_name, agency_key, agency_name,
                        CASE
                            WHEN '계약기관' IN institution_roles AND '수요기관' IN institution_roles
@@ -1206,7 +1214,7 @@ class ProcurementQuestionAnalysisService:
                            WHEN '수요기관' IN institution_roles THEN '수요기관'
                            ELSE coalesce(head(institution_roles), '미분류')
                        END AS institution_role,
-                       contract_count, contract_titles
+                       contract_count, contract_titles, contracts
                 ORDER BY contract_count DESC
                 LIMIT 30
                 """,
@@ -1219,6 +1227,48 @@ class ProcurementQuestionAnalysisService:
                 },
             )
             builder.metrics["other_agency_business"] = other_rows
+            for row in other_rows:
+                agency_key = row.get("agency_key") or row.get("agency_name")
+                agency_node = builder.node(
+                    "Agency",
+                    agency_key,
+                    row.get("agency_name"),
+                    institution_role=row.get("institution_role"),
+                    visual_column=4,
+                    visual_column_name="다른 수행기관",
+                )
+                supplier_key = row.get("supplier_key")
+                supplier_node = _node_id("Supplier", supplier_key) if supplier_key else None
+                if supplier_node not in builder.nodes:
+                    supplier_node = builder.node(
+                        "Supplier",
+                        supplier_key,
+                        row.get("supplier_name"),
+                    )
+                for contract in row.get("contracts") or []:
+                    if not contract or not contract.get("title"):
+                        continue
+                    contract_key = contract.get("key") or "|".join(
+                        (
+                            str(supplier_key or ""),
+                            str(agency_key or ""),
+                            str(contract.get("title") or ""),
+                            str(contract.get("contract_date") or "")[:10],
+                        )
+                    )
+                    contract_node = builder.node(
+                        "Contract",
+                        contract_key,
+                        contract.get("title"),
+                        contract_date=contract.get("contract_date"),
+                        business_type=contract.get("business_type"),
+                        is_it=bool(contract.get("is_it")),
+                        it_categories=contract.get("it_categories") or [],
+                        visual_column=3,
+                        visual_column_name="외부 수주사업",
+                    )
+                    builder.edge(agency_node, contract_node, "SIGNED_OR_DEMANDED")
+                    builder.edge(contract_node, supplier_node, "AWARDED_TO")
 
     def _supplier_expansion(
         self,

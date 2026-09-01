@@ -14,6 +14,7 @@ from procurement_ui import (
     hide_internal_parameter_markers,
     merge_other_agency_business_rows,
     relationship_graph_html,
+    result_graph_view_mode,
 )
 from utils import init_session, require_login, show_api_error
 
@@ -500,7 +501,7 @@ def _render_similar_and_rankings(
 def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
     """Render graph controls without rerunning and resetting the parent tabs."""
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
-    graph_mode = str((result.get("filters") or {}).get("graph_view_mode") or "procurement_path")
+    graph_mode = result_graph_view_mode(result)
     graph_types = ["전체"] + [
         name
         for name in ("용역", "물품", "공사")
@@ -778,7 +779,7 @@ preview_nodes, preview_edges = filter_relationship_graph(
     result.get("graph_nodes") or [],
     result.get("graph_edges") or [],
 )
-graph_view_mode = str((result.get("filters") or {}).get("graph_view_mode") or "procurement_path")
+graph_view_mode = result_graph_view_mode(result)
 with preview_graph:
     with st.container(border=True):
         st.markdown('<div class="analysis-preview-title">관계 그래프 미리보기</div>', unsafe_allow_html=True)

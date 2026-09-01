@@ -69,6 +69,14 @@ class ProcurementAnalysisTests(unittest.TestCase):
             ),
             "business_domain_pattern",
         )
+        self.assertEqual(
+            graph_view_mode(
+                "건강보험심사평가원의 IT 사업을 기관별로 분석해줘",
+                ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                ["건강보험심사평가원"],
+            ),
+            "procurement_path",
+        )
 
     def test_graph_view_augmentation_adds_summary_and_year_relationships(self) -> None:
         builder = ResultBuilder()
@@ -1124,7 +1132,27 @@ class ProcurementAnalysisTests(unittest.TestCase):
             def run(self, query, parameters=None):
                 self.queries.append(query)
                 if "UNWIND $supplier_keys" in query:
-                    return []
+                    return [
+                        {
+                            "supplier_key": "S-1",
+                            "supplier_name": "주식회사 인터루바인",
+                            "agency_key": "OTHER-1",
+                            "agency_name": "다른 공공기관",
+                            "institution_role": "계약기관",
+                            "contract_count": 1,
+                            "contract_titles": ["외부 IT 사업"],
+                            "contracts": [
+                                {
+                                    "key": "EXT-C-1",
+                                    "title": "외부 IT 사업",
+                                    "contract_date": "2025-03-01",
+                                    "business_type": "용역",
+                                    "is_it": True,
+                                    "it_categories": ["SW개발"],
+                                }
+                            ],
+                        }
+                    ]
                 return [
                     {
                         "agency_key": "B550928",
@@ -1156,8 +1184,9 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         graph = FakeGraph()
         service = ProcurementQuestionAnalysisService(graph)
+        builder = ResultBuilder()
         service._agency_relationship(
-            ResultBuilder(),
+            builder,
             ProcurementAnalysisRequest(
                 question="반복 수주업체와 다른 기관 사업을 보여줘",
                 agency_name="국민건강보험공단",
@@ -1172,6 +1201,17 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn("MATCH (related_bid:BidNotice)-[:RESULTED_IN]->(contract)", other_query)
         self.assertIn("coalesce(related_bid.is_it, false)", other_query)
         self.assertIn("related_bid.business_type IN $business_types", other_query)
+        self.assertIn("contracts", other_query)
+        self.assertIn("Agency:OTHER-1", builder.nodes)
+        self.assertIn("Contract:EXT-C-1", builder.nodes)
+        self.assertIn(
+            ("Agency:OTHER-1", "Contract:EXT-C-1", "SIGNED_OR_DEMANDED"),
+            builder.edges,
+        )
+        self.assertIn(
+            ("Contract:EXT-C-1", "Supplier:S-1", "AWARDED_TO"),
+            builder.edges,
+        )
 
     def test_supplier_expansion_counts_duplicate_it_domains_as_one_contract(self) -> None:
         class FakeGraph:

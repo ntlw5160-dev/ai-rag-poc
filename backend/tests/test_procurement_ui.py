@@ -17,6 +17,7 @@ from procurement_ui import (  # noqa: E402
     hide_internal_parameter_markers,
     merge_other_agency_business_rows,
     relationship_graph_html,
+    result_graph_view_mode,
     search_supplier_nodes,
 )
 
@@ -217,6 +218,28 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertNotIn("하이브리드 검색", rendered)
         self.assertNotIn("유사도 재정렬", rendered)
 
+    def test_legacy_single_agency_history_restores_agency_graph(self) -> None:
+        self.assertEqual(
+            result_graph_view_mode(
+                {
+                    "question_type": "agency_relationship",
+                    "question": "건강보험심사평가원의 IT 사업을 기관별로 분석해줘",
+                    "filters": {"graph_view_mode": "business_domain_pattern"},
+                }
+            ),
+            "procurement_path",
+        )
+        self.assertEqual(
+            result_graph_view_mode(
+                {
+                    "question_type": "agency_relationship",
+                    "question": "IT 분야별 반복 수주 관계와 여러 분야 업체를 보여줘",
+                    "filters": {"graph_view_mode": "business_domain_pattern"},
+                }
+            ),
+            "business_domain_pattern",
+        )
+
     def test_graph_supports_compact_preview_height(self) -> None:
         rendered = relationship_graph_html(
             [{"id": "Agency:A", "label": "Agency", "name": "기관 A"}],
@@ -226,8 +249,7 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertIn("height:340px", rendered)
         self.assertIn("layout:{name:'preset'", rendered)
-        self.assertIn("cy.resize();showCore()", rendered)
-        self.assertIn("cy.ready(()=>requestAnimationFrame(resizeAndFit))", rendered)
+        self.assertIn("cy.ready(()=>requestAnimationFrame(()=>{showCore();}))", rendered)
 
     def test_full_graph_opens_with_all_available_relationships(self) -> None:
         rendered = relationship_graph_html(
@@ -237,8 +259,7 @@ class ProcurementUiTests(unittest.TestCase):
         )
 
         self.assertIn("전체 분석 관계를 표시합니다", rendered)
-        self.assertIn("cy.resize();showAll()", rendered)
-        self.assertIn("cy.ready(()=>requestAnimationFrame(resizeAndFit))", rendered)
+        self.assertIn("cy.ready(()=>requestAnimationFrame(()=>{showAll();}))", rendered)
 
     def test_node_focus_expands_the_full_procurement_path(self) -> None:
         rendered = relationship_graph_html(
@@ -298,7 +319,7 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("수주사업 펼치기", rendered)
         self.assertIn('const graphMode="common_supplier"', rendered)
         self.assertIn("edge.data('summary')===true", rendered)
-        self.assertIn("cy.resize();showAll()", rendered)
+        self.assertIn("cy.ready(()=>requestAnimationFrame(()=>{showCore();}))", rendered)
 
     def test_supplier_timeline_mode_builds_supplier_project_target_year_path(self) -> None:
         nodes = [
@@ -322,6 +343,9 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("2025년", rendered)
         self.assertIn("#cy{position:absolute;left:0;right:0", rendered)
         self.assertIn("detail-panel{display:none", rendered)
+        self.assertIn(".graph-stage.detail-open #cy", rendered)
+        self.assertIn("selectedYearNeighborhood", rendered)
+        self.assertIn("work_ids", rendered)
         self.assertIn("else if(label==='Year')", rendered)
         self.assertIn(
             "['BidNotice','Contract','Agency','ITDomain','Year','Supplier']",
@@ -339,6 +363,16 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertEqual(
             {edge["relationship"] for edge in mode_edges},
             {"SUPPLIER_PROJECT", "PERFORMED_FOR", "IN_IT_DOMAIN", "OBSERVED_IN_YEAR"},
+        )
+        observed_edges = [
+            edge for edge in mode_edges if edge["relationship"] == "OBSERVED_IN_YEAR"
+        ]
+        self.assertTrue(observed_edges)
+        self.assertTrue(
+            all(
+                edge["properties"]["work_ids"] == ["Contract:C"]
+                for edge in observed_edges
+            )
         )
 
     def test_business_domain_mode_builds_mirrored_project_paths(self) -> None:

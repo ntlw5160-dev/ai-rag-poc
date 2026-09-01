@@ -200,6 +200,28 @@ GRAPH_VIEW_MODES = {
     },
 }
 
+
+def result_graph_view_mode(result: dict[str, Any]) -> str:
+    """Correct legacy saved runs whose single-agency graph mode was too narrow."""
+    filters = result.get("filters") or {}
+    mode = str(filters.get("graph_view_mode") or "procurement_path")
+    if (
+        str(result.get("question_type") or "") == "agency_relationship"
+        and mode == "business_domain_pattern"
+    ):
+        question = re.sub(r"\s+", "", str(result.get("question") or "")).casefold()
+        domain_keywords = (
+            "it분야별",
+            "분야별반복",
+            "여러분야",
+            "두개이상의it분야",
+            "사업영역패턴",
+            "다분야",
+        )
+        if not any(keyword in question for keyword in domain_keywords):
+            return "procurement_path"
+    return mode if mode in GRAPH_VIEW_MODES else "procurement_path"
+
 QUESTION_TYPE_LABELS = {
     "agency_relationship": "기관 중심 사업관계",
     "supplier_expansion": "업체 사업영역 확장",
@@ -557,6 +579,40 @@ def _business_domain_pattern_graph(
                             "properties": {"pattern_path": True},
                         }
                     )
+
+        summary_domain_ids = sorted(
+            {
+                str(edge.get("target"))
+                for edge in edges
+                if str(edge.get("source")) == supplier_id
+                and str(edge.get("relationship") or "") == "OPERATES_IN_DOMAIN"
+                and str(edge.get("target")) in domain_ids
+            },
+            key=lambda domain_id: str(node_by_id.get(domain_id, {}).get("name") or domain_id),
+        )
+        for index, domain_id in enumerate(summary_domain_ids):
+            column = 0 if index % 2 == 0 else 4
+            summary_id = f"PatternSummaryDomain:{supplier_id}:{domain_id}"
+            domain = dict(node_by_id[domain_id])
+            domain["id"] = summary_id
+            properties = dict(domain.get("properties") or {})
+            properties.update(
+                {
+                    "original_node_id": domain_id,
+                    "visual_column": column,
+                    "visual_column_name": "IT 분야",
+                }
+            )
+            domain["properties"] = properties
+            pattern_nodes[summary_id] = domain
+            pattern_edges.append(
+                {
+                    "source": supplier_id,
+                    "target": summary_id,
+                    "relationship": "OPERATES_IN_DOMAIN",
+                    "properties": {"summary": True},
+                }
+            )
     return list(pattern_nodes.values()), pattern_edges
 
 
@@ -619,12 +675,26 @@ def _supplier_timeline_graph(
         node["properties"] = properties
         timeline_nodes[node_id] = node
 
-    def add_edge(source: str, target: str, relationship: str) -> None:
-        timeline_edges[(source, target, relationship)] = {
+    def add_edge(
+        source: str,
+        target: str,
+        relationship: str,
+        *,
+        work_id: str | None = None,
+    ) -> None:
+        key = (source, target, relationship)
+        existing = timeline_edges.get(key)
+        work_ids = set(((existing or {}).get("properties") or {}).get("work_ids") or [])
+        if work_id:
+            work_ids.add(work_id)
+        timeline_edges[key] = {
             "source": source,
             "target": target,
             "relationship": relationship,
-            "properties": {"timeline_path": True},
+            "properties": {
+                "timeline_path": True,
+                "work_ids": sorted(work_ids),
+            },
         }
 
     ordered_works = sorted(
@@ -649,13 +719,37 @@ def _supplier_timeline_graph(
             add_edge(work_id, agency_id, "PERFORMED_FOR")
             for year_id in sorted(work_years.get(work_id, set())):
                 add_node(year_id, 4, "연도")
-                add_edge(agency_id, year_id, "OBSERVED_IN_YEAR")
+                add_edge(agency_id, year_id, "OBSERVED_IN_YEAR", work_id=work_id)
         for domain_id in sorted(work_domains.get(work_id, set())):
             add_node(domain_id, 3, "IT 분야")
             add_edge(work_id, domain_id, "IN_IT_DOMAIN")
             for year_id in sorted(work_years.get(work_id, set())):
                 add_node(year_id, 4, "연도")
-                add_edge(domain_id, year_id, "OBSERVED_IN_YEAR")
+                add_edge(domain_id, year_id, "OBSERVED_IN_YEAR", work_id=work_id)
+
+    # Preserve the compact supplier/agency/domain/year overview. Detailed
+    # project edges remain hidden until a supplier or the expanded view is used.
+    summary_columns = {
+        "Supplier": (0, "업체"),
+        "Agency": (2, "수행기관"),
+        "ITDomain": (3, "IT 분야"),
+        "Year": (4, "연도"),
+    }
+    for edge in edges:
+        properties = edge.get("properties") or {}
+        if not properties.get("summary"):
+            continue
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        source_label = str(node_by_id.get(source, {}).get("label") or "")
+        target_label = str(node_by_id.get(target, {}).get("label") or "")
+        if source_label not in summary_columns or target_label not in summary_columns:
+            continue
+        add_node(source, *summary_columns[source_label])
+        add_node(target, *summary_columns[target_label])
+        timeline_edges[(source, target, str(edge.get("relationship") or ""))] = {
+            **edge,
+            "properties": dict(properties),
+        }
     return list(timeline_nodes.values()), list(timeline_edges.values())
 
 
@@ -669,6 +763,12 @@ def graph_mode_relationships(
         return _business_domain_pattern_graph(nodes, edges)
     if graph_mode == "supplier_timeline":
         return _supplier_timeline_graph(nodes, edges)
+    if graph_mode == "procurement_path":
+        return nodes, [
+            edge
+            for edge in edges
+            if not bool((edge.get("properties") or {}).get("summary"))
+        ]
     allowed_labels_by_mode = {
         "common_supplier": {"Agency", "BidNotice", "Contract", "Supplier"},
     }
@@ -704,7 +804,7 @@ def relationship_graph_html(
     mode_config = GRAPH_VIEW_MODES[graph_mode]
     compact = canvas_height <= 400
     tailored_mode = graph_mode != "procurement_path"
-    default_view = "showCore" if compact else "showAll"
+    default_view = "showCore" if compact or tailored_mode else "showAll"
     graph_hint = (
         "미리보기는 핵심 공고·업체만 표시합니다 · 상세 화면에서 전체 관계를 확인할 수 있습니다"
         if compact
@@ -920,6 +1020,7 @@ def relationship_graph_html(
                     "relationship_code": relationship_code,
                     "strength": strength,
                     "summary": bool(edge_properties.get("summary")),
+                    "work_ids": list(edge_properties.get("work_ids") or []),
                 },
                 "classes": "" if edge_key in initial_edge_keys else "hidden",
             }
@@ -946,7 +1047,7 @@ def relationship_graph_html(
 <div class="graph-shell">
   <div class="graph-toolbar">
     <div><b class="graph-mode-title">{html.escape(mode_config['title'])}</b><div class="legend">{legend}</div></div>
-    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView" aria-pressed="false">{html.escape(mode_config['core_button'])}</button><button id="allView" aria-pressed="true">{html.escape(mode_config['all_button'])}</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
+    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView" aria-pressed="true">{html.escape(mode_config['core_button'])}</button><button id="allView" aria-pressed="false">{html.escape(mode_config['all_button'])}</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
   </div>
   <div class="hint">{graph_hint}</div>
   <div class="graph-stage">
@@ -980,6 +1081,7 @@ def relationship_graph_html(
   .graph-stage{{position:relative;height:{canvas_height}px;background:radial-gradient(circle at 50% 45%,#fff 0,#fff 58%,#f7faf9 100%);overflow:hidden}}
   #cy{{position:absolute;left:0;right:0;top:34px;bottom:34px;cursor:grab}}
   .column-headings{{position:absolute;left:0;right:0;top:8px;height:25px;z-index:3;pointer-events:none}}
+  .graph-stage.detail-open #cy,.graph-stage.detail-open .column-headings{{right:260px}}
   .column-headings span{{position:absolute;transform:translateX(-50%);font-size:12px;font-weight:800;color:#52625b;white-space:nowrap}}
   .node-info{{position:absolute;left:12px;right:12px;bottom:8px;z-index:4;padding:5px 9px;border-radius:8px;background:rgba(247,249,247,.94);color:#637169;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #e5ebe7}}
   .detail-panel{{display:none;position:absolute;right:10px;top:10px;bottom:42px;width:226px;z-index:6;background:rgba(255,255,255,.97);border:1px solid #dce3ef;border-radius:12px;box-shadow:0 7px 24px rgba(40,55,80,.1);padding:12px;overflow:auto;color:#273348}}
@@ -1020,6 +1122,7 @@ def relationship_graph_html(
   const initialEdgeIds=new Set({json.dumps([f"edge-{index}" for index, edge in enumerate(expansion_edges) if (str(edge.get('source')), str(edge.get('target')), str(edge.get('relationship') or '')) in initial_edge_keys], ensure_ascii=False)});
   const propertyLabels={property_labels_json};
   const info=document.getElementById('nodeInfo');
+  const graphStage=document.querySelector('.graph-stage');
   const detailPanel=document.getElementById('detailPanel');
   const detailEmpty=document.getElementById('detailEmpty'),detailContent=document.getElementById('detailContent');
   const shown=()=>cy.elements().filter(ele=>!ele.hasClass('hidden')&&!ele.hasClass('filtered'));
@@ -1040,6 +1143,21 @@ def relationship_graph_html(
   }};
   const fitShown=()=>{{arrangeVisible();cy.animate({{fit:{{eles:shown(),padding:{34 if compact else 48}}},duration:220}});}};
   const clearFocus=()=>{{cy.elements().removeClass('faded focused');info.textContent='노드를 선택하면 숨겨진 수주 경로를 확장하고 관련 기관·사업·업체를 강조합니다.';}};
+  const closeDetails=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;detailPanel.style.display='none';graphStage.classList.remove('detail-open');}};
+  const selectedYearNeighborhood=node=>{{
+    const observedEdges=node.connectedEdges().filter(edge=>edge.data('relationship_code')==='OBSERVED_IN_YEAR');
+    const workIds=new Set();
+    observedEdges.forEach(edge=>(edge.data('work_ids')||[]).forEach(workId=>workIds.add(String(workId))));
+    const workNodes=cy.nodes().filter(work=>workIds.has(work.id()));
+    const pathTargets=observedEdges.connectedNodes().filter(target=>target.id()!==node.id());
+    const suppliers=workNodes.neighborhood('node').filter(target=>target.data('label')==='Supplier');
+    const focusNodes=cy.collection().union(node).union(pathTargets).union(workNodes).union(suppliers);
+    const focusIds=new Set(focusNodes.map(target=>target.id()));
+    const focusEdges=cy.edges().filter(edge=>
+      edge.data('summary')!==true&&focusIds.has(edge.source().id())&&focusIds.has(edge.target().id())
+    ).union(observedEdges);
+    return focusNodes.union(focusEdges);
+  }};
   const procurementPathNeighborhood=node=>{{
     const label=node.data('label');
     let allowedLabels=null,terminalLabels=new Set(),maxDepth=1;
@@ -1069,16 +1187,21 @@ def relationship_graph_html(
     return focusNodes.union(focusNodes.edgesWith(focusNodes));
   }};
   cy.on('tap','node',event=>{{
-    const node=event.target, neighborhood=procurementPathNeighborhood(node),focusNodes=neighborhood.nodes();
+    const node=event.target;
+    const exactYearFocus=graphMode==='supplier_timeline'&&node.data('label')==='Year';
+    if(graphMode!=='procurement_path'){{
+      cy.elements().addClass('hidden');
+    }}
+    const neighborhood=exactYearFocus?selectedYearNeighborhood(node):procurementPathNeighborhood(node),focusNodes=neighborhood.nodes();
     neighborhood.removeClass('hidden');
-    neighborhood.nodes().connectedEdges().filter(edge=>!edge.source().hasClass('hidden')&&!edge.target().hasClass('hidden')).removeClass('hidden');
+    if(!exactYearFocus)neighborhood.nodes().connectedEdges().filter(edge=>!edge.source().hasClass('hidden')&&!edge.target().hasClass('hidden')).removeClass('hidden');
     arrangeVisible();
     cy.elements().removeClass('focused').addClass('faded');neighborhood.removeClass('faded').addClass('focused');
     const relations=node.connectedEdges().map(edge=>edge.data('relationship')).filter(Boolean);
     const relationText=[...new Set(relations)].slice(0,4).join(' · ');
     info.textContent=`${{node.data('type_name')}} · ${{node.data('name')}} · 수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드${{relationText?' · '+relationText:''}}`;
     detailEmpty.hidden=true;detailContent.hidden=false;
-    if(!compactMode)detailPanel.style.display='block';
+    if(!compactMode){{detailPanel.style.display='block';graphStage.classList.add('detail-open');requestAnimationFrame(()=>{{cy.resize();fitShown();}});}}
     document.getElementById('detailType').textContent=node.data('type_name');
     document.getElementById('detailName').textContent=node.data('name');
     document.getElementById('detailCount').textContent=`수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드`;
@@ -1092,8 +1215,8 @@ def relationship_graph_html(
   }});
   cy.on('tap',event=>{{if(event.target===cy)clearFocus();}});
   const setViewButtons=core=>{{document.getElementById('coreView').setAttribute('aria-pressed',String(core));document.getElementById('allView').setAttribute('aria-pressed',String(!core));}};
-  const showCore=()=>{{clearFocus();setViewButtons(true);cy.elements().addClass('hidden');cy.nodes().filter(node=>initialIds.has(node.id())).removeClass('hidden');cy.edges().filter(edge=>initialEdgeIds.has(edge.id())).removeClass('hidden');document.getElementById('relationshipFilter').value='';cy.elements().removeClass('filtered');fitShown();}};
-  const showAll=()=>{{clearFocus();setViewButtons(false);cy.elements().removeClass('hidden filtered');if(graphMode!=='procurement_path')cy.edges().filter(edge=>edge.data('summary')===true).addClass('hidden');document.getElementById('relationshipFilter').value='';fitShown();}};
+  const showCore=()=>{{closeDetails();clearFocus();setViewButtons(true);cy.elements().addClass('hidden');cy.nodes().filter(node=>initialIds.has(node.id())).removeClass('hidden');cy.edges().filter(edge=>initialEdgeIds.has(edge.id())).removeClass('hidden');document.getElementById('relationshipFilter').value='';cy.elements().removeClass('filtered');fitShown();}};
+  const showAll=()=>{{closeDetails();clearFocus();setViewButtons(false);cy.elements().removeClass('hidden filtered');if(graphMode!=='procurement_path')cy.edges().filter(edge=>edge.data('summary')===true).addClass('hidden');document.getElementById('relationshipFilter').value='';fitShown();}};
   document.getElementById('relationshipFilter').onchange=event=>{{
     const relation=event.target.value;cy.elements().removeClass('filtered');
     if(relation){{cy.edges().filter(edge=>edge.data('relationship')!==relation).addClass('filtered');cy.nodes().forEach(node=>{{if(node.connectedEdges().filter(edge=>!edge.hasClass('hidden')&&!edge.hasClass('filtered')).length===0)node.addClass('filtered');}});}}
@@ -1101,7 +1224,7 @@ def relationship_graph_html(
   }};
   document.getElementById('coreView').onclick=showCore;
   document.getElementById('allView').onclick=showAll;
-  document.getElementById('closeDetail').onclick=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;detailPanel.style.display='none';clearFocus();}};
+  document.getElementById('closeDetail').onclick=()=>{{closeDetails();clearFocus();requestAnimationFrame(()=>{{cy.resize();{default_view}();}});}};
   document.getElementById('zoomIn').onclick=()=>cy.zoom({{level:Math.min(2.8,cy.zoom()*1.2),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('zoomOut').onclick=()=>cy.zoom({{level:Math.max(.3,cy.zoom()*.82),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('reset').onclick={default_view};
@@ -1109,7 +1232,7 @@ def relationship_graph_html(
   const resizeAndFit=()=>{{
     clearTimeout(resizeTimer);
     resizeTimer=setTimeout(()=>{{
-      if(document.getElementById('cy').clientWidth>0){{cy.resize();{default_view}();}}
+      if(document.getElementById('cy').clientWidth>0){{cy.resize();fitShown();}}
     }},90);
   }};
   if(typeof ResizeObserver!=='undefined'){{
@@ -1117,6 +1240,6 @@ def relationship_graph_html(
     graphResizeObserver.observe(document.getElementById('cy'));
   }}
   window.addEventListener('resize',resizeAndFit);
-  cy.ready(()=>requestAnimationFrame(resizeAndFit));
+  cy.ready(()=>requestAnimationFrame(()=>{{{default_view}();}}));
 }})();
 </script>"""
