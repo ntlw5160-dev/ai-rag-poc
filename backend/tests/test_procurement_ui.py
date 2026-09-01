@@ -20,6 +20,17 @@ from procurement_ui import (  # noqa: E402
 
 
 class ProcurementUiTests(unittest.TestCase):
+    def test_question_analysis_shows_live_elapsed_seconds(self) -> None:
+        source = (
+            FRONTEND / "screens" / "scr018_procurement_analysis.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("ThreadPoolExecutor", source)
+        self.assertIn('status_box.info("분석중 · 경과 0초")', source)
+        self.assertIn('status_box.info(f"분석중 · 경과 {elapsed}초")', source)
+        self.assertIn('status_box.success(f"분석완료 · 경과 {elapsed_seconds}초")', source)
+        self.assertIn('status_box.error(f"분석실패 · 경과 {elapsed}초")', source)
+
     def test_hides_internal_parameter_markers_in_saved_answers(self) -> None:
         answer = "유사 사업 (`similar_bids`) 데이터와 순위(`rankings`)를 확인했습니다."
 

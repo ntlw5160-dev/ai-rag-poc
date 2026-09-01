@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 import site_setup  # noqa: F401
@@ -129,31 +130,46 @@ if submitted:
         st.stop()
 
     started_at = time.perf_counter()
+    status_box = st.empty()
+    status_box.info("분석중 · 경과 0초")
     try:
-        with st.spinner("관련 데이터를 검색하고 관계를 분석하고 있습니다. 처음 실행은 시간이 걸릴 수 있습니다."):
-            result = api.run_procurement_analysis(
-                {
-                    "question": normalized_question,
-                    "question_type": "auto",
-                    "start_year": 2022,
-                    "end_year": 2025,
-                    "business_types": business_types,
-                    "it_only": True,
-                    "it_categories": it_categories,
-                    "top_k": 10,
-                    "generate_summary": True,
-                    "use_gds": True,
-                }
-            )
+        payload = {
+            "question": normalized_question,
+            "question_type": "auto",
+            "start_year": 2022,
+            "end_year": 2025,
+            "business_types": business_types,
+            "it_only": True,
+            "it_categories": it_categories,
+            "top_k": 10,
+            "generate_summary": True,
+            "use_gds": True,
+        }
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(api.run_procurement_analysis, payload)
+            displayed_elapsed = -1
+            while not future.done():
+                elapsed = int(time.perf_counter() - started_at)
+                if elapsed != displayed_elapsed:
+                    status_box.info(f"분석중 · 경과 {elapsed}초")
+                    displayed_elapsed = elapsed
+                time.sleep(0.2)
+            result = future.result()
     except Exception as exc:
+        elapsed = int(time.perf_counter() - started_at)
+        status_box.error(f"분석실패 · 경과 {elapsed}초")
         show_api_error(exc)
         st.stop()
 
     analysis_run_id = result.get("analysis_run_id")
     if not analysis_run_id:
+        elapsed = int(time.perf_counter() - started_at)
+        status_box.error(f"분석실패 · 경과 {elapsed}초")
         st.error("분석은 완료됐지만 저장된 분석 ID를 받지 못했습니다.")
         st.stop()
 
+    elapsed_seconds = round(time.perf_counter() - started_at, 1)
+    status_box.success(f"분석완료 · 경과 {elapsed_seconds}초")
     st.session_state.selected_procurement_analysis_run_id = int(analysis_run_id)
-    st.session_state.procurement_analysis_elapsed_seconds = round(time.perf_counter() - started_at, 1)
+    st.session_state.procurement_analysis_elapsed_seconds = elapsed_seconds
     st.switch_page(P.SCR016_PROCUREMENT_RESULTS)
