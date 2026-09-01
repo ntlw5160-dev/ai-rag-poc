@@ -31,8 +31,10 @@ from app.services.procurement_question_analysis_service import (
     ProcurementAnalysisError,
     ProcurementQuestionAnalysisService,
     ResultBuilder,
+    _augment_graph_view,
     classify_question,
     explicit_top_k,
+    graph_view_mode,
     requested_bid_notice_no,
     requested_subject_name,
     requested_top_k,
@@ -42,6 +44,56 @@ from app.services.procurement_question_analysis_service import (
 
 
 class ProcurementAnalysisTests(unittest.TestCase):
+    def test_graph_view_mode_distinguishes_common_timeline_and_domain_questions(self) -> None:
+        self.assertEqual(
+            graph_view_mode(
+                "국민건강보험공단과 건강보험심사평가원의 공통 업체를 찾아줘",
+                ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                ["국민건강보험공단", "건강보험심사평가원"],
+            ),
+            "common_supplier",
+        )
+        self.assertEqual(
+            graph_view_mode(
+                "인지테크의 연도별 사업영역 확장을 보여줘",
+                ProcurementQuestionType.SUPPLIER_EXPANSION,
+                [],
+            ),
+            "supplier_timeline",
+        )
+        self.assertEqual(
+            graph_view_mode(
+                "IT 분야별 반복 수주 관계와 여러 분야 업체를 보여줘",
+                ProcurementQuestionType.AGENCY_RELATIONSHIP,
+                ["기관 A", "기관 B"],
+            ),
+            "business_domain_pattern",
+        )
+
+    def test_graph_view_augmentation_adds_summary_and_year_relationships(self) -> None:
+        builder = ResultBuilder()
+        agency = builder.node("Agency", "A", "기관 A")
+        contract = builder.node(
+            "Contract",
+            "C",
+            "데이터 사업",
+            contract_date="2025-05-01",
+        )
+        supplier = builder.node("Supplier", "S", "업체 S")
+        domain = builder.node("ITDomain", "데이터", "데이터")
+        builder.edge(agency, contract, "SIGNED_OR_DEMANDED")
+        builder.edge(contract, supplier, "AWARDED_TO")
+        builder.edge(contract, domain, "IN_IT_DOMAIN")
+
+        _augment_graph_view(builder, "supplier_timeline")
+
+        relationships = {edge["relationship"] for edge in builder.edges.values()}
+        self.assertIn("SUPPLIED_AGENCY", relationships)
+        self.assertIn("OPERATES_IN_DOMAIN", relationships)
+        self.assertIn("ACTIVE_IN_YEAR", relationships)
+        self.assertIn("IN_YEAR", relationships)
+        self.assertIn("Year:2025", builder.nodes)
+
     def test_bulk_delete_request_deduplicates_ids(self) -> None:
         payload = ProcurementAnalysisBulkDeleteRequest(
             analysis_run_ids=[7, 7, 8, 9, 8]
@@ -913,7 +965,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
         service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
         analyzed_types: list[list[str]] = []
 
-        def fake_agency_analysis(builder, request, agency_name):
+        def fake_agency_analysis(builder, request, agency_name, **kwargs):
             analyzed_types.append(request.business_types)
 
         service._agency_relationship = fake_agency_analysis

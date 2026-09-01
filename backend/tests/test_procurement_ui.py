@@ -12,6 +12,7 @@ from procurement_ui import (  # noqa: E402
     _visible_graph,
     analysis_context_html,
     filter_relationship_graph,
+    graph_mode_relationships,
     hide_internal_parameter_markers,
     merge_other_agency_business_rows,
     relationship_graph_html,
@@ -263,6 +264,51 @@ class ProcurementUiTests(unittest.TestCase):
         )
 
         self.assertEqual(rendered.count('"classes": "primary"'), 2)
+
+    def test_common_supplier_mode_uses_folded_and_expanded_controls(self) -> None:
+        nodes = [
+            {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+            {"id": "Agency:B", "label": "Agency", "name": "기관 B"},
+            {"id": "Supplier:S", "label": "Supplier", "name": "공통 업체"},
+            {"id": "BidNotice:P", "label": "BidNotice", "name": "수주 사업"},
+            {"id": "ITDomain:D", "label": "ITDomain", "name": "데이터"},
+        ]
+        edges = [
+            {"source": "Agency:A", "target": "Supplier:S", "relationship": "COMMON_AWARDEE", "properties": {"summary": True, "count": 2}},
+            {"source": "Agency:B", "target": "Supplier:S", "relationship": "COMMON_AWARDEE", "properties": {"summary": True, "count": 1}},
+            {"source": "Agency:A", "target": "BidNotice:P", "relationship": "ISSUED"},
+            {"source": "BidNotice:P", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "BidNotice:P", "target": "ITDomain:D", "relationship": "IN_IT_DOMAIN"},
+        ]
+
+        mode_nodes, mode_edges = graph_mode_relationships(nodes, edges, "common_supplier")
+        rendered = relationship_graph_html(nodes, edges, graph_mode="common_supplier")
+
+        self.assertFalse(any(node["label"] == "ITDomain" for node in mode_nodes))
+        self.assertFalse(any(edge["relationship"] == "IN_IT_DOMAIN" for edge in mode_edges))
+        self.assertIn("두 기관의 공통 수주업체", rendered)
+        self.assertIn("공통업체 보기", rendered)
+        self.assertIn("수주사업 펼치기", rendered)
+        self.assertIn('const graphMode="common_supplier"', rendered)
+        self.assertIn("edge.data('summary')===true", rendered)
+        self.assertIn("cy.resize();showCore()", rendered)
+
+    def test_supplier_timeline_mode_keeps_year_and_uses_full_width(self) -> None:
+        rendered = relationship_graph_html(
+            [
+                {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+                {"id": "Year:2025", "label": "Year", "name": "2025년"},
+            ],
+            [
+                {"source": "Supplier:S", "target": "Year:2025", "relationship": "ACTIVE_IN_YEAR", "properties": {"summary": True}},
+            ],
+            graph_mode="supplier_timeline",
+        )
+
+        self.assertIn("업체의 기관·사업 관계와 시간 변화", rendered)
+        self.assertIn("2025년", rendered)
+        self.assertIn("#cy{position:absolute;left:0;right:0", rendered)
+        self.assertIn("detail-panel{display:none", rendered)
 
 
 if __name__ == "__main__":

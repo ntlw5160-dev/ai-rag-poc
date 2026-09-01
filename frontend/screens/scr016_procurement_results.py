@@ -499,6 +499,7 @@ def _render_similar_and_rankings(
 def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
     """Render graph controls without rerunning and resetting the parent tabs."""
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
+    graph_mode = str((result.get("filters") or {}).get("graph_view_mode") or "procurement_path")
     graph_types = ["전체"] + [
         name
         for name in ("용역", "물품", "공사")
@@ -582,6 +583,7 @@ def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
             display_edges,
             priority_node_ids={selected_supplier_id} if selected_supplier_id else set(),
             max_bid_nodes=max(18, len(display_nodes)) if selected_supplier_id else 18,
+            graph_mode=graph_mode,
         ),
         height=810,
         scrolling=False,
@@ -775,6 +777,7 @@ preview_nodes, preview_edges = filter_relationship_graph(
     result.get("graph_nodes") or [],
     result.get("graph_edges") or [],
 )
+graph_view_mode = str((result.get("filters") or {}).get("graph_view_mode") or "procurement_path")
 with preview_graph:
     with st.container(border=True):
         st.markdown('<div class="analysis-preview-title">관계 그래프 미리보기</div>', unsafe_allow_html=True)
@@ -788,6 +791,7 @@ with preview_graph:
                 preview_edges,
                 max_bid_nodes=8,
                 canvas_height=340,
+                graph_mode=graph_view_mode,
             ),
             height=405,
             scrolling=False,

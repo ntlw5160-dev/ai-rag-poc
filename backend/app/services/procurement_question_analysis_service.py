@@ -173,6 +173,44 @@ def requested_bid_notice_no(question: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
+def graph_view_mode(
+    question: str,
+    question_type: ProcurementQuestionType,
+    agency_names: list[str],
+    *,
+    exact_bid_notice_no: str | None = None,
+) -> str:
+    """Choose a graph exploration shape from the question's analytical intent."""
+    if exact_bid_notice_no:
+        return "procurement_path"
+    if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
+        return "supplier_timeline"
+
+    normalized = re.sub(r"\s+", "", question or "").casefold()
+    domain_keywords = (
+        "it분야별",
+        "분야별반복",
+        "여러분야",
+        "두개이상의it분야",
+        "사업영역패턴",
+        "다분야",
+    )
+    common_keywords = (
+        "공통업체",
+        "공통수주업체",
+        "두기관모두",
+        "양기관모두",
+        "모든기관에서수주",
+    )
+    if any(keyword in normalized for keyword in domain_keywords):
+        return "business_domain_pattern"
+    if any(keyword in normalized for keyword in common_keywords):
+        return "common_supplier"
+    if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
+        return "common_supplier" if len(agency_names) > 1 else "business_domain_pattern"
+    return "procurement_path"
+
+
 def _node_id(label: str, key: Any) -> str:
     return f"{label}:{key}"
 
@@ -249,6 +287,90 @@ class ResultBuilder:
         ]
 
 
+def _augment_graph_view(builder: ResultBuilder, mode: str) -> None:
+    """Add truthful aggregate edges used only by the graph's folded view."""
+    if mode not in {"common_supplier", "supplier_timeline", "business_domain_pattern"}:
+        return
+
+    labels = {
+        node_id: str(node.get("label") or "")
+        for node_id, node in builder.nodes.items()
+    }
+    work_ids = {
+        node_id for node_id, label in labels.items() if label in {"BidNotice", "Contract"}
+    }
+    supplier_ids = {node_id for node_id, label in labels.items() if label == "Supplier"}
+    agency_ids = {node_id for node_id, label in labels.items() if label == "Agency"}
+    domain_ids = {node_id for node_id, label in labels.items() if label == "ITDomain"}
+
+    work_suppliers: dict[str, set[str]] = defaultdict(set)
+    work_agencies: dict[str, set[str]] = defaultdict(set)
+    work_domains: dict[str, set[str]] = defaultdict(set)
+    for edge in list(builder.edges.values()):
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        relationship = str(edge.get("relationship") or "")
+        if relationship == "AWARDED_TO" and source in work_ids and target in supplier_ids:
+            work_suppliers[source].add(target)
+        if source in agency_ids and target in work_ids:
+            work_agencies[target].add(source)
+        if source in work_ids and target in domain_ids and relationship == "IN_IT_DOMAIN":
+            work_domains[source].add(target)
+
+    agency_supplier_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+    supplier_domain_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+    supplier_year_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for work_id in work_ids:
+        for supplier_id in work_suppliers.get(work_id, set()):
+            for agency_id in work_agencies.get(work_id, set()):
+                agency_supplier_projects[(agency_id, supplier_id)].add(work_id)
+            for domain_id in work_domains.get(work_id, set()):
+                supplier_domain_projects[(supplier_id, domain_id)].add(work_id)
+
+            properties = builder.nodes.get(work_id, {}).get("properties") or {}
+            date_value = properties.get("contract_date") or properties.get("notice_date")
+            year_match = re.match(r"(20\d{2})", str(date_value or ""))
+            if mode == "supplier_timeline" and year_match:
+                year = year_match.group(1)
+                year_node = builder.node("Year", year, f"{year}년")
+                builder.edge(work_id, year_node, "IN_YEAR")
+                if year_node:
+                    supplier_year_projects[(supplier_id, year_node)].add(work_id)
+
+    for (agency_id, supplier_id), projects in agency_supplier_projects.items():
+        if mode == "supplier_timeline":
+            builder.edge(
+                supplier_id,
+                agency_id,
+                "SUPPLIED_AGENCY",
+                count=len(projects),
+                summary=True,
+            )
+        else:
+            builder.edge(
+                agency_id,
+                supplier_id,
+                "COMMON_AWARDEE" if mode == "common_supplier" else "REPEAT_AWARDEE",
+                count=len(projects),
+                summary=True,
+            )
+    for (supplier_id, domain_id), projects in supplier_domain_projects.items():
+        builder.edge(
+            supplier_id,
+            domain_id,
+            "OPERATES_IN_DOMAIN",
+            count=len(projects),
+            summary=True,
+        )
+    for (supplier_id, year_id), projects in supplier_year_projects.items():
+        builder.edge(
+            supplier_id,
+            year_id,
+            "ACTIVE_IN_YEAR",
+            count=len(projects),
+            summary=True,
+        )
+
+
 class ProcurementQuestionAnalysisService:
     def __init__(self, graph: ProcurementGraphClient):
         self.graph = graph
@@ -316,6 +438,12 @@ class ProcurementQuestionAnalysisService:
             raise ProcurementAnalysisError(
                 "업체 사업영역 확장 분석에는 분석할 업체명이 필요합니다. 질문에 업체명을 명시하세요."
             )
+        selected_graph_view = graph_view_mode(
+            request.question,
+            question_type,
+            agency_names,
+            exact_bid_notice_no=exact_bid_notice_no,
+        )
         warnings: list[str] = []
         similar_bids: list[dict[str, Any]] = []
         search_metadata: dict[str, Any] = {
@@ -403,7 +531,12 @@ class ProcurementQuestionAnalysisService:
             if exact_bid_notice_no:
                 self._exact_bid_award_network(builder, request, exact_bid_notice_no)
             elif question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
-                self._agency_relationship(builder, request, agency_names)
+                self._agency_relationship(
+                    builder,
+                    request,
+                    agency_names,
+                    common_only=selected_graph_view == "common_supplier",
+                )
             elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
                 self._supplier_expansion(builder, request, supplier_name)
             elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
@@ -412,6 +545,7 @@ class ProcurementQuestionAnalysisService:
                 # 유사사업은 화면의 참고 목록에만 제공하며 분석 근거·순위·그래프를
                 # 생성하는 데 사용하지 않는다.
                 pass
+            _augment_graph_view(builder, selected_graph_view)
         except ProcurementGraphError as exc:
             raise ProcurementAnalysisError(f"관계분석 쿼리 실패: {exc}") from exc
 
@@ -422,7 +556,12 @@ class ProcurementQuestionAnalysisService:
             type_request = request.model_copy(update={"business_types": [business_type]})
             try:
                 if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
-                    self._agency_relationship(type_builder, type_request, agency_names)
+                    self._agency_relationship(
+                        type_builder,
+                        type_request,
+                        agency_names,
+                        common_only=selected_graph_view == "common_supplier",
+                    )
                 elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
                     self._supplier_expansion(type_builder, type_request, supplier_name)
                 elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
@@ -490,6 +629,7 @@ class ProcurementQuestionAnalysisService:
             "it_only": request.it_only,
             "it_categories": request.it_categories,
             "bid_notice_no": exact_bid_notice_no,
+            "graph_view_mode": selected_graph_view,
         }
         answer = self._fallback_answer(question_type, builder)
         if request.generate_summary and builder.evidence:
@@ -596,8 +736,12 @@ class ProcurementQuestionAnalysisService:
         builder: ResultBuilder,
         request: ProcurementAnalysisRequest,
         agency_name: str | list[str],
+        *,
+        common_only: bool | None = None,
     ) -> None:
         agency_names = [agency_name] if isinstance(agency_name, str) else agency_name
+        if common_only is None:
+            common_only = len(agency_names) > 1
         rows = self.graph.run(
             """
             MATCH (agency:Agency)
@@ -787,14 +931,18 @@ class ProcurementQuestionAnalysisService:
                     "repeat_award_suppliers": sum(
                         1 for count in supplier_counts.values() if count > 1
                     ),
-                    # 복수 기관 분석에서는 기관별 순위를 대체 결과로 노출하지 않는다.
-                    "rankings": agency_rankings if len(agency_info) == 1 else [],
+                    # 공통업체 질문에서만 기관별 순위를 대체 결과로 숨긴다.
+                    "rankings": agency_rankings if not common_only else [],
                 }
             )
 
         common_supplier_count = 0
-        ranking_mode = "single_agency_repeat_awards"
-        if len(agency_info) > 1:
+        ranking_mode = (
+            "per_agency_repeat_awards"
+            if len(agency_info) > 1 and not common_only
+            else "single_agency_repeat_awards"
+        )
+        if len(agency_info) > 1 and common_only:
             ranking_mode = "common_suppliers_across_all_agencies"
             supplier_keys_by_agency = [
                 {str(key) for key, _ in supplier_counts_by_agency[agency_identity]}
@@ -912,7 +1060,16 @@ class ProcurementQuestionAnalysisService:
         else:
             for agency_identity in agency_info:
                 supplier_counts = supplier_counts_by_agency[agency_identity]
-                agency_rankings = agency_results[0]["rankings"] if agency_results else []
+                agency_result = next(
+                    (
+                        item
+                        for item in agency_results
+                        if str(item.get("agency_key") or item.get("agency_name"))
+                        == agency_identity
+                    ),
+                    None,
+                )
+                agency_rankings = (agency_result or {}).get("rankings") or []
                 flattened_rankings.extend(agency_rankings)
                 ranked_supplier_keys.extend(
                     str(item["key"]) for item in agency_rankings if item.get("key")
@@ -954,6 +1111,8 @@ class ProcurementQuestionAnalysisService:
                 "target_agency_ranking_mode": ranking_mode,
                 "target_agency_ranking_scope": (
                     "모든 대상 기관에서 수주한 공통 업체의 기관별 수주 건수 합계"
+                    if len(agency_info) > 1 and common_only
+                    else "각 대상 기관별 기간 내 반복 수주 건수"
                     if len(agency_info) > 1
                     else "해당 기관의 기간 내 반복 수주 건수"
                 ),

@@ -17,6 +17,7 @@ NODE_COLORS = {
     "Region": "#75a971",
     "BusinessType": "#4f8fc0",
     "ITDomain": "#7359ad",
+    "Year": "#5c7f72",
 }
 NODE_LABELS = {
     "Agency": "기관",
@@ -28,6 +29,7 @@ NODE_LABELS = {
     "Category": "세부분야",
     "Technology": "기술",
     "Region": "지역",
+    "Year": "연도",
 }
 RELATIONSHIP_LABELS = {
     "ANNOUNCED_AS": "공고로 전환",
@@ -52,6 +54,12 @@ RELATIONSHIP_LABELS = {
     "SIGNED": "계약 체결",
     "SIGNED_OR_DEMANDED": "계약 또는 수요",
     "USES_TECH": "사용 기술",
+    "COMMON_AWARDEE": "공통 수주",
+    "REPEAT_AWARDEE": "반복 수주",
+    "SUPPLIED_AGENCY": "수행 기관",
+    "OPERATES_IN_DOMAIN": "사업영역",
+    "ACTIVE_IN_YEAR": "연도별 수행",
+    "IN_YEAR": "수행 연도",
 }
 
 INTERNAL_ANALYSIS_PARAMETERS = {
@@ -154,8 +162,35 @@ PROPERTY_LABELS = {
     "cooperation_count": "협력 건수",
     "is_winner": "수주 여부",
 }
-LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "ITDomain", "Technology", "Region", "Category"]
-LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "ITDomain": 8, "Category": 0, "Technology": 4, "Region": 4}
+LAYER_ORDER = ["Agency", "BidNotice", "Contract", "Supplier", "BusinessType", "ITDomain", "Year", "Technology", "Region", "Category"]
+LAYER_CAPS = {"Agency": 8, "BidNotice": 18, "Contract": 10, "Supplier": 16, "BusinessType": 3, "ITDomain": 8, "Year": 6, "Category": 0, "Technology": 4, "Region": 4}
+
+GRAPH_VIEW_MODES = {
+    "common_supplier": {
+        "title": "두 기관의 공통 수주업체",
+        "core_button": "공통업체 보기",
+        "all_button": "수주사업 펼치기",
+        "hint": "처음에는 두 기관과 공통 수주업체를 보여주고, 펼치면 기관별 수주사업 경로를 표시합니다.",
+    },
+    "supplier_timeline": {
+        "title": "업체의 기관·사업 관계와 시간 변화",
+        "core_button": "연도 흐름 보기",
+        "all_button": "수주사업 펼치기",
+        "hint": "처음에는 업체의 거래기관·IT 분야·활동 연도를 요약하고, 펼치면 연도별 수주사업 경로를 표시합니다.",
+    },
+    "business_domain_pattern": {
+        "title": "업체의 다분야 사업영역 패턴",
+        "core_button": "분야 패턴 보기",
+        "all_button": "수주사업 펼치기",
+        "hint": "처음에는 업체와 연결된 IT 분야를 보여주고, 펼치면 각 분야를 연결하는 실제 수주사업을 표시합니다.",
+    },
+    "procurement_path": {
+        "title": "기관·사업·수주업체 관계",
+        "core_button": "핵심 보기",
+        "all_button": "전체 보기",
+        "hint": "전체 분석 관계를 표시합니다 · 핵심 보기로 축약하거나 노드 클릭으로 이웃을 강조할 수 있습니다",
+    },
+}
 
 QUESTION_TYPE_LABELS = {
     "agency_relationship": "기관 중심 사업관계",
@@ -372,6 +407,35 @@ def filter_relationship_graph(
     return filtered_nodes, filtered_edges
 
 
+def graph_mode_relationships(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    graph_mode: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep only the node types that explain the selected exploration mode."""
+    allowed_labels_by_mode = {
+        "common_supplier": {"Agency", "BidNotice", "Contract", "Supplier"},
+        "supplier_timeline": {"Supplier", "BidNotice", "Contract", "Agency", "ITDomain", "Year"},
+        "business_domain_pattern": {"Supplier", "BidNotice", "Contract", "ITDomain"},
+    }
+    allowed_labels = allowed_labels_by_mode.get(graph_mode)
+    if not allowed_labels:
+        return nodes, edges
+    allowed_ids = {
+        str(node.get("id"))
+        for node in nodes
+        if str(node.get("label") or "") in allowed_labels
+    }
+    filtered_nodes = [node for node in nodes if str(node.get("id")) in allowed_ids]
+    filtered_edges = [
+        edge
+        for edge in edges
+        if str(edge.get("source")) in allowed_ids
+        and str(edge.get("target")) in allowed_ids
+    ]
+    return filtered_nodes, filtered_edges
+
+
 def relationship_graph_html(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
@@ -379,13 +443,18 @@ def relationship_graph_html(
     priority_node_ids: set[str] | None = None,
     max_bid_nodes: int = 18,
     canvas_height: int = 720,
+    graph_mode: str = "procurement_path",
 ) -> str:
+    graph_mode = graph_mode if graph_mode in GRAPH_VIEW_MODES else "procurement_path"
+    nodes, edges = graph_mode_relationships(nodes, edges, graph_mode)
+    mode_config = GRAPH_VIEW_MODES[graph_mode]
     compact = canvas_height <= 400
-    default_view = "showCore" if compact else "showAll"
+    tailored_mode = graph_mode != "procurement_path"
+    default_view = "showCore" if compact or tailored_mode else "showAll"
     graph_hint = (
         "미리보기는 핵심 공고·업체만 표시합니다 · 상세 화면에서 전체 관계를 확인할 수 있습니다"
         if compact
-        else "전체 분석 관계를 표시합니다 · 핵심 보기로 축약하거나 노드 클릭으로 이웃을 강조할 수 있습니다"
+        else mode_config["hint"]
     )
     initial_bid_limit = min(max_bid_nodes, 6 if compact else 10)
     initial, initial_edges = _visible_graph(
@@ -411,8 +480,22 @@ def relationship_graph_html(
         max_edges=300 if compact else 700,
         priority_node_ids=priority_node_ids,
         max_bid_nodes=expansion_bid_limit,
-        layer_caps={"Agency": 20, "Contract": 80, "Supplier": 80, "BusinessType": 3, "ITDomain": 12, "Technology": 12, "Region": 8},
+        layer_caps={"Agency": 20, "Contract": 80, "Supplier": 80, "BusinessType": 3, "ITDomain": 12, "Year": 8, "Technology": 12, "Region": 8},
     )
+
+    summary_edges = [
+        edge
+        for edge in expansion_edges
+        if bool((edge.get("properties") or {}).get("summary"))
+    ]
+    if tailored_mode and summary_edges:
+        summary_ids = {
+            str(edge.get(endpoint))
+            for edge in summary_edges
+            for endpoint in ("source", "target")
+        }
+        initial = [node for node in expansion if str(node.get("id")) in summary_ids]
+        initial_edges = summary_edges
 
     node_by_id = {str(node.get("id")): node for node in expansion}
     degree: Counter[str] = Counter()
@@ -430,17 +513,81 @@ def relationship_graph_html(
             primary = max(priority_agencies or agencies, key=lambda node: degree[str(node.get("id"))])
             primary_agency_ids = {str(primary.get("id"))}
 
-    column_by_label = {
+    default_column_by_label = {
         "Agency": (0, "기관"),
         "BidNotice": (1, "공고·계약"),
         "Contract": (1, "공고·계약"),
         "Supplier": (2, "업체"),
         "BusinessType": (3, "업무구분"),
         "ITDomain": (4, "IT 분야"),
-        "Technology": (5, "기술·분류"),
-        "Category": (5, "기술·분류"),
-        "Region": (5, "기술·분류"),
+        "Year": (5, "연도"),
+        "Technology": (6, "기술·분류"),
+        "Category": (6, "기술·분류"),
+        "Region": (6, "기술·분류"),
     }
+    agency_order = sorted(
+        (node for node in expansion if str(node.get("label")) == "Agency"),
+        key=lambda node: str(node.get("name") or node.get("id")),
+    )
+    agency_columns = {
+        str(node.get("id")): (0 if index % 2 == 0 else 4)
+        for index, node in enumerate(agency_order)
+    }
+    work_agencies: dict[str, set[str]] = defaultdict(set)
+    work_domains: dict[str, set[str]] = defaultdict(set)
+    for edge in expansion_edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        source_label = str(node_by_id.get(source, {}).get("label") or "")
+        target_label = str(node_by_id.get(target, {}).get("label") or "")
+        if source_label == "Agency" and target_label in {"BidNotice", "Contract"}:
+            work_agencies[target].add(source)
+        if source_label in {"BidNotice", "Contract"} and target_label == "ITDomain":
+            work_domains[source].add(target)
+    domain_order = sorted(
+        node_id for node_id, node in node_by_id.items() if str(node.get("label")) == "ITDomain"
+    )
+    domain_columns = {
+        node_id: (0 if index % 2 == 0 else 4)
+        for index, node_id in enumerate(domain_order)
+    }
+
+    def graph_column(node_id: str, label: str) -> tuple[int, str]:
+        if graph_mode == "common_supplier":
+            if label == "Agency":
+                column = agency_columns.get(node_id, 0)
+                return column, "기관 A" if column == 0 else "기관 B"
+            if label in {"BidNotice", "Contract"}:
+                owner_columns = {
+                    agency_columns.get(owner, 0) for owner in work_agencies.get(node_id, set())
+                }
+                column = 3 if 4 in owner_columns and 0 not in owner_columns else 1
+                return column, "수주사업"
+            if label == "Supplier":
+                return 2, "공통 수주업체"
+        elif graph_mode == "supplier_timeline":
+            mapping = {
+                "Supplier": (0, "업체"),
+                "BidNotice": (1, "수주사업"),
+                "Contract": (1, "수주사업"),
+                "Agency": (2, "기관 / IT 분야"),
+                "ITDomain": (2, "기관 / IT 분야"),
+                "Year": (3, "연도"),
+            }
+            if label in mapping:
+                return mapping[label]
+        elif graph_mode == "business_domain_pattern":
+            if label == "ITDomain":
+                column = domain_columns.get(node_id, 0)
+                return column, "IT 분야"
+            if label in {"BidNotice", "Contract"}:
+                columns = {
+                    domain_columns.get(domain, 0) for domain in work_domains.get(node_id, set())
+                }
+                column = 3 if 4 in columns and 0 not in columns else 1
+                return column, "수주사업"
+            if label == "Supplier":
+                return 2, "업체"
+        return default_column_by_label.get(label, (6, "기술·분류"))
     initial_ids = {str(node.get("id")) for node in initial}
     initial_edge_keys = {
         (str(edge.get("source")), str(edge.get("target")), str(edge.get("relationship") or ""))
@@ -454,7 +601,7 @@ def relationship_graph_html(
         name = str(node.get("name") or node_id)
         max_chars = 12 if compact else 16
         short_name = name if len(name) <= max_chars else f"{name[:max_chars - 1]}…"
-        column, column_name = column_by_label.get(label, (5, "기술·분류"))
+        column, column_name = graph_column(node_id, label)
         classes = []
         if node_id in primary_agency_ids:
             classes.append("primary")
@@ -512,6 +659,7 @@ def relationship_graph_html(
                     "relationship": relationship_name,
                     "relationship_code": relationship_code,
                     "strength": strength,
+                    "summary": bool(edge_properties.get("summary")),
                 },
                 "classes": "" if edge_key in initial_edge_keys else "hidden",
             }
@@ -524,6 +672,7 @@ def relationship_graph_html(
     )
     elements_json = json.dumps(elements, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     property_labels_json = json.dumps(PROPERTY_LABELS, ensure_ascii=False)
+    graph_mode_json = json.dumps(graph_mode, ensure_ascii=False)
     edge_width = (
         f"mapData(strength, 1, {max(edge_strengths):g}, 1.25, 4.2)"
         if edge_strengths and max(edge_strengths) > 1
@@ -536,8 +685,8 @@ def relationship_graph_html(
     return f"""
 <div class="graph-shell">
   <div class="graph-toolbar">
-    <div class="legend">{legend}</div>
-    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView">핵심 보기</button><button id="allView">전체 보기</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
+    <div><b class="graph-mode-title">{html.escape(mode_config['title'])}</b><div class="legend">{legend}</div></div>
+    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView" aria-pressed="true">{html.escape(mode_config['core_button'])}</button><button id="allView" aria-pressed="false">{html.escape(mode_config['all_button'])}</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
   </div>
   <div class="hint">{graph_hint}</div>
   <div class="graph-stage">
@@ -562,16 +711,18 @@ def relationship_graph_html(
 <style>
   .graph-shell{{background:#fff;border:1px solid #ddd8c8;border-radius:10px;font-family:Arial,'Malgun Gothic',sans-serif;overflow:hidden}}
   .graph-toolbar{{display:flex;justify-content:space-between;align-items:center;padding:9px 14px;border-bottom:1px solid #ece8dc;gap:12px}}
+  .graph-mode-title{{display:block;font-size:13px;color:#253d35;margin-bottom:6px}}
   .legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#46534d}} .legend span{{display:flex;align-items:center;gap:5px}} .legend i{{width:10px;height:10px;border-radius:3px}}
   .buttons{{white-space:nowrap;display:flex;align-items:center;gap:4px}} .buttons button,.buttons select{{border:1px solid #c9d2cd;background:#fff;border-radius:8px;padding:4px 9px;cursor:pointer;font-weight:700;color:#34443c;font-size:11px}}
   .buttons button:hover{{background:#eef6f3;border-color:#78a99a}}
+  .buttons button[aria-pressed="true"]{{background:#176d5d;color:#fff;border-color:#176d5d}}
   .hint{{padding:6px 14px;background:#f6f7f3;color:#6b756f;font-size:12px}}
   .graph-stage{{position:relative;height:{canvas_height}px;background:radial-gradient(circle at 50% 45%,#fff 0,#fff 58%,#f7faf9 100%);overflow:hidden}}
-  #cy{{position:absolute;left:0;right:{0 if compact else 252}px;top:34px;bottom:34px;cursor:grab}}
-  .column-headings{{position:absolute;left:0;right:{0 if compact else 252}px;top:8px;height:25px;z-index:3;pointer-events:none}}
+  #cy{{position:absolute;left:0;right:0;top:34px;bottom:34px;cursor:grab}}
+  .column-headings{{position:absolute;left:0;right:0;top:8px;height:25px;z-index:3;pointer-events:none}}
   .column-headings span{{position:absolute;transform:translateX(-50%);font-size:12px;font-weight:800;color:#52625b;white-space:nowrap}}
   .node-info{{position:absolute;left:12px;right:12px;bottom:8px;z-index:4;padding:5px 9px;border-radius:8px;background:rgba(247,249,247,.94);color:#637169;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #e5ebe7}}
-  .detail-panel{{display:{'none' if compact else 'block'};position:absolute;right:10px;top:10px;bottom:42px;width:226px;z-index:6;background:rgba(255,255,255,.97);border:1px solid #dce3ef;border-radius:12px;box-shadow:0 7px 24px rgba(40,55,80,.1);padding:12px;overflow:auto;color:#273348}}
+  .detail-panel{{display:none;position:absolute;right:10px;top:10px;bottom:42px;width:226px;z-index:6;background:rgba(255,255,255,.97);border:1px solid #dce3ef;border-radius:12px;box-shadow:0 7px 24px rgba(40,55,80,.1);padding:12px;overflow:auto;color:#273348}}
   .detail-head{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e8ebf2;padding-bottom:9px;margin-bottom:12px}} .detail-head button{{border:0;background:transparent;font-size:20px;color:#6c768a;cursor:pointer}}
   .detail-empty{{font-size:12px;line-height:1.65;color:#778196;padding:10px 2px}} .detail-type{{display:inline-block;border-radius:12px;padding:4px 8px;background:#f0edff;color:#6550a8;font-size:11px;font-weight:800}}
   .detail-panel h3{{font-size:15px;line-height:1.4;margin:9px 0}} .detail-panel h4{{font-size:12px;margin:15px 0 6px;color:#4b5870}} .detail-count{{font-size:12px;color:#6d778a}}
@@ -584,6 +735,8 @@ def relationship_graph_html(
 (() => {{
   if(typeof cytoscape==='undefined'){{document.getElementById('loadError').hidden=false;return;}}
   const elements={elements_json};
+  const graphMode={graph_mode_json};
+  const compactMode={str(compact).lower()};
   const headingHost=document.getElementById('columnHeadings');
   const cy=cytoscape({{
     container:document.getElementById('cy'),elements,
@@ -593,7 +746,7 @@ def relationship_graph_html(
       {{selector:'node',style:{{'background-color':'data(color)','label':'data(display_name)','width':{50 if compact else 62},'height':{50 if compact else 62},'shape':'ellipse','font-size':{9 if compact else 10},'font-weight':700,'color':'#273348','text-wrap':'wrap','text-max-width':{58 if compact else 78},'text-valign':'center','text-halign':'center','border-width':3,'border-color':'#fff','text-outline-width':2,'text-outline-color':'#fff','overlay-opacity':0}}}},
       {{selector:'node[label = "BidNotice"], node[label = "Contract"]',style:{{'shape':'round-rectangle','width':{100 if compact else 150},'height':{36 if compact else 44},'text-max-width':{92 if compact else 138},'background-color':'#f2efff','border-color':'#cfc5f5','border-width':1.5,'color':'#493d85'}}}},
       {{selector:'node[label = "Supplier"]',style:{{'shape':'round-rectangle','width':{76 if compact else 104},'height':{40 if compact else 48},'text-max-width':{68 if compact else 94},'background-color':'#7960c4','color':'#fff','text-outline-width':0,'border-color':'#fff'}}}},
-      {{selector:'node[label = "BusinessType"], node[label = "ITDomain"], node[label = "Technology"], node[label = "Category"]',style:{{'shape':'round-rectangle','width':{70 if compact else 98},'height':{30 if compact else 36},'text-max-width':{64 if compact else 90},'border-width':1.5}}}},
+      {{selector:'node[label = "BusinessType"], node[label = "ITDomain"], node[label = "Year"], node[label = "Technology"], node[label = "Category"]',style:{{'shape':'round-rectangle','width':{70 if compact else 98},'height':{30 if compact else 36},'text-max-width':{64 if compact else 90},'border-width':1.5}}}},
       {{selector:'node.primary',style:{{'width':{76 if compact else 106},'height':{76 if compact else 106},'background-color':'#159b96','border-color':'#d7f5f2','border-width':7,'font-size':{10 if compact else 12},'color':'#fff','text-outline-width':0}}}},
       {{selector:'edge',style:{{'width':'{edge_width}','line-color':'#9aaeea','target-arrow-color':'#9aaeea','target-arrow-shape':'triangle','curve-style':'bezier','opacity':.48,'arrow-scale':.7,'overlay-opacity':0}}}},
       {{selector:'.hidden',style:{{'display':'none'}}}},
@@ -607,6 +760,7 @@ def relationship_graph_html(
   const initialEdgeIds=new Set({json.dumps([f"edge-{index}" for index, edge in enumerate(expansion_edges) if (str(edge.get('source')), str(edge.get('target')), str(edge.get('relationship') or '')) in initial_edge_keys], ensure_ascii=False)});
   const propertyLabels={property_labels_json};
   const info=document.getElementById('nodeInfo');
+  const detailPanel=document.getElementById('detailPanel');
   const detailEmpty=document.getElementById('detailEmpty'),detailContent=document.getElementById('detailContent');
   const shown=()=>cy.elements().filter(ele=>!ele.hasClass('hidden')&&!ele.hasClass('filtered'));
   const arrangeVisible=()=>{{
@@ -629,9 +783,19 @@ def relationship_graph_html(
   const procurementPathNeighborhood=node=>{{
     const label=node.data('label');
     let allowedLabels=null,terminalLabels=new Set(),maxDepth=1;
-    if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency']);terminalLabels=new Set(['Agency']);maxDepth=3;}}
-    else if(label==='Agency'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
-    else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['Agency','BidNotice','Contract','Supplier']);terminalLabels=new Set(['Agency','Supplier']);maxDepth=3;}}
+    if(graphMode==='business_domain_pattern'){{
+      if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','ITDomain']);terminalLabels=new Set(['ITDomain']);maxDepth=3;}}
+      else if(label==='ITDomain'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
+      else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['ITDomain','BidNotice','Contract','Supplier']);terminalLabels=new Set(['ITDomain','Supplier']);maxDepth=3;}}
+    }} else if(graphMode==='supplier_timeline'){{
+      if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency','ITDomain','Year']);terminalLabels=new Set(['Agency','ITDomain','Year']);maxDepth=3;}}
+      else if(label==='Agency'||label==='ITDomain'||label==='Year'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
+      else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['Agency','ITDomain','Year','BidNotice','Contract','Supplier']);terminalLabels=new Set(['Agency','ITDomain','Year','Supplier']);maxDepth=3;}}
+    }} else {{
+      if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency']);terminalLabels=new Set(['Agency']);maxDepth=3;}}
+      else if(label==='Agency'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
+      else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['Agency','BidNotice','Contract','Supplier']);terminalLabels=new Set(['Agency','Supplier']);maxDepth=3;}}
+    }}
     if(!allowedLabels)return node.closedNeighborhood();
     let focusNodes=cy.collection().union(node),frontier=cy.collection().union(node);
     for(let depth=0;depth<maxDepth;depth++){{
@@ -652,6 +816,7 @@ def relationship_graph_html(
     const relationText=[...new Set(relations)].slice(0,4).join(' · ');
     info.textContent=`${{node.data('type_name')}} · ${{node.data('name')}} · 수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드${{relationText?' · '+relationText:''}}`;
     detailEmpty.hidden=true;detailContent.hidden=false;
+    if(!compactMode)detailPanel.style.display='block';
     document.getElementById('detailType').textContent=node.data('type_name');
     document.getElementById('detailName').textContent=node.data('name');
     document.getElementById('detailCount').textContent=`수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드`;
@@ -664,8 +829,9 @@ def relationship_graph_html(
     const propertyHost=document.getElementById('detailProperties');propertyHost.innerHTML='';const properties=node.data('properties')||{{}};Object.entries(properties).filter(([key,value])=>propertyLabels[key]&&value!==null&&value!==''&&typeof value!=='object').slice(0,6).forEach(([key,value])=>{{const tag=document.createElement('span');const readable=value===true?'예':value===false?'아니오':String(value).slice(0,28);tag.textContent=`${{propertyLabels[key]}} · ${{readable}}`;propertyHost.appendChild(tag);}});
   }});
   cy.on('tap',event=>{{if(event.target===cy)clearFocus();}});
-  const showCore=()=>{{clearFocus();cy.elements().addClass('hidden');cy.nodes().filter(node=>initialIds.has(node.id())).removeClass('hidden');cy.edges().filter(edge=>initialEdgeIds.has(edge.id())).removeClass('hidden');document.getElementById('relationshipFilter').value='';cy.elements().removeClass('filtered');fitShown();}};
-  const showAll=()=>{{clearFocus();cy.elements().removeClass('hidden filtered');document.getElementById('relationshipFilter').value='';fitShown();}};
+  const setViewButtons=core=>{{document.getElementById('coreView').setAttribute('aria-pressed',String(core));document.getElementById('allView').setAttribute('aria-pressed',String(!core));}};
+  const showCore=()=>{{clearFocus();setViewButtons(true);cy.elements().addClass('hidden');cy.nodes().filter(node=>initialIds.has(node.id())).removeClass('hidden');cy.edges().filter(edge=>initialEdgeIds.has(edge.id())).removeClass('hidden');document.getElementById('relationshipFilter').value='';cy.elements().removeClass('filtered');fitShown();}};
+  const showAll=()=>{{clearFocus();setViewButtons(false);cy.elements().removeClass('hidden filtered');if(graphMode!=='procurement_path')cy.edges().filter(edge=>edge.data('summary')===true).addClass('hidden');document.getElementById('relationshipFilter').value='';fitShown();}};
   document.getElementById('relationshipFilter').onchange=event=>{{
     const relation=event.target.value;cy.elements().removeClass('filtered');
     if(relation){{cy.edges().filter(edge=>edge.data('relationship')!==relation).addClass('filtered');cy.nodes().forEach(node=>{{if(node.connectedEdges().filter(edge=>!edge.hasClass('hidden')&&!edge.hasClass('filtered')).length===0)node.addClass('filtered');}});}}
@@ -673,7 +839,7 @@ def relationship_graph_html(
   }};
   document.getElementById('coreView').onclick=showCore;
   document.getElementById('allView').onclick=showAll;
-  document.getElementById('closeDetail').onclick=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;clearFocus();}};
+  document.getElementById('closeDetail').onclick=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;detailPanel.style.display='none';clearFocus();}};
   document.getElementById('zoomIn').onclick=()=>cy.zoom({{level:Math.min(2.8,cy.zoom()*1.2),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('zoomOut').onclick=()=>cy.zoom({{level:Math.max(.3,cy.zoom()*.82),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('reset').onclick={default_view};
