@@ -18,6 +18,7 @@ METRIC_LABELS = {
     "agency_name": "기관명",
     "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
+    "common_supplier_count": "공통 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "supplier_count": "참여업체 수",
     "participant_supplier_count": "참여업체 수",
@@ -39,6 +40,7 @@ INTERNAL_TERM_LABELS = {
     "agency_name": "기관명",
     "it_bid_count": "분석 공고 수",
     "repeat_award_suppliers": "반복 수주업체 수",
+    "common_supplier_count": "공통 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "winner_count": "수주업체 수",
     "supplier_count": "참여업체 수",
@@ -266,7 +268,11 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     display_top_k = _question_top_k(row.question)
     if display_top_k is not None:
         agency_results = metrics.get("agency_results") or []
-        if len(agency_results) > 1:
+        if (
+            len(agency_results) > 1
+            and metrics.get("target_agency_ranking_mode")
+            != "common_suppliers_across_all_agencies"
+        ):
             rankings = [
                 item
                 for agency_result in agency_results
@@ -284,7 +290,11 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             section = dict(section or {})
             section_metrics = dict(section.get("metrics") or {})
             section_agency_results = section_metrics.get("agency_results") or []
-            if len(section_agency_results) > 1:
+            if (
+                len(section_agency_results) > 1
+                and section_metrics.get("target_agency_ranking_mode")
+                != "common_suppliers_across_all_agencies"
+            ):
                 section_rankings = [
                     item
                     for agency_result in section_agency_results
@@ -323,6 +333,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             [METRIC_LABELS.get(key, "분석 지표"), value]
             for key, value in metrics.items()
             if isinstance(value, (str, int, float, bool))
+            and key not in {"target_agency_ranking_mode", "target_agency_ranking_scope"}
             and not (key == "it_bid_count" and "bid_count" in metrics)
             and not (len(agency_results) > 1 and key in combined_metric_keys)
         ],
@@ -354,6 +365,26 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
         return " · ".join(str(title) for title in list(dict.fromkeys(titles))[:10]) or "-"
 
     def ranking_html(items: list[dict[str, Any]]) -> str:
+        has_common_agencies = any(
+            (item.get("metrics") or {}).get("agency_awards") for item in items
+        )
+        if has_common_agencies:
+            return table(
+                ["순위", "업체", "기관별 수주 건수", "합계 수주 건수", "수주 사업"],
+                [
+                    [
+                        item.get("rank"),
+                        item.get("name"),
+                        " · ".join(
+                            f"{agency.get('agency_name')}: {agency.get('award_count', 0)}건"
+                            for agency in ((item.get("metrics") or {}).get("agency_awards") or [])
+                        ),
+                        (item.get("metrics") or {}).get("award_count", 0),
+                        project_titles(item),
+                    ]
+                    for item in items
+                ],
+            )
         has_agency = any((item.get("metrics") or {}).get("agency_name") for item in items)
         headers = ["기관", "순위", "대상", "계약·수주 건수", "참여 건수", "관련 사업"]
         if not has_agency:
@@ -379,7 +410,23 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             ranking_rows,
         )
 
-    ranking_table = ranking_html(rankings)
+    if (
+        metrics.get("target_agency_ranking_mode")
+        == "common_suppliers_across_all_agencies"
+        and not rankings
+    ):
+        agency_names = [
+            str(item.get("agency_name"))
+            for item in agency_results
+            if item.get("agency_name")
+        ]
+        ranking_table = (
+            f"<p>{escape('과 '.join(agency_names))} 모두에서 수주한 업체가 없습니다.</p>"
+            if agency_names
+            else "<p>모든 대상 기관에서 수주한 공통 업체가 없습니다.</p>"
+        )
+    else:
+        ranking_table = ranking_html(rankings)
 
     def other_agency_html(items: list[dict[str, Any]]) -> str:
         return table(

@@ -413,9 +413,12 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertEqual(names, ["국민건강보험공단", "건강보험심사평가원"])
 
-    def test_multi_agency_analysis_ranks_top_five_per_agency(self) -> None:
+    def test_multi_agency_analysis_ranks_only_suppliers_common_to_all_agencies(self) -> None:
         class FakeGraph:
             agency_parameters: list[dict] = []
+
+            def __init__(self, *, has_common_suppliers: bool = True):
+                self.has_common_suppliers = has_common_suppliers
 
             def run(self, query, parameters=None):
                 if "RETURN entity.name AS matched_name, match_score" in query:
@@ -434,7 +437,11 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 ):
                     for supplier_index in range(1, 7):
                         for contract_index in range(1, 3):
-                            supplier_key = f"S-{agency_index}-{supplier_index}"
+                            supplier_key = (
+                                f"S-COMMON-{supplier_index}"
+                                if self.has_common_suppliers
+                                else f"S-{agency_index}-{supplier_index}"
+                            )
                             rows.append(
                                 {
                                     "agency_key": ["B550928", "B551182"][agency_index],
@@ -450,12 +457,12 @@ class ProcurementAnalysisTests(unittest.TestCase):
                                     "notice_date": "2025-01-01",
                                     "categories": [],
                                     "suppliers": [
-                                        {"key": supplier_key, "name": f"{agency_name} 업체{supplier_index}"}
+                                        {"key": supplier_key, "name": f"공통 업체{supplier_index}"}
                                     ],
                                     "awards": [
                                         {
                                             "key": supplier_key,
-                                            "name": f"{agency_name} 업체{supplier_index}",
+                                            "name": f"공통 업체{supplier_index}",
                                             "contract_key": f"C-{agency_index}-{supplier_index}-{contract_index}",
                                         }
                                     ],
@@ -479,21 +486,17 @@ class ProcurementAnalysisTests(unittest.TestCase):
         )
 
         self.assertEqual(response.question_type, ProcurementQuestionType.AGENCY_RELATIONSHIP)
-        self.assertEqual(len(response.rankings), 10)
-        self.assertTrue(all(item.metrics["award_count"] == 2 for item in response.rankings))
+        self.assertEqual(len(response.rankings), 5)
+        self.assertTrue(all(item.metrics["award_count"] == 4 for item in response.rankings))
+        self.assertTrue(all(len(item.metrics["agency_awards"]) == 2 for item in response.rankings))
+        self.assertEqual(response.metrics["common_supplier_count"], 6)
+        self.assertEqual(
+            response.metrics["target_agency_ranking_mode"],
+            "common_suppliers_across_all_agencies",
+        )
         self.assertEqual(len(response.metrics["agency_results"]), 2)
         for agency_result in response.metrics["agency_results"]:
-            self.assertEqual(len(agency_result["rankings"]), 5)
-            self.assertEqual(
-                [item["rank"] for item in agency_result["rankings"]],
-                [1, 2, 3, 4, 5],
-            )
-            self.assertTrue(
-                all(
-                    item["metrics"]["agency_name"] == agency_result["agency_name"]
-                    for item in agency_result["rankings"]
-                )
-            )
+            self.assertEqual(agency_result["rankings"], [])
             self.assertEqual(agency_result["contract_count"], 12)
         self.assertNotIn("굿모닝아이텍(주)", [item.name for item in response.rankings])
         self.assertEqual(
@@ -509,6 +512,30 @@ class ProcurementAnalysisTests(unittest.TestCase):
                 item["agency_names"] == ["국민건강보험공단", "건강보험심사평가원"]
                 for item in graph.agency_parameters
             )
+        )
+
+        empty_graph = FakeGraph(has_common_suppliers=False)
+        empty_service = ProcurementQuestionAnalysisService(empty_graph)
+        empty_service.search_service.search = lambda *args, **kwargs: ([], {"warnings": []})
+        empty_response = empty_service.analyze(
+            ProcurementAnalysisRequest(
+                question=(
+                    "국민건강보험공단, 건강보험심사평가원 두 기관 모두에서 수주한 업체 중 "
+                    "수주 건수 상위 5개 업체를 선정해줘."
+                ),
+                it_only=True,
+                generate_summary=False,
+                use_gds=False,
+            )
+        )
+        self.assertEqual(empty_response.rankings, [])
+        self.assertEqual(empty_response.metrics["common_supplier_count"], 0)
+        self.assertIn("모두에서 수주한 업체가 없습니다", empty_response.answer)
+        self.assertFalse(
+            any(node.label == "Supplier" for node in empty_response.graph_nodes)
+        )
+        self.assertFalse(
+            any(node.label == "BidNotice" for node in empty_response.graph_nodes)
         )
 
     def test_supplier_expansion_requires_an_explicit_supplier(self) -> None:

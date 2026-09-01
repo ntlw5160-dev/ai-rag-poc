@@ -759,31 +759,152 @@ class ProcurementQuestionAnalysisService:
                 }
                 for rank, (key, name, score, metrics) in enumerate(ranked, start=1)
             ]
-            flattened_rankings.extend(agency_rankings)
-            for key, _, _, _ in ranked:
-                if str(key) not in ranked_supplier_keys:
-                    ranked_supplier_keys.append(str(key))
-
-            graph_supplier_keys = sorted(
-                supplier_counts,
-                key=lambda item: (-supplier_counts[item], item[1], item[0]),
-            )
-            if graph_top_k is not None:
-                graph_supplier_keys = graph_supplier_keys[:graph_top_k]
-            for key in graph_supplier_keys:
-                supplier_node = builder.node("Supplier", key[0], key[1])
-                for bid_node in sorted(supplier_bid_nodes[(agency_identity, key)]):
-                    builder.edge(bid_node, supplier_node, "AWARDED_TO")
-
             agency_results.append(
                 {
                     **info,
                     "repeat_award_suppliers": sum(
                         1 for count in supplier_counts.values() if count > 1
                     ),
-                    "rankings": agency_rankings,
+                    # 복수 기관 분석에서는 기관별 순위를 대체 결과로 노출하지 않는다.
+                    "rankings": agency_rankings if len(agency_info) == 1 else [],
                 }
             )
+
+        common_supplier_count = 0
+        ranking_mode = "single_agency_repeat_awards"
+        if len(agency_info) > 1:
+            ranking_mode = "common_suppliers_across_all_agencies"
+            supplier_keys_by_agency = [
+                {str(key) for key, _ in supplier_counts_by_agency[agency_identity]}
+                for agency_identity in agency_info
+            ]
+            common_supplier_keys = (
+                set.intersection(*supplier_keys_by_agency)
+                if supplier_keys_by_agency
+                else set()
+            )
+            common_supplier_count = len(common_supplier_keys)
+            common_ranked: list[tuple[str, str, int, dict[str, Any]]] = []
+            for supplier_key in common_supplier_keys:
+                agency_awards: list[dict[str, Any]] = []
+                all_project_titles: set[str] = set()
+                supplier_name = supplier_key
+                total_award_count = 0
+                for agency_identity, info in agency_info.items():
+                    matching_key = next(
+                        (
+                            key
+                            for key in supplier_counts_by_agency[agency_identity]
+                            if str(key[0]) == supplier_key
+                        ),
+                        None,
+                    )
+                    if matching_key is None:
+                        continue
+                    supplier_name = matching_key[1] or supplier_name
+                    award_count = supplier_counts_by_agency[agency_identity][matching_key]
+                    project_titles = sorted(
+                        supplier_projects[(agency_identity, matching_key)]
+                    )
+                    total_award_count += award_count
+                    all_project_titles.update(project_titles)
+                    agency_awards.append(
+                        {
+                            "agency_key": info["agency_key"],
+                            "agency_name": info["agency_name"],
+                            "award_count": award_count,
+                            "project_titles": project_titles,
+                        }
+                    )
+                common_ranked.append(
+                    (
+                        supplier_key,
+                        supplier_name,
+                        total_award_count,
+                        {
+                            "award_count": total_award_count,
+                            "agency_count": len(agency_awards),
+                            "agency_awards": agency_awards,
+                            "project_titles": sorted(all_project_titles),
+                        },
+                    )
+                )
+            common_ranked.sort(key=lambda item: (-item[2], item[1], item[0]))
+            ranked_for_response = common_ranked[: request.top_k]
+            flattened_rankings = [
+                {
+                    "rank": rank,
+                    "key": key,
+                    "name": name,
+                    "score": round(float(score), 6),
+                    "metrics": metrics,
+                }
+                for rank, (key, name, score, metrics) in enumerate(
+                    ranked_for_response, start=1
+                )
+            ]
+            ranked_supplier_keys = [str(key) for key, _, _, _ in ranked_for_response]
+
+            graph_common_keys = common_ranked
+            if graph_top_k is not None:
+                graph_common_keys = graph_common_keys[:graph_top_k]
+            common_bid_node_ids: set[str] = set()
+            for supplier_key, supplier_name, _, _ in graph_common_keys:
+                supplier_node = builder.node("Supplier", supplier_key, supplier_name)
+                for agency_identity in agency_info:
+                    matching_key = next(
+                        (
+                            key
+                            for key in supplier_counts_by_agency[agency_identity]
+                            if str(key[0]) == supplier_key
+                        ),
+                        None,
+                    )
+                    if matching_key is None:
+                        continue
+                    for bid_node in sorted(
+                        supplier_bid_nodes[(agency_identity, matching_key)]
+                    ):
+                        common_bid_node_ids.add(bid_node)
+                        builder.edge(bid_node, supplier_node, "AWARDED_TO")
+
+            # 복수 기관 공통업체 질문의 그래프에는 공통업체가 수주한 사업만 남긴다.
+            # 교집합이 없으면 기관 노드만 남아 기관별 업체가 대체 결과처럼 보이지 않는다.
+            builder.edges = {
+                edge_key: edge
+                for edge_key, edge in builder.edges.items()
+                if edge.get("source") in common_bid_node_ids
+                or edge.get("target") in common_bid_node_ids
+            }
+            connected_node_ids = {
+                str(edge.get(endpoint))
+                for edge in builder.edges.values()
+                for endpoint in ("source", "target")
+                if edge.get(endpoint)
+            }
+            builder.nodes = {
+                node_id: node
+                for node_id, node in builder.nodes.items()
+                if node.get("label") == "Agency" or node_id in connected_node_ids
+            }
+        else:
+            for agency_identity in agency_info:
+                supplier_counts = supplier_counts_by_agency[agency_identity]
+                agency_rankings = agency_results[0]["rankings"] if agency_results else []
+                flattened_rankings.extend(agency_rankings)
+                ranked_supplier_keys.extend(
+                    str(item["key"]) for item in agency_rankings if item.get("key")
+                )
+                graph_supplier_keys = sorted(
+                    supplier_counts,
+                    key=lambda item: (-supplier_counts[item], item[1], item[0]),
+                )
+                if graph_top_k is not None:
+                    graph_supplier_keys = graph_supplier_keys[:graph_top_k]
+                for key in graph_supplier_keys:
+                    supplier_node = builder.node("Supplier", key[0], key[1])
+                    for bid_node in sorted(supplier_bid_nodes[(agency_identity, key)]):
+                        builder.edge(bid_node, supplier_node, "AWARDED_TO")
         builder.rankings = flattened_rankings
         builder.metrics.update(
             {
@@ -807,7 +928,13 @@ class ProcurementQuestionAnalysisService:
                     item["repeat_award_suppliers"] for item in agency_results
                 ),
                 "agency_results": agency_results,
-                "target_agency_ranking_scope": "기관별 해당 기간 반복 수주 건수",
+                "common_supplier_count": common_supplier_count,
+                "target_agency_ranking_mode": ranking_mode,
+                "target_agency_ranking_scope": (
+                    "모든 대상 기관에서 수주한 공통 업체의 기관별 수주 건수 합계"
+                    if len(agency_info) > 1
+                    else "해당 기관의 기간 내 반복 수주 건수"
+                ),
             }
         )
         if ranked_supplier_keys and requests_other_agency_scope(request.question):
@@ -1583,6 +1710,30 @@ class ProcurementQuestionAnalysisService:
         )
         if not builder.evidence:
             return f"{label} 조건에 해당하는 근거 데이터를 찾지 못했습니다. 질문의 기관·업체명과 현재 적재 범위를 확인하세요."
+        if (
+            question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP
+            and builder.metrics.get("target_agency_ranking_mode")
+            == "common_suppliers_across_all_agencies"
+        ):
+            agency_results = builder.metrics.get("agency_results") or []
+            agency_names = [
+                str(item.get("agency_name"))
+                for item in agency_results
+                if item.get("agency_name")
+            ]
+            if not builder.rankings:
+                return (
+                    f"{'과 '.join(agency_names)} 모두에서 수주한 업체가 없습니다."
+                    if agency_names
+                    else "모든 질문 대상 기관에서 수주한 공통 업체가 없습니다."
+                )
+            top = builder.rankings[0]
+            return (
+                f"{len(agency_names)}개 대상 기관 모두에서 수주한 공통 업체 "
+                f"{builder.metrics.get('common_supplier_count', 0)}개를 확인했습니다. "
+                f"대상 기관 수주 건수 합계 1위는 {top['name']} "
+                f"({(top.get('metrics') or {}).get('award_count', 0)}건)입니다."
+            )
         top = builder.rankings[0]["name"] if builder.rankings else "순위 산정 대상 없음"
         return (
             f"{label} 결과, 근거 {len(builder.evidence)}건과 관계 노드 "
@@ -1616,7 +1767,7 @@ class ProcurementQuestionAnalysisService:
             "primary_scope": {
                 "description": "질문 대상 기관·업체와 선택 기간의 직접 분석 결과",
                 "metrics": primary_metrics,
-                "rankings": [] if len(agency_results) > 1 else builder.rankings[:10],
+                "rankings": builder.rankings[:10],
                 "evidence": builder.evidence[:20],
             },
             "other_agency_scope": {
@@ -1630,8 +1781,10 @@ class ProcurementQuestionAnalysisService:
             "다음 공공조달 관계분석 근거만 사용하여 질문에 답하세요. "
             "확인되지 않은 사실은 추정하지 말고, 수치·업체·기관·기간과 판단 이유를 명시하세요. "
             "primary_scope의 rankings만 질문 대상 기관의 수주 순위로 사용하세요. "
-            "기관별 결과가 2개 이상이면 agency_results에서 기관마다 계약과 순위를 완전히 분리해 설명하고, "
-            "기관 간 계약 건수나 수주업체 건수를 합쳐 하나의 통합 순위를 만들지 마세요. "
+            "복수 기관의 target_agency_ranking_mode가 common_suppliers_across_all_agencies이면 "
+            "rankings는 모든 대상 기관에서 실제 수주한 공통 업체만의 순위입니다. "
+            "공통 업체가 0개이면 기관별 업체 순위를 대신 제시하지 말고 공통 수주업체가 없다고만 답하세요. "
+            "공통 업체 순위의 award_count는 agency_awards에 있는 기관별 수주 건수의 합계이며, 기관별 값도 함께 설명하세요. "
             "질문 대상 기관은 filters의 agency_name에 적힌 기관으로만 한정하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
             "다른 기관은 other_agency_scope의 실제 계약 행에 존재할 때만 거래기관으로 설명하세요. "
