@@ -863,6 +863,34 @@ def graph_mode_relationships(
     if graph_mode == "supplier_timeline":
         return _supplier_timeline_graph(nodes, edges)
     if graph_mode == "procurement_path":
+        has_external_path = any(
+            str((node.get("properties") or {}).get("visual_column_name") or "")
+            in {"외부 수주사업", "다른 수행기관", "다른 수요기관"}
+            for node in nodes
+        )
+        if has_external_path:
+            allowed_labels = {"Agency", "BidNotice", "Contract", "Supplier"}
+            allowed_ids = {
+                str(node.get("id"))
+                for node in nodes
+                if node.get("label") in allowed_labels
+                and not (
+                    node.get("label") == "Agency"
+                    and str((node.get("properties") or {}).get("visual_column")) == "4"
+                    and str((node.get("properties") or {}).get("institution_role") or "")
+                    == "계약기관"
+                )
+            }
+            return (
+                [node for node in nodes if str(node.get("id")) in allowed_ids],
+                [
+                    edge
+                    for edge in edges
+                    if str(edge.get("source")) in allowed_ids
+                    and str(edge.get("target")) in allowed_ids
+                    and not bool((edge.get("properties") or {}).get("summary"))
+                ],
+            )
         return nodes, [
             edge
             for edge in edges
@@ -1007,9 +1035,19 @@ def relationship_graph_html(
     def graph_column(node_id: str, label: str) -> tuple[int, str]:
         visual_properties = node_by_id.get(node_id, {}).get("properties") or {}
         if visual_properties.get("visual_column") is not None:
+            visual_column_name = str(
+                visual_properties.get("visual_column_name")
+                or NODE_LABELS.get(label, label)
+            )
+            if (
+                graph_mode == "procurement_path"
+                and label == "Agency"
+                and int(visual_properties["visual_column"]) == 4
+            ):
+                visual_column_name = "다른 수요기관"
             return (
                 int(visual_properties["visual_column"]),
-                str(visual_properties.get("visual_column_name") or NODE_LABELS.get(label, label)),
+                visual_column_name,
             )
         if graph_mode == "common_supplier":
             if label == "Agency":

@@ -230,6 +230,61 @@ class ProcurementUiTests(unittest.TestCase):
             all("Agency:PPS" not in (edge["source"], edge["target"]) for edge in filtered_edges)
         )
 
+    def test_external_supplier_path_keeps_only_demand_agencies_and_five_columns(self) -> None:
+        nodes = [
+            {"id": "Agency:TARGET", "label": "Agency", "name": "건강보험심사평가원"},
+            {"id": "BidNotice:B", "label": "BidNotice", "name": "대상기관 사업"},
+            {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+            {
+                "id": "Contract:C",
+                "label": "Contract",
+                "name": "외부 사업",
+                "properties": {"visual_column": 3, "visual_column_name": "외부 수주사업"},
+            },
+            {
+                "id": "Agency:DEMAND",
+                "label": "Agency",
+                "name": "실제 수요기관",
+                "properties": {
+                    "visual_column": 4,
+                    "visual_column_name": "다른 수행기관",
+                    "institution_role": "수요기관",
+                },
+            },
+            {
+                "id": "Agency:PPS",
+                "label": "Agency",
+                "name": "조달청",
+                "properties": {
+                    "visual_column": 4,
+                    "visual_column_name": "다른 수행기관",
+                    "institution_role": "계약기관",
+                },
+            },
+            {"id": "BusinessType:용역", "label": "BusinessType", "name": "용역"},
+            {"id": "ITDomain:SW", "label": "ITDomain", "name": "SW개발"},
+        ]
+        edges = [
+            {"source": "Agency:TARGET", "target": "BidNotice:B", "relationship": "ISSUED"},
+            {"source": "BidNotice:B", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "Contract:C", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "Agency:DEMAND", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Agency:PPS", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Contract:C", "target": "BusinessType:용역", "relationship": "IN_BUSINESS_TYPE"},
+            {"source": "Contract:C", "target": "ITDomain:SW", "relationship": "IN_IT_DOMAIN"},
+        ]
+
+        mode_nodes, mode_edges = graph_mode_relationships(nodes, edges, "procurement_path")
+
+        node_ids = {node["id"] for node in mode_nodes}
+        self.assertNotIn("Agency:PPS", node_ids)
+        self.assertNotIn("BusinessType:용역", node_ids)
+        self.assertNotIn("ITDomain:SW", node_ids)
+        self.assertIn("Agency:DEMAND", node_ids)
+        self.assertTrue(
+            all("Agency:PPS" not in (edge["source"], edge["target"]) for edge in mode_edges)
+        )
+
     def test_supplier_search_matches_partial_name_and_ignores_spaces(self) -> None:
         nodes = [
             {"id": "Supplier:1", "label": "Supplier", "name": "주식회사 인지테크"},

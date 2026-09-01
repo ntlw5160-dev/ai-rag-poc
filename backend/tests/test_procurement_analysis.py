@@ -1179,7 +1179,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
                             "supplier_name": "주식회사 인터루바인",
                             "agency_key": "OTHER-1",
                             "agency_name": "다른 공공기관",
-                            "institution_role": "계약기관",
+                            "institution_role": "수요기관",
                             "contract_count": 1,
                             "contract_titles": ["외부 IT 사업"],
                             "contracts": [
@@ -1243,6 +1243,8 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn("coalesce(related_bid.is_it, false)", other_query)
         self.assertIn("related_bid.business_type IN $business_types", other_query)
         self.assertIn("contracts", other_query)
+        self.assertIn("MATCH (other:Agency)-[:DEMANDED_CONTRACT]->(contract)", other_query)
+        self.assertNotIn("agency_role:SIGNED|DEMANDED_CONTRACT", other_query)
         self.assertIn("Agency:OTHER-1", builder.nodes)
         self.assertIn("Contract:EXT-C-1", builder.nodes)
         self.assertIn(
@@ -1326,10 +1328,9 @@ class ProcurementAnalysisTests(unittest.TestCase):
             source.count("left(toString(contract.contract_date), 10)"),
             4,
         )
-        self.assertIn("agency_role:SIGNED|DEMANDED_CONTRACT", source)
-        self.assertIn("END AS institution_role", source)
-        self.assertIn("collect(DISTINCT CASE type(agency_role)", source)
-        self.assertIn("THEN '계약·수요기관'", source)
+        self.assertIn("MATCH (other:Agency)-[:DEMANDED_CONTRACT]->(contract)", source)
+        self.assertIn("'수요기관' AS institution_role", source)
+        self.assertNotIn("agency_role:SIGNED|DEMANDED_CONTRACT", source)
         self.assertIn("count(DISTINCT contract) AS contract_count", source)
 
     def test_gds_supplier_ranking_projects_scores_and_drops_graph(self) -> None:

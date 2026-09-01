@@ -1181,7 +1181,7 @@ class ProcurementQuestionAnalysisService:
                 """
                 UNWIND $supplier_keys AS supplier_key
                 MATCH (contract:Contract)-[:AWARDED_TO]->(supplier:Supplier {supplier_key: supplier_key})
-                MATCH (other:Agency)-[agency_role:SIGNED|DEMANDED_CONTRACT]->(contract)
+                MATCH (other:Agency)-[:DEMANDED_CONTRACT]->(contract)
                 WHERE other.agency_code <> $agency_key
                   AND NOT (
                       coalesce(other.agency_code, '') IN $agency_keys
@@ -1217,11 +1217,6 @@ class ProcurementQuestionAnalysisService:
                      supplier.name AS supplier_name,
                      other.agency_code AS agency_key,
                      other.name AS agency_name,
-                     collect(DISTINCT CASE type(agency_role)
-                         WHEN 'SIGNED' THEN '계약기관'
-                         WHEN 'DEMANDED_CONTRACT' THEN '수요기관'
-                         ELSE type(agency_role)
-                     END) AS institution_roles,
                      count(DISTINCT contract) AS contract_count,
                      collect(DISTINCT contract.title)[0..5] AS contract_titles,
                      collect(DISTINCT {
@@ -1233,13 +1228,7 @@ class ProcurementQuestionAnalysisService:
                          it_categories: coalesce(contract.it_categories, [])
                      })[0..8] AS contracts
                 RETURN supplier_key, supplier_name, agency_key, agency_name,
-                       CASE
-                           WHEN '계약기관' IN institution_roles AND '수요기관' IN institution_roles
-                               THEN '계약·수요기관'
-                           WHEN '계약기관' IN institution_roles THEN '계약기관'
-                           WHEN '수요기관' IN institution_roles THEN '수요기관'
-                           ELSE coalesce(head(institution_roles), '미분류')
-                       END AS institution_role,
+                       '수요기관' AS institution_role,
                        contract_count, contract_titles, contracts
                 ORDER BY contract_count DESC
                 LIMIT 30
@@ -1261,7 +1250,7 @@ class ProcurementQuestionAnalysisService:
                     row.get("agency_name"),
                     institution_role=row.get("institution_role"),
                     visual_column=4,
-                    visual_column_name="다른 수행기관",
+                    visual_column_name="다른 수요기관",
                 )
                 supplier_key = row.get("supplier_key")
                 supplier_node = _node_id("Supplier", supplier_key) if supplier_key else None
