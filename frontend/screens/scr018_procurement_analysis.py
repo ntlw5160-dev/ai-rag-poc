@@ -145,8 +145,16 @@ if submitted:
             "generate_summary": True,
             "use_gds": True,
         }
+        request_headers = api._headers()
         with ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(api.run_procurement_analysis, payload)
+            future = executor.submit(
+                api._request,
+                "POST",
+                "/procurement-analysis/run",
+                json=payload,
+                headers=request_headers,
+                timeout=900,
+            )
             displayed_elapsed = -1
             while not future.done():
                 elapsed = int(time.perf_counter() - started_at)

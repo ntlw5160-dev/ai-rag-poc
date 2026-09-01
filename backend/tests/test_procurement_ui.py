@@ -26,6 +26,9 @@ class ProcurementUiTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("ThreadPoolExecutor", source)
+        self.assertIn("request_headers = api._headers()", source)
+        self.assertIn('"/procurement-analysis/run"', source)
+        self.assertIn("headers=request_headers", source)
         self.assertIn('status_box.info("분석중 · 경과 0초")', source)
         self.assertIn('status_box.info(f"분석중 · 경과 {elapsed}초")', source)
         self.assertIn('status_box.success(f"분석완료 · 경과 {elapsed_seconds}초")', source)
