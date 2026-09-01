@@ -12,6 +12,7 @@ from app.procurement_analysis_schemas import ProcurementAnalysisResponse
 
 
 METRIC_LABELS = {
+    "bid_notice_no": "공고번호",
     "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
@@ -183,6 +184,12 @@ class ProcurementAnalysisStore:
     def delete(self, row: ProcurementAnalysisRun) -> None:
         self.db.delete(row)
         self.db.commit()
+
+    def delete_many(self, rows: list[ProcurementAnalysisRun]) -> int:
+        for row in rows:
+            self.db.delete(row)
+        self.db.commit()
+        return len(rows)
 
     def list(self, *, user_id: int | None, limit: int, offset: int) -> tuple[list[ProcurementAnalysisRun], int]:
         stmt = select(ProcurementAnalysisRun)

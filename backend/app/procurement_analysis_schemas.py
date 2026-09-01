@@ -162,3 +162,12 @@ class ProcurementAnalysisHistoryItem(BaseModel):
 class ProcurementAnalysisHistoryResponse(BaseModel):
     items: list[ProcurementAnalysisHistoryItem] = Field(default_factory=list)
     total: int = 0
+
+
+class ProcurementAnalysisBulkDeleteRequest(BaseModel):
+    analysis_run_ids: list[int] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def deduplicate_run_ids(self):
+        self.analysis_run_ids = list(dict.fromkeys(self.analysis_run_ids))
+        return self

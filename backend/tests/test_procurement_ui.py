@@ -111,6 +111,10 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("관계 건수", rendered)
         self.assertIn("공고·사업", rendered)
         self.assertIn("업무구분", rendered)
+        self.assertIn("ResizeObserver", rendered)
+        self.assertIn("cy.resize()", rendered)
+        self.assertIn("horizontalPadding", rendered)
+        self.assertIn("columns.length===1", rendered)
         self.assertNotIn("운영위탁서비스", rendered)
 
     def test_supplier_filter_keeps_every_related_project(self) -> None:
@@ -196,7 +200,8 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertIn("height:340px", rendered)
         self.assertIn("layout:{name:'preset'", rendered)
-        self.assertIn("cy.ready(()=>setTimeout(showCore,0))", rendered)
+        self.assertIn("cy.resize();showCore()", rendered)
+        self.assertIn("cy.ready(()=>requestAnimationFrame(resizeAndFit))", rendered)
 
     def test_full_graph_opens_with_all_available_relationships(self) -> None:
         rendered = relationship_graph_html(
@@ -206,7 +211,8 @@ class ProcurementUiTests(unittest.TestCase):
         )
 
         self.assertIn("전체 분석 관계를 표시합니다", rendered)
-        self.assertIn("cy.ready(()=>setTimeout(showAll,0))", rendered)
+        self.assertIn("cy.resize();showAll()", rendered)
+        self.assertIn("cy.ready(()=>requestAnimationFrame(resizeAndFit))", rendered)
 
     def test_two_target_agencies_are_both_emphasized(self) -> None:
         rendered = relationship_graph_html(

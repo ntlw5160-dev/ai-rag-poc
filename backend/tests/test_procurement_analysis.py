@@ -16,6 +16,7 @@ if importlib.util.find_spec("pydantic_settings") is None:
     sys.modules["pydantic_settings"] = settings_stub
 
 from app.procurement_analysis_schemas import (
+    ProcurementAnalysisBulkDeleteRequest,
     ProcurementAnalysisRequest,
     ProcurementQuestionType,
 )
@@ -32,6 +33,7 @@ from app.services.procurement_question_analysis_service import (
     ResultBuilder,
     classify_question,
     explicit_top_k,
+    requested_bid_notice_no,
     requested_subject_name,
     requested_top_k,
     requested_year_range,
@@ -40,6 +42,78 @@ from app.services.procurement_question_analysis_service import (
 
 
 class ProcurementAnalysisTests(unittest.TestCase):
+    def test_bulk_delete_request_deduplicates_ids(self) -> None:
+        payload = ProcurementAnalysisBulkDeleteRequest(
+            analysis_run_ids=[7, 7, 8, 9, 8]
+        )
+        self.assertEqual(payload.analysis_run_ids, [7, 8, 9])
+
+    def test_extracts_explicit_bid_notice_number(self) -> None:
+        self.assertEqual(
+            requested_bid_notice_no("공고번호 20221000594 사업의 낙찰업체는?"),
+            "20221000594",
+        )
+        self.assertEqual(
+            requested_bid_notice_no("입찰 공고 번호: R25BK00123456-000"),
+            "R25BK00123456-000",
+        )
+        self.assertIsNone(requested_bid_notice_no("2022년 공고의 낙찰업체는?"))
+
+    def test_exact_bid_lookup_only_adds_actual_contract_winner(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                self.assert_parameters = parameters
+                return [
+                    {
+                        "bid_key": "B-1",
+                        "bid_notice_no": "20221000594",
+                        "bid_notice_ord": "00",
+                        "bid_title": "2022년 정보시스템 통합유지관리",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["유지보수"],
+                        "notice_date": "2022-10-01",
+                        "agencies": [{"key": "A-1", "name": "대한석탄공사"}],
+                        "contract_key": "C-1",
+                        "contract_title": "정보시스템 통합유지관리 계약",
+                        "contract_date": "2022-12-01",
+                        "contract_amount": 100,
+                        "contract_winners": [{"key": "W-1", "name": "(주)한국정보기술단"}],
+                        "direct_winners": [
+                            {"key": "W-1", "name": "(주)한국정보기술단"},
+                            {"key": "P-1", "name": "투찰업체"},
+                        ],
+                    }
+                ]
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service.search_service.search = lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("공고번호 직접 조회에서 유사검색을 호출하면 안 됩니다.")
+        )
+        service.gds_service.supplier_centrality = lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("공고번호 직접 조회에서 GDS를 호출하면 안 됩니다.")
+        )
+        response = service.analyze(
+            ProcurementAnalysisRequest(
+                question="공고번호 20221000594 사업의 낙찰업체는?",
+                it_only=True,
+                generate_summary=False,
+                use_gds=True,
+            )
+        )
+
+        supplier_names = {
+            node.name for node in response.graph_nodes if node.label == "Supplier"
+        }
+        self.assertEqual(supplier_names, {"(주)한국정보기술단"})
+        self.assertEqual([item.name for item in response.rankings], ["(주)한국정보기술단"])
+        self.assertEqual(response.metrics["bid_notice_no"], "20221000594")
+        self.assertTrue(response.metrics["exact_bid_lookup"])
+        self.assertEqual(response.similar_bids, [])
+        self.assertEqual(response.business_type_results, {})
+        self.assertEqual(response.search_metadata["search_mode"], "exact_bid_notice")
+
     def test_honors_top_n_written_in_question(self) -> None:
         self.assertEqual(requested_top_k("업체는 Top5까지만 보여줘", 10), 5)
         self.assertEqual(requested_top_k("상위 7개 업체", 10), 7)

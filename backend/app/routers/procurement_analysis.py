@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session
 from app.auth import AdminUser, CurrentUser
 from app.config import settings
 from app.database import get_db
+from app.models import ProcurementAnalysisRun
 from app.procurement_analysis_schemas import (
+    ProcurementAnalysisBulkDeleteRequest,
     ProcurementAnalysisHistoryResponse,
     ProcurementAnalysisHealth,
     ProcurementAnalysisRequest,
@@ -88,6 +90,30 @@ def analysis_history(
     user_id = None if all_users and user.role == "ADMIN" else user.user_id
     rows, total = ProcurementAnalysisStore(db).list(user_id=user_id, limit=limit, offset=offset)
     return {"items": [history_item(row) for row in rows], "total": total}
+
+
+@router.post("/history/bulk-delete")
+def bulk_delete_analysis_history(
+    payload: ProcurementAnalysisBulkDeleteRequest,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    rows = []
+    for analysis_run_id in payload.analysis_run_ids:
+        row = db.get(ProcurementAnalysisRun, analysis_run_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"분석 결과 #{analysis_run_id}를 찾을 수 없습니다.",
+            )
+        if row.requested_by != user.user_id and user.role != "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="선택한 분석 결과 중 삭제 권한이 없는 항목이 있습니다.",
+            )
+        rows.append(row)
+    deleted_count = ProcurementAnalysisStore(db).delete_many(rows)
+    return {"deleted_count": deleted_count}
 
 
 def _owned_run(analysis_run_id: int, user: CurrentUser, db: Session):

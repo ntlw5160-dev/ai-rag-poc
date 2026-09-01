@@ -163,6 +163,16 @@ def requested_subject_name(question: str) -> str | None:
     return name or None
 
 
+def requested_bid_notice_no(question: str) -> str | None:
+    """Extract an explicitly labelled bid notice number from the question."""
+    match = re.search(
+        r"(?:입찰\s*)?공고\s*번호\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9-]{7,30})",
+        question or "",
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else None
+
+
 def _node_id(label: str, key: Any) -> str:
     return f"{label}:{key}"
 
@@ -248,6 +258,7 @@ class ProcurementQuestionAnalysisService:
     def analyze(self, request: ProcurementAnalysisRequest) -> ProcurementAnalysisResponse:
         effective_top_k = requested_top_k(request.question, request.top_k)
         question_type = classify_question(request.question, request.question_type)
+        exact_bid_notice_no = requested_bid_notice_no(request.question)
         request_updates: dict[str, Any] = {}
         if effective_top_k != request.top_k:
             request_updates["top_k"] = effective_top_k
@@ -300,7 +311,7 @@ class ProcurementQuestionAnalysisService:
         reranker_statuses: list[tuple[str, str]] = []
         search_by_business_type: dict[str, list[dict[str, Any]]] = {}
         hit_by_key: dict[str, dict[str, Any]] = {}
-        for business_type in request.business_types:
+        for business_type in ([] if exact_bid_notice_no else request.business_types):
             try:
                 type_hits, type_metadata = self.search_service.search(
                     request.question,
@@ -357,10 +368,21 @@ class ProcurementQuestionAnalysisService:
             )
             search_metadata["reranker_status"] = selected_status
             search_metadata["reranker_reason"] = selected_reason
+        if exact_bid_notice_no:
+            search_metadata.update(
+                {
+                    "search_mode": "exact_bid_notice",
+                    "exact_bid_notice_no": exact_bid_notice_no,
+                    "reranker_status": "not_requested",
+                    "reranker_reason": "공고번호 직접 조회에는 유사도 재정렬을 사용하지 않습니다.",
+                }
+            )
 
         builder = ResultBuilder()
         try:
-            if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
+            if exact_bid_notice_no:
+                self._exact_bid_award_network(builder, request, exact_bid_notice_no)
+            elif question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP:
                 self._agency_relationship(builder, request, agency_names)
             elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
                 self._supplier_expansion(builder, request, supplier_name)
@@ -372,7 +394,7 @@ class ProcurementQuestionAnalysisService:
             raise ProcurementAnalysisError(f"관계분석 쿼리 실패: {exc}") from exc
 
         business_type_results: dict[str, dict[str, Any]] = {}
-        for business_type in request.business_types:
+        for business_type in ([] if exact_bid_notice_no else request.business_types):
             type_hits = search_by_business_type.get(business_type, [])
             type_builder = ResultBuilder()
             type_request = request.model_copy(update={"business_types": [business_type]})
@@ -393,7 +415,7 @@ class ProcurementQuestionAnalysisService:
                 "metrics": type_builder.metrics,
             }
 
-        if request.use_gds and question_type in {
+        if not exact_bid_notice_no and request.use_gds and question_type in {
             ProcurementQuestionType.COMPETITION_LANDSCAPE,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
             ProcurementQuestionType.MARKET_ECOSYSTEM,
@@ -444,6 +466,7 @@ class ProcurementQuestionAnalysisService:
             "business_types": request.business_types,
             "it_only": request.it_only,
             "it_categories": request.it_categories,
+            "bid_notice_no": exact_bid_notice_no,
         }
         answer = self._fallback_answer(question_type, builder)
         if request.generate_summary:
@@ -1033,6 +1056,173 @@ class ProcurementQuestionAnalysisService:
                 "new_technologies": new_technologies,
                 "category_timeline": {name: sorted(years) for name, years in category_years.items()},
                 "technology_timeline": {name: sorted(years) for name, years in technology_years.items()},
+            }
+        )
+
+    def _exact_bid_award_network(
+        self,
+        builder: ResultBuilder,
+        request: ProcurementAnalysisRequest,
+        bid_notice_no: str,
+    ) -> None:
+        rows = self.graph.run(
+            """
+            MATCH (candidate:BidNotice)
+            WHERE candidate.bid_notice_no = $bid_notice_no
+               OR candidate.bid_notice_no + coalesce(candidate.bid_notice_ord, '') = $bid_notice_no
+            WITH candidate
+            ORDER BY CASE
+                         WHEN candidate.bid_notice_no + coalesce(candidate.bid_notice_ord, '') = $bid_notice_no
+                             THEN 0
+                         ELSE 1
+                     END,
+                     toString(candidate.notice_date) DESC,
+                     coalesce(candidate.bid_notice_ord, '') DESC
+            LIMIT 1
+            WITH candidate AS bid
+            WHERE bid.business_type IN $business_types
+              AND (NOT $it_only OR coalesce(bid.is_it, false))
+              AND (
+                  size($it_categories) = 0
+                  OR any(it IN coalesce(bid.it_categories, []) WHERE it IN $it_categories)
+              )
+            OPTIONAL MATCH (agency:Agency)-[:ISSUED|DEMANDED]->(bid)
+            WITH bid, collect(DISTINCT {key: agency.agency_code, name: agency.name}) AS agencies
+            OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)
+            OPTIONAL MATCH (contract)-[:AWARDED_TO]->(contract_winner:Supplier)
+            OPTIONAL MATCH (direct_winner:Supplier)-[winner_participation:PARTICIPATED_IN]->(bid)
+            WHERE coalesce(winner_participation.is_winner, false)
+            RETURN bid.bid_key AS bid_key,
+                   bid.bid_notice_no AS bid_notice_no,
+                   bid.bid_notice_ord AS bid_notice_ord,
+                   bid.title AS bid_title,
+                   bid.business_type AS business_type,
+                   coalesce(bid.is_it, false) AS is_it,
+                   coalesce(bid.it_categories, []) AS it_categories,
+                   toString(bid.notice_date) AS notice_date,
+                   agencies,
+                   contract.contract_key AS contract_key,
+                   contract.title AS contract_title,
+                   toString(contract.contract_date) AS contract_date,
+                   contract.amount AS contract_amount,
+                   collect(DISTINCT {
+                       key: contract_winner.supplier_key,
+                       name: contract_winner.name
+                   }) AS contract_winners,
+                   collect(DISTINCT {
+                       key: direct_winner.supplier_key,
+                       name: direct_winner.name
+                   }) AS direct_winners
+            ORDER BY contract_date DESC
+            """,
+            {
+                **self._base_params(request),
+                "bid_notice_no": bid_notice_no,
+            },
+        )
+        if not rows:
+            raise ProcurementAnalysisError(
+                f"공고번호 {bid_notice_no}의 IT 공고를 현재 Neo4j 분석 범위에서 찾지 못했습니다."
+            )
+
+        winner_counts: Counter[tuple[str, str]] = Counter()
+        winner_projects: dict[tuple[str, str], set[str]] = defaultdict(set)
+        seen_winner_awards: set[tuple[str, str]] = set()
+        seen_contracts: set[str] = set()
+        bid_node: str | None = None
+        for row in rows:
+            bid_node = builder.node(
+                "BidNotice",
+                row.get("bid_key"),
+                row.get("bid_title"),
+                bid_notice_no=row.get("bid_notice_no"),
+                bid_notice_ord=row.get("bid_notice_ord"),
+                notice_date=row.get("notice_date"),
+                business_type=row.get("business_type"),
+                is_it=bool(row.get("is_it")),
+                it_categories=row.get("it_categories") or [],
+            )
+            for agency in row.get("agencies") or []:
+                if not agency or not agency.get("key"):
+                    continue
+                agency_node = builder.node("Agency", agency["key"], agency.get("name"))
+                builder.edge(agency_node, bid_node, "ISSUED_OR_DEMANDED")
+
+            business_type = row.get("business_type")
+            if business_type:
+                type_node = builder.node("BusinessType", business_type, business_type)
+                builder.edge(bid_node, type_node, "IN_BUSINESS_TYPE")
+            for it_category in row.get("it_categories") or []:
+                domain_node = builder.node("ITDomain", it_category, it_category)
+                builder.edge(bid_node, domain_node, "IN_IT_DOMAIN")
+
+            contract_key = row.get("contract_key")
+            contract_node = builder.node(
+                "Contract",
+                contract_key,
+                row.get("contract_title") or row.get("bid_title"),
+                contract_date=row.get("contract_date"),
+                contract_amount=row.get("contract_amount"),
+                business_type=row.get("business_type"),
+            )
+            if contract_node:
+                builder.edge(bid_node, contract_node, "RESULTED_IN")
+                seen_contracts.add(str(contract_key))
+
+            contract_winners = [
+                item
+                for item in (row.get("contract_winners") or [])
+                if item and item.get("key")
+            ]
+            direct_winners = [
+                item
+                for item in (row.get("direct_winners") or [])
+                if item and item.get("key")
+            ]
+            winners = contract_winners or direct_winners
+            for winner in winners:
+                key = (str(winner["key"]), str(winner.get("name") or winner["key"]))
+                award_identity = (str(contract_key or row.get("bid_key")), key[0])
+                if award_identity not in seen_winner_awards:
+                    seen_winner_awards.add(award_identity)
+                    winner_counts[key] += 1
+                    if row.get("bid_title"):
+                        winner_projects[key].add(str(row["bid_title"]))
+                supplier_node = builder.node("Supplier", key[0], key[1])
+                builder.edge(contract_node or bid_node, supplier_node, "AWARDED_TO")
+
+        first = rows[0]
+        builder.evidence_item(
+            "BidNotice",
+            first.get("bid_key"),
+            first.get("bid_title"),
+            f"공고번호 {first.get('bid_notice_no') or bid_notice_no} 직접 조회",
+            bid_notice_no=first.get("bid_notice_no") or bid_notice_no,
+            bid_notice_ord=first.get("bid_notice_ord"),
+        )
+        ranked = [
+            (
+                key,
+                name,
+                count,
+                {
+                    "win_count": count,
+                    "award_count": count,
+                    "participation_count": 0,
+                    "project_titles": sorted(winner_projects[(key, name)]),
+                },
+            )
+            for (key, name), count in winner_counts.most_common()
+        ]
+        builder.ranking(ranked)
+        builder.metrics.update(
+            {
+                "bid_notice_no": first.get("bid_notice_no") or bid_notice_no,
+                "bid_count": 1,
+                "contract_count": len(seen_contracts),
+                "winner_count": len(winner_counts),
+                "supplier_count": len(winner_counts),
+                "exact_bid_lookup": True,
             }
         )
 

@@ -133,6 +133,8 @@ def merge_other_agency_business_rows(items: list[dict[str, Any]]) -> list[dict[s
 
 
 PROPERTY_LABELS = {
+    "bid_notice_no": "공고번호",
+    "bid_notice_ord": "공고 차수",
     "agency_code": "기관 코드",
     "business_no": "사업자등록번호",
     "business_type": "업무 구분",
@@ -213,11 +215,16 @@ def analysis_context_html(result: dict[str, Any]) -> str:
     lexical_count = int(metadata.get("lexical_candidates") or 0)
     reranker_used = bool(metadata.get("reranker_used"))
     use_gds = bool(filters.get("use_gds", True))
+    exact_bid_lookup = metadata.get("search_mode") == "exact_bid_notice"
     plan = [
-        f"하이브리드 검색 {vector_count + lexical_count}건",
+        (
+            f"공고번호 {metadata.get('exact_bid_notice_no')} 직접 조회"
+            if exact_bid_lookup
+            else f"하이브리드 검색 {vector_count + lexical_count}건"
+        ),
         "Neo4j 관계 조회",
     ]
-    if use_gds:
+    if use_gds and not exact_bid_lookup:
         plan.append("GDS 네트워크 분석")
     if reranker_used:
         plan.append("유사도 재정렬")
@@ -608,10 +615,13 @@ def relationship_graph_html(
     const nodes=cy.nodes().filter(node=>!node.hasClass('hidden')&&!node.hasClass('filtered'));
     const columns=[...new Set(nodes.map(node=>Number(node.data('column'))))].sort((a,b)=>a-b);
     const width=Math.max(700,cy.width()),height=Math.max(250,cy.height()-18);
+    const horizontalPadding={55 if compact else 90};
     headingHost.innerHTML='';
     columns.forEach((column,index)=>{{
       const columnNodes=nodes.filter(node=>Number(node.data('column'))===column).sort((a,b)=>Number(b.data('degree'))-Number(a.data('degree'))||String(a.data('name')).localeCompare(String(b.data('name'))));
-      const x=(index+1)*width/(columns.length+1);
+      const x=columns.length===1
+        ? width/2
+        : horizontalPadding+index*(width-horizontalPadding*2)/(columns.length-1);
       const heading=document.createElement('span');heading.textContent=columnNodes[0]?.data('column_name')||'';heading.style.left=`${{x/width*100}}%`;headingHost.appendChild(heading);
       columnNodes.forEach((node,row)=>node.position({{x,y:44+(row+1)*(height-72)/(columnNodes.length+1)}}));
     }});
@@ -650,6 +660,18 @@ def relationship_graph_html(
   document.getElementById('zoomIn').onclick=()=>cy.zoom({{level:Math.min(2.8,cy.zoom()*1.2),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('zoomOut').onclick=()=>cy.zoom({{level:Math.max(.3,cy.zoom()*.82),renderedPosition:{{x:cy.width()/2,y:cy.height()/2}}}});
   document.getElementById('reset').onclick={default_view};
-  cy.ready(()=>setTimeout({default_view},0));
+  let resizeTimer;
+  const resizeAndFit=()=>{{
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(()=>{{
+      if(document.getElementById('cy').clientWidth>0){{cy.resize();{default_view}();}}
+    }},90);
+  }};
+  if(typeof ResizeObserver!=='undefined'){{
+    const graphResizeObserver=new ResizeObserver(resizeAndFit);
+    graphResizeObserver.observe(document.getElementById('cy'));
+  }}
+  window.addEventListener('resize',resizeAndFit);
+  cy.ready(()=>requestAnimationFrame(resizeAndFit));
 }})();
 </script>"""

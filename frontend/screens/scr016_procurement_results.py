@@ -18,6 +18,7 @@ from utils import init_session, require_login, show_api_error
 
 
 METRIC_LABELS = {
+    "bid_notice_no": "공고번호",
     "bid_count": "분석 공고 수",
     "agency_key": "기관명",
     "agency_name": "기관명",
@@ -331,7 +332,25 @@ def _render_similar_and_rankings(
                 )
                 or str(item.get("supplier_name")) in ranked_supplier_names
             ]
-    if question_type == "agency_relationship" and len(agency_results) > 1:
+    exact_bid_lookup = bool(re.search(r"(?:입찰\s*)?공고\s*번호", question or ""))
+    if exact_bid_lookup:
+        st.markdown("#### 낙찰업체")
+        if rankings:
+            st.dataframe(
+                [
+                    {
+                        "업체": item.get("name"),
+                        "낙찰·계약 건수": (item.get("metrics") or {}).get("award_count", 0),
+                        "수주 사업": _project_text(item.get("metrics") or {}),
+                    }
+                    for item in rankings
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("해당 공고의 낙찰업체가 확인되지 않았습니다.")
+    elif question_type == "agency_relationship" and len(agency_results) > 1:
         st.markdown("#### 기관별 반복 수주업체 순위")
         for agency_result in agency_results:
             agency_name = str(agency_result.get("agency_name") or "기관명 미확인")
@@ -382,9 +401,13 @@ def _render_similar_and_rankings(
         else:
             st.info("선택한 반복 수주업체의 다른 공공기관 수행사업이 확인되지 않았습니다.")
 
-    st.markdown("#### 입력 질문과 유사한 사업")
-    st.caption(f"아래 사업은 입력한 질문 전체를 검색 기준으로 찾았습니다: “{question}”")
-    if similar:
+    if exact_bid_lookup:
+        st.markdown("#### 조회 기준")
+        st.caption("공고번호를 직접 조회한 결과이며 유사 공고는 관계 그래프와 순위에서 제외했습니다.")
+    else:
+        st.markdown("#### 입력 질문과 유사한 사업")
+        st.caption(f"아래 사업은 입력한 질문 전체를 검색 기준으로 찾았습니다: “{question}”")
+    if similar and not exact_bid_lookup:
         st.dataframe(
             [
                 {
@@ -404,7 +427,7 @@ def _render_similar_and_rankings(
             use_container_width=True,
             hide_index=True,
         )
-    else:
+    elif not exact_bid_lookup:
         st.info("유사 사업 검색 결과가 없습니다.")
 
 
@@ -564,40 +587,54 @@ selected_label = st.selectbox(
 )
 analysis_run_id = labels[selected_label]
 st.session_state.selected_procurement_analysis_run_id = analysis_run_id
-selected_history_item = next(
-    (item for item in items if item.get("analysis_run_id") == analysis_run_id),
-    {},
-)
 
 
-@st.dialog("분석 이력 삭제 확인")
-def _confirm_delete_analysis(run_id: int, question_text: str) -> None:
+@st.dialog("분석 이력 일괄 삭제 확인")
+def _confirm_delete_analyses(run_ids: list[int], selected_items: list[dict]) -> None:
     st.warning(
-        "선택한 분석 결과와 저장된 보고서 데이터가 삭제됩니다. "
+        f"선택한 분석 이력 {len(run_ids)}건과 저장된 보고서 데이터가 삭제됩니다. "
         "나라장터 원본 수집 데이터와 Neo4j 데이터는 삭제되지 않습니다."
     )
-    st.caption(f"분석 ID #{run_id} · {question_text[:120]}")
+    for item in selected_items[:10]:
+        st.caption(f"#{item.get('analysis_run_id')} · {str(item.get('question') or '')[:100]}")
+    if len(selected_items) > 10:
+        st.caption(f"외 {len(selected_items) - 10}건")
     yes_column, no_column = st.columns(2)
     with yes_column:
-        if st.button("삭제", type="primary", use_container_width=True, key=f"confirm_delete_analysis_{run_id}"):
+        if st.button("선택 항목 삭제", type="primary", use_container_width=True, key="confirm_bulk_delete_analysis"):
             try:
-                api.delete_procurement_analysis(run_id)
-                st.session_state.selected_procurement_analysis_run_id = None
+                api.delete_procurement_analyses(run_ids)
+                if st.session_state.get("selected_procurement_analysis_run_id") in run_ids:
+                    st.session_state.selected_procurement_analysis_run_id = None
+                st.session_state.procurement_analysis_delete_selection = []
                 st.rerun()
             except Exception as exc:
                 show_api_error(exc)
     with no_column:
-        if st.button("취소", use_container_width=True, key=f"cancel_delete_analysis_{run_id}"):
+        if st.button("취소", use_container_width=True, key="cancel_bulk_delete_analysis"):
             st.rerun()
 
 
-delete_column, _ = st.columns([1, 5])
-with delete_column:
-    if st.button("선택 이력 삭제", icon=":material/delete:", use_container_width=True):
-        _confirm_delete_analysis(
-            analysis_run_id,
-            str(selected_history_item.get("question") or ""),
-        )
+with st.popover("이력 여러 개 삭제", icon=":material/delete:"):
+    delete_labels = st.multiselect(
+        "삭제할 분석 이력",
+        label_options,
+        key="procurement_analysis_delete_selection",
+        placeholder="삭제할 이력을 여러 개 선택하세요",
+    )
+    st.caption(f"{len(delete_labels)}건 선택")
+    if st.button(
+        "선택 항목 삭제",
+        type="primary",
+        use_container_width=True,
+        disabled=not delete_labels,
+        key="open_bulk_delete_analysis",
+    ):
+        delete_ids = [labels[label] for label in delete_labels]
+        delete_items = [
+            item for item in items if item.get("analysis_run_id") in delete_ids
+        ]
+        _confirm_delete_analyses(delete_ids, delete_items)
 
 try:
     result = api.get_procurement_analysis(analysis_run_id)

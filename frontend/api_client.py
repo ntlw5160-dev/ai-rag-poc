@@ -310,6 +310,15 @@ class APIClient:
             timeout=60,
         )
 
+    def delete_procurement_analyses(self, analysis_run_ids: list[int]) -> dict:
+        return self._request(
+            "POST",
+            "/procurement-analysis/history/bulk-delete",
+            json={"analysis_run_ids": analysis_run_ids},
+            headers=self._headers(),
+            timeout=60,
+        )
+
     def download_procurement_report(self, analysis_run_id: int) -> tuple[bytes, str]:
         return self._request_bytes(
             "GET",
