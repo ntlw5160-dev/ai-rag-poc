@@ -1144,18 +1144,35 @@ def relationship_graph_html(
   const fitShown=()=>{{arrangeVisible();cy.animate({{fit:{{eles:shown(),padding:{34 if compact else 48}}},duration:220}});}};
   const clearFocus=()=>{{cy.elements().removeClass('faded focused');info.textContent='노드를 선택하면 숨겨진 수주 경로를 확장하고 관련 기관·사업·업체를 강조합니다.';}};
   const closeDetails=()=>{{detailContent.hidden=true;detailEmpty.hidden=false;detailPanel.style.display='none';graphStage.classList.remove('detail-open');}};
-  const selectedYearNeighborhood=node=>{{
-    const observedEdges=node.connectedEdges().filter(edge=>edge.data('relationship_code')==='OBSERVED_IN_YEAR');
-    const workIds=new Set();
-    observedEdges.forEach(edge=>(edge.data('work_ids')||[]).forEach(workId=>workIds.add(String(workId))));
-    const workNodes=cy.nodes().filter(work=>workIds.has(work.id()));
-    const pathTargets=observedEdges.connectedNodes().filter(target=>target.id()!==node.id());
-    const suppliers=workNodes.neighborhood('node').filter(target=>target.data('label')==='Supplier');
-    const focusNodes=cy.collection().union(node).union(pathTargets).union(workNodes).union(suppliers);
-    const focusIds=new Set(focusNodes.map(target=>target.id()));
-    const focusEdges=cy.edges().filter(edge=>
-      edge.data('summary')!==true&&focusIds.has(edge.source().id())&&focusIds.has(edge.target().id())
-    ).union(observedEdges);
+  const timelineNodeNeighborhood=node=>{{
+    const label=node.data('label');
+    const isWork=target=>target.data('label')==='BidNotice'||target.data('label')==='Contract';
+    const relationEdges=code=>cy.edges().filter(edge=>edge.data('relationship_code')===code&&edge.data('summary')!==true);
+    const supplierEdges=relationEdges('SUPPLIER_PROJECT');
+    const agencyEdges=relationEdges('PERFORMED_FOR');
+    const domainEdges=relationEdges('IN_IT_DOMAIN');
+    const observedEdges=relationEdges('OBSERVED_IN_YEAR');
+    let workNodes=cy.collection();
+    if(isWork(node)){{
+      workNodes=workNodes.union(node);
+    }} else if(label==='Supplier'){{
+      workNodes=supplierEdges.filter(edge=>edge.source().id()===node.id()).targets().filter(target=>isWork(target));
+    }} else if(label==='Agency'){{
+      workNodes=agencyEdges.filter(edge=>edge.target().id()===node.id()).sources();
+    }} else if(label==='ITDomain'){{
+      workNodes=domainEdges.filter(edge=>edge.target().id()===node.id()).sources();
+    }} else if(label==='Year'){{
+      const yearWorkIds=new Set();
+      observedEdges.filter(edge=>edge.target().id()===node.id()).forEach(edge=>(edge.data('work_ids')||[]).forEach(workId=>yearWorkIds.add(String(workId))));
+      workNodes=cy.nodes().filter(target=>yearWorkIds.has(target.id()));
+    }}
+    const workIds=new Set(workNodes.map(work=>work.id()));
+    const pathSupplierEdges=supplierEdges.filter(edge=>workIds.has(edge.target().id()));
+    const pathAgencyEdges=agencyEdges.filter(edge=>workIds.has(edge.source().id()));
+    const pathDomainEdges=domainEdges.filter(edge=>workIds.has(edge.source().id()));
+    const pathObservedEdges=observedEdges.filter(edge=>(edge.data('work_ids')||[]).some(workId=>workIds.has(String(workId))));
+    const focusEdges=cy.collection().union(pathSupplierEdges).union(pathAgencyEdges).union(pathDomainEdges).union(pathObservedEdges);
+    const focusNodes=focusEdges.connectedNodes().union(workNodes).union(node);
     return focusNodes.union(focusEdges);
   }};
   const procurementPathNeighborhood=node=>{{
@@ -1188,13 +1205,13 @@ def relationship_graph_html(
   }};
   cy.on('tap','node',event=>{{
     const node=event.target;
-    const exactYearFocus=graphMode==='supplier_timeline'&&node.data('label')==='Year';
+    const exactTimelineFocus=graphMode==='supplier_timeline';
     if(graphMode!=='procurement_path'){{
       cy.elements().addClass('hidden');
     }}
-    const neighborhood=exactYearFocus?selectedYearNeighborhood(node):procurementPathNeighborhood(node),focusNodes=neighborhood.nodes();
+    const neighborhood=exactTimelineFocus?timelineNodeNeighborhood(node):procurementPathNeighborhood(node),focusNodes=neighborhood.nodes();
     neighborhood.removeClass('hidden');
-    if(!exactYearFocus)neighborhood.nodes().connectedEdges().filter(edge=>!edge.source().hasClass('hidden')&&!edge.target().hasClass('hidden')).removeClass('hidden');
+    if(!exactTimelineFocus)neighborhood.nodes().connectedEdges().filter(edge=>!edge.source().hasClass('hidden')&&!edge.target().hasClass('hidden')).removeClass('hidden');
     arrangeVisible();
     cy.elements().removeClass('focused').addClass('faded');neighborhood.removeClass('faded').addClass('focused');
     const relations=node.connectedEdges().map(edge=>edge.data('relationship')).filter(Boolean);
