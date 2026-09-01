@@ -9,6 +9,7 @@ from api_client import api
 from navigation import P
 from procurement_ui import (
     analysis_context_html,
+    awarded_supplier_path_graph,
     escape_markdown_tildes,
     filter_relationship_graph,
     hide_internal_parameter_markers,
@@ -502,6 +503,12 @@ def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
     """Render graph controls without rerunning and resetting the parent tabs."""
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
     graph_mode = result_graph_view_mode(result)
+    ranking_mode = str((result.get("metrics") or {}).get("target_agency_ranking_mode") or "")
+    if graph_mode == "procurement_path" and ranking_mode in {
+        "single_agency_repeat_awards",
+        "per_agency_repeat_awards",
+    }:
+        nodes, edges = awarded_supplier_path_graph(nodes, edges)
     graph_types = ["전체"] + [
         name
         for name in ("용역", "물품", "공사")
@@ -775,11 +782,22 @@ with preview_summary:
         )
         st.markdown(_display_answer(result.get("answer")))
 
+graph_view_mode = result_graph_view_mode(result)
 preview_nodes, preview_edges = filter_relationship_graph(
     result.get("graph_nodes") or [],
     result.get("graph_edges") or [],
 )
-graph_view_mode = result_graph_view_mode(result)
+preview_ranking_mode = str(
+    (result.get("metrics") or {}).get("target_agency_ranking_mode") or ""
+)
+if graph_view_mode == "procurement_path" and preview_ranking_mode in {
+    "single_agency_repeat_awards",
+    "per_agency_repeat_awards",
+}:
+    preview_nodes, preview_edges = awarded_supplier_path_graph(
+        preview_nodes,
+        preview_edges,
+    )
 with preview_graph:
     with st.container(border=True):
         st.markdown('<div class="analysis-preview-title">관계 그래프 미리보기</div>', unsafe_allow_html=True)

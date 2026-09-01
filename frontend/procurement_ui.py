@@ -437,6 +437,67 @@ def filter_relationship_graph(
     return filtered_nodes, filtered_edges
 
 
+def awarded_supplier_path_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep reciprocal agency-work-winner paths for ranked agency analyses."""
+    node_by_id = {str(node.get("id")): node for node in nodes if node.get("id") is not None}
+    work_labels = {"BidNotice", "Contract"}
+    supplier_ids = {
+        node_id for node_id, node in node_by_id.items() if node.get("label") == "Supplier"
+    }
+    award_edges = [
+        edge
+        for edge in edges
+        if str(edge.get("relationship") or "") == "AWARDED_TO"
+        and (
+            (
+                node_by_id.get(str(edge.get("source")), {}).get("label") in work_labels
+                and str(edge.get("target")) in supplier_ids
+            )
+            or (
+                node_by_id.get(str(edge.get("target")), {}).get("label") in work_labels
+                and str(edge.get("source")) in supplier_ids
+            )
+        )
+    ]
+    if not award_edges:
+        return nodes, edges
+
+    awarded_work_ids: set[str] = set()
+    awarded_supplier_ids: set[str] = set()
+    for edge in award_edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if node_by_id[source].get("label") in work_labels:
+            awarded_work_ids.add(source)
+            awarded_supplier_ids.add(target)
+        else:
+            awarded_work_ids.add(target)
+            awarded_supplier_ids.add(source)
+
+    allowed_ids = set(awarded_work_ids) | awarded_supplier_ids
+    for edge in edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        if source in awarded_work_ids and node_by_id.get(target, {}).get("label") not in work_labels:
+            allowed_ids.add(target)
+        if target in awarded_work_ids and node_by_id.get(source, {}).get("label") not in work_labels:
+            allowed_ids.add(source)
+
+    filtered_edges = [
+        edge
+        for edge in edges
+        if str(edge.get("source")) in allowed_ids and str(edge.get("target")) in allowed_ids
+    ]
+    connected_ids = {
+        str(edge.get(endpoint))
+        for edge in filtered_edges
+        for endpoint in ("source", "target")
+    }
+    filtered_nodes = [node for node in nodes if str(node.get("id")) in connected_ids]
+    return filtered_nodes, filtered_edges
+
+
 def _business_domain_pattern_graph(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],

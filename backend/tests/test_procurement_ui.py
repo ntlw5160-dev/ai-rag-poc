@@ -11,6 +11,7 @@ sys.path.insert(0, str(FRONTEND))
 from procurement_ui import (  # noqa: E402
     _visible_graph,
     analysis_context_html,
+    awarded_supplier_path_graph,
     escape_markdown_tildes,
     filter_relationship_graph,
     graph_mode_relationships,
@@ -174,6 +175,33 @@ class ProcurementUiTests(unittest.TestCase):
 
         self.assertEqual(sum(node["label"] == "BidNotice" for node in filtered_nodes), 9)
         self.assertEqual(sum(edge["relationship"] == "AWARDED_TO" for edge in filtered_edges), 9)
+
+    def test_ranked_agency_graph_keeps_only_reciprocal_award_paths(self) -> None:
+        nodes = [
+            {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+            {"id": "BidNotice:won", "label": "BidNotice", "name": "수주 사업"},
+            {"id": "BidNotice:unlinked", "label": "BidNotice", "name": "업체 없는 공고"},
+            {"id": "Supplier:S", "label": "Supplier", "name": "상위 업체"},
+            {"id": "ITDomain:SW", "label": "ITDomain", "name": "SW개발"},
+        ]
+        edges = [
+            {"source": "Agency:A", "target": "BidNotice:won", "relationship": "ISSUED"},
+            {"source": "BidNotice:won", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "BidNotice:won", "target": "ITDomain:SW", "relationship": "IN_IT_DOMAIN"},
+            {"source": "Agency:A", "target": "BidNotice:unlinked", "relationship": "ISSUED"},
+            {"source": "BidNotice:unlinked", "target": "ITDomain:SW", "relationship": "IN_IT_DOMAIN"},
+        ]
+
+        filtered_nodes, filtered_edges = awarded_supplier_path_graph(nodes, edges)
+
+        self.assertEqual(
+            {node["id"] for node in filtered_nodes},
+            {"Agency:A", "BidNotice:won", "Supplier:S", "ITDomain:SW"},
+        )
+        self.assertNotIn(
+            "BidNotice:unlinked",
+            {str(edge[endpoint]) for edge in filtered_edges for endpoint in ("source", "target")},
+        )
 
     def test_supplier_search_matches_partial_name_and_ignores_spaces(self) -> None:
         nodes = [
