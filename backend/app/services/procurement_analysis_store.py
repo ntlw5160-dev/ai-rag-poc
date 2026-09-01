@@ -27,6 +27,7 @@ METRIC_LABELS = {
     "supplier_name": "업체명",
     "contract_count": "계약 수",
     "winner_count": "수주업체 수",
+    "bidder_only_supplier_count": "투찰만 한 업체 수",
     "incumbent_supplier_count": "기존 사업자 수",
     "gds_scope": "네트워크 분석 범위",
 }
@@ -43,6 +44,7 @@ INTERNAL_TERM_LABELS = {
     "common_supplier_count": "공통 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "winner_count": "수주업체 수",
+    "bidder_only_supplier_count": "투찰만 한 업체 수",
     "supplier_count": "참여업체 수",
     "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
@@ -280,6 +282,9 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
             ]
         else:
             rankings = rankings[:display_top_k]
+        metrics["bidder_only_rankings"] = (
+            metrics.get("bidder_only_rankings") or []
+        )[:display_top_k]
         similar = similar[:display_top_k]
         metrics["other_agency_business"] = _filter_ranked_supplier_business(
             metrics.get("other_agency_business") or [],
@@ -304,6 +309,9 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
                 section_rankings = (section.get("rankings") or [])[:display_top_k]
             section["rankings"] = section_rankings
             section["similar_bids"] = (section.get("similar_bids") or [])[:display_top_k]
+            section_metrics["bidder_only_rankings"] = (
+                section_metrics.get("bidder_only_rankings") or []
+            )[:display_top_k]
             section_metrics["other_agency_business"] = _filter_ranked_supplier_business(
                 section_metrics.get("other_agency_business") or [],
                 section_rankings,
@@ -428,6 +436,28 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     else:
         ranking_table = ranking_html(rankings)
 
+    def bidder_only_html(items: list[dict[str, Any]]) -> str:
+        if not items:
+            return ""
+        return (
+            "<h2>투찰만 한 경쟁업체</h2>"
+            "<p>유사 사업에 참여했지만 수주 이력은 확인되지 않은 업체입니다.</p>"
+            + table(
+                ["순위", "업체", "참여 건수", "참여 사업"],
+                [
+                    [
+                        item.get("rank"),
+                        item.get("name"),
+                        (item.get("metrics") or {}).get("participation_count", 0),
+                        project_titles(item),
+                    ]
+                    for item in items
+                ],
+            )
+        )
+
+    bidder_only_table = bidder_only_html(metrics.get("bidder_only_rankings") or [])
+
     def other_agency_html(items: list[dict[str, Any]]) -> str:
         return table(
             ["업체", "기관 역할", "다른 공공기관", "수행 건수", "수행 사업명"],
@@ -463,6 +493,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
     )
     business_type_sections = "".join(
         f"<h3>{escape(business_type)} 경쟁업체</h3>{ranking_html(section.get('rankings') or [])}"
+        f"{bidder_only_html((section.get('metrics') or {}).get('bidder_only_rankings') or [])}"
         f"<h3>{escape(business_type)} 반복 수주업체의 다른 공공기관 수행사업</h3>"
         f"{other_agency_html((section.get('metrics') or {}).get('other_agency_business') or [])}"
         f"<h3>{escape(business_type)} 유사사업</h3>"
@@ -482,7 +513,7 @@ def render_report_html(row: ProcurementAnalysisRun) -> str:
 <p class="meta">분석 ID #{row.analysis_run_id} · {escape(str(row.created_at))}</p>
 <h2>질문</h2><p>{escape(row.question)}</p>
 <h2>분석 요약</h2><div class="answer">{escape(_display_answer(result.get('answer')))}</div>
-<h2>핵심 지표</h2>{metric_table}{agency_metric_table}<h2>순위</h2>{ranking_table}
+<h2>핵심 지표</h2>{metric_table}{agency_metric_table}<h2>순위</h2>{ranking_table}{bidder_only_table}
 <h2>반복 수주업체의 다른 공공기관 수행사업</h2>{other_agency_table}
 <h2>근거 데이터</h2>{evidence_table}<h2>입력 질문과 유사한 사업</h2>{similar_table}
 <h2>업무구분별 경쟁업체·유사사업</h2>{business_type_sections}</body></html>"""

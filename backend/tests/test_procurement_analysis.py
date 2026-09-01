@@ -177,6 +177,26 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertEqual(supplier_ids, {"Supplier:W1", "Supplier:W2"})
         self.assertNotIn("Supplier:P1", builder.nodes)
         self.assertNotIn("Supplier:P2", builder.nodes)
+        self.assertEqual(
+            {item["name"] for item in builder.rankings},
+            {"수주업체1", "수주업체2"},
+        )
+        self.assertTrue(
+            all(item["metrics"]["win_count"] > 0 for item in builder.rankings)
+        )
+        self.assertEqual(
+            {
+                item["name"]
+                for item in builder.metrics["bidder_only_rankings"]
+            },
+            {"투찰전용업체", "다른투찰업체"},
+        )
+        self.assertTrue(
+            all(
+                item["metrics"]["win_count"] == 0
+                for item in builder.metrics["bidder_only_rankings"]
+            )
+        )
         self.assertTrue(
             all(
                 edge["relationship"] != "PARTICIPATED_IN"
@@ -476,8 +496,8 @@ class ProcurementAnalysisTests(unittest.TestCase):
         response = service.analyze(
             ProcurementAnalysisRequest(
                 question=(
-                    "국민건강보험공단, 건강보험심사평가원의 IT 사업에서 반복 수주한 업체 중 "
-                    "수주 건수 상위 5개 업체를 선정해줘."
+                    "국민건강보험공단 및 건강보험심사평가원 IT 사업 경쟁·협력 분석에서 "
+                    "공통 수주업체 Top5를 보여줘."
                 ),
                 it_only=True,
                 generate_summary=False,

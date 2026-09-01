@@ -33,6 +33,7 @@ METRIC_LABELS = {
     "supplier_name": "업체명",
     "contract_count": "계약 수",
     "winner_count": "수주업체 수",
+    "bidder_only_supplier_count": "투찰만 한 업체 수",
     "incumbent_supplier_count": "기존 사업자 수",
     "gds_scope": "네트워크 분석 범위",
 }
@@ -58,6 +59,7 @@ INTERNAL_TERM_LABELS = {
     "common_supplier_count": "공통 수주업체 수",
     "similar_bid_count": "유사 공고 수",
     "winner_count": "수주업체 수",
+    "bidder_only_supplier_count": "투찰만 한 업체 수",
     "supplier_count": "참여업체 수",
     "participant_supplier_count": "참여업체 수",
     "maintenance_bid_count": "유지보수 공고 수",
@@ -263,7 +265,7 @@ def _ranking_rows(question_type: str, rankings: list[dict]) -> tuple[str, list[d
                     "참여 사업": _project_text(detail),
                 }
             )
-        return "경쟁업체 순위", rows
+        return "수주 실적 보유 경쟁업체 순위", rows
     if question_type == "agency_relationship":
         for item in rankings:
             detail = item.get("metrics") or {}
@@ -330,9 +332,11 @@ def _render_similar_and_rankings(
     other_agency_business: list[dict] | None = None,
     agency_results: list[dict] | None = None,
     ranking_mode: str | None = None,
+    bidder_only_rankings: list[dict] | None = None,
 ) -> None:
     other_agency_business = merge_other_agency_business_rows(other_agency_business or [])
     agency_results = agency_results or []
+    bidder_only_rankings = bidder_only_rankings or []
     display_top_k = _question_top_k(question)
     if display_top_k is not None:
         if (
@@ -347,6 +351,7 @@ def _render_similar_and_rankings(
             ]
         else:
             rankings = rankings[:display_top_k]
+        bidder_only_rankings = bidder_only_rankings[:display_top_k]
         similar = similar[:display_top_k]
         ranked_supplier_keys = {
             str(item.get("key")) for item in rankings if item.get("key")
@@ -412,6 +417,29 @@ def _render_similar_and_rankings(
             st.dataframe(rows, use_container_width=True, hide_index=True)
         else:
             st.info("해당 조건의 업체 순위가 없습니다.")
+
+    if (
+        question_type in {"competition_landscape", "market_ecosystem"}
+        and not exact_bid_lookup
+        and bidder_only_rankings
+    ):
+        st.markdown("#### 투찰만 한 경쟁업체")
+        st.caption("유사 사업에 실제 참여했지만 수주 이력은 확인되지 않은 업체입니다.")
+        st.dataframe(
+            [
+                {
+                    "순위": item.get("rank"),
+                    "업체": item.get("name"),
+                    "참여 건수": (item.get("metrics") or {}).get(
+                        "participation_count", 0
+                    ),
+                    "참여 사업": _project_text(item.get("metrics") or {}),
+                }
+                for item in bidder_only_rankings
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
 
     if question_type == "agency_relationship" and not no_common_suppliers:
         st.markdown(
@@ -846,6 +874,7 @@ with ranking_tab:
             result_metrics.get("other_agency_business") or [],
             result_metrics.get("agency_results") or [],
             result_metrics.get("target_agency_ranking_mode"),
+            result_metrics.get("bidder_only_rankings") or [],
         )
     for tab, business_type in zip(category_tabs[1:], tab_names[1:]):
         with tab:
@@ -860,6 +889,7 @@ with ranking_tab:
                 type_metrics.get("other_agency_business") or [],
                 type_metrics.get("agency_results") or [],
                 type_metrics.get("target_agency_ranking_mode"),
+                type_metrics.get("bidder_only_rankings") or [],
             )
     if not business_type_results:
         st.caption("기존 분석 이력에는 업무구분별 결과가 없습니다. 새 질문 분석을 실행하면 용역·물품·공사별 결과가 생성됩니다.")

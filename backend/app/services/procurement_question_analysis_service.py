@@ -273,6 +273,8 @@ class ProcurementQuestionAnalysisService:
         agency_question_types = {
             ProcurementQuestionType.AGENCY_RELATIONSHIP,
             ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+            ProcurementQuestionType.COMPETITION_LANDSCAPE,
+            ProcurementQuestionType.MARKET_ECOSYSTEM,
         }
         explicit_subject = requested_subject_name(request.question)
         agency_names: list[str] = []
@@ -280,7 +282,15 @@ class ProcurementQuestionAnalysisService:
             # Prefer the canonical graph entity mentioned anywhere in the question.
             # This also resolves shortened names such as "국립과학수사연구원" to
             # "행정안전부 국립과학수사연구원" without institution-specific aliases.
-            if explicit_subject or not request.agency_name:
+            if (
+                explicit_subject
+                or not request.agency_name
+                or question_type
+                in {
+                    ProcurementQuestionType.COMPETITION_LANDSCAPE,
+                    ProcurementQuestionType.MARKET_ECOSYSTEM,
+                }
+            ):
                 agency_names = self._resolve_entity_names("Agency", request.question)
             if not agency_names and explicit_subject:
                 agency_names = [explicit_subject]
@@ -288,6 +298,14 @@ class ProcurementQuestionAnalysisService:
                 agency_names = [request.agency_name]
         if not agency_names:
             agency_names = [settings.procurement_target_agency_name]
+        if len(agency_names) > 1 and question_type in {
+            ProcurementQuestionType.COMPETITION_LANDSCAPE,
+            ProcurementQuestionType.MAINTENANCE_RELATIONSHIP,
+            ProcurementQuestionType.MARKET_ECOSYSTEM,
+        }:
+            # 여러 기관이 명시된 질문은 표현에 경쟁·협력·생태계가 포함돼도
+            # 각 기관의 후보를 섞지 않고 모든 기관의 공통 수주업체를 우선한다.
+            question_type = ProcurementQuestionType.AGENCY_RELATIONSHIP
         agency_name = agency_names[0]
         agency_display_name = " · ".join(agency_names)
 
@@ -1361,7 +1379,15 @@ class ProcurementQuestionAnalysisService:
     ) -> None:
         bid_keys = [item["bid_key"] for item in similar_bids]
         if not bid_keys:
-            builder.metrics.update({"similar_bid_count": 0, "supplier_count": 0})
+            builder.metrics.update(
+                {
+                    "similar_bid_count": 0,
+                    "supplier_count": 0,
+                    "winner_count": 0,
+                    "bidder_only_supplier_count": 0,
+                    "bidder_only_rankings": [],
+                }
+            )
             return
         rows = self.graph.run(
             """
@@ -1477,35 +1503,56 @@ class ProcurementQuestionAnalysisService:
                 builder.edge(bid_node, supplier_node, "AWARDED_TO")
 
         ranking_rows = []
+        bidder_only_rows = []
         ranking_supplier_keys = set(participation_counts) | set(win_counts)
         for key, name in sorted(ranking_supplier_keys, key=lambda item: (item[1], item[0])):
             count = participation_counts[(key, name)]
             wins = win_counts[(key, name)]
-            ranking_rows.append(
-                (
-                    key,
-                    name,
-                    count + wins * 2,
-                    {
-                        "participation_count": count,
-                        "win_count": wins,
-                        "project_titles": sorted(supplier_projects[(key, name)]),
-                        "projects": [
-                            {"title": title, "business_type": business_type}
-                            for title, business_type in sorted(supplier_projects[(key, name)].items())
-                        ],
-                    },
-                )
+            metrics = {
+                "participation_count": count,
+                "win_count": wins,
+                "project_titles": sorted(supplier_projects[(key, name)]),
+                "projects": [
+                    {"title": title, "business_type": business_type}
+                    for title, business_type in sorted(
+                        supplier_projects[(key, name)].items()
+                    )
+                ],
+            }
+            target_rows = ranking_rows if wins > 0 else bidder_only_rows
+            target_rows.append(
+                (key, name, wins if wins > 0 else count, metrics)
             )
         ranking_rows.sort(
-            key=lambda item: (-item[2], -item[3]["win_count"], item[1], item[0])
+            key=lambda item: (
+                -item[3]["win_count"],
+                -item[3]["participation_count"],
+                item[1],
+                item[0],
+            )
+        )
+        bidder_only_rows.sort(
+            key=lambda item: (-item[3]["participation_count"], item[1], item[0])
         )
         builder.ranking(ranking_rows[: request.top_k])
+        builder.metrics["bidder_only_rankings"] = [
+            {
+                "rank": rank,
+                "key": key,
+                "name": name,
+                "score": round(float(score), 6),
+                "metrics": metrics,
+            }
+            for rank, (key, name, score, metrics) in enumerate(
+                bidder_only_rows[: request.top_k], start=1
+            )
+        ]
         builder.metrics.update(
             {
                 "similar_bid_count": len(rows),
                 "supplier_count": len(participation_counts),
                 "winner_count": len(win_counts),
+                "bidder_only_supplier_count": len(bidder_only_rows),
             }
         )
 
@@ -1734,6 +1781,18 @@ class ProcurementQuestionAnalysisService:
                 f"대상 기관 수주 건수 합계 1위는 {top['name']} "
                 f"({(top.get('metrics') or {}).get('award_count', 0)}건)입니다."
             )
+        if question_type in {
+            ProcurementQuestionType.COMPETITION_LANDSCAPE,
+            ProcurementQuestionType.MARKET_ECOSYSTEM,
+        } and not builder.rankings:
+            bidder_only_count = int(
+                builder.metrics.get("bidder_only_supplier_count") or 0
+            )
+            if bidder_only_count:
+                return (
+                    "유사 사업에서 수주 실적이 확인된 경쟁업체는 없습니다. "
+                    f"수주 없이 투찰만 한 업체는 {bidder_only_count}개입니다."
+                )
         top = builder.rankings[0]["name"] if builder.rankings else "순위 산정 대상 없음"
         return (
             f"{label} 결과, 근거 {len(builder.evidence)}건과 관계 노드 "
@@ -1785,6 +1844,8 @@ class ProcurementQuestionAnalysisService:
             "rankings는 모든 대상 기관에서 실제 수주한 공통 업체만의 순위입니다. "
             "공통 업체가 0개이면 기관별 업체 순위를 대신 제시하지 말고 공통 수주업체가 없다고만 답하세요. "
             "공통 업체 순위의 award_count는 agency_awards에 있는 기관별 수주 건수의 합계이며, 기관별 값도 함께 설명하세요. "
+            "경쟁구도 분석의 rankings에는 수주 실적이 있는 업체만 있습니다. "
+            "bidder_only_rankings는 실제 투찰했지만 수주 건수가 0인 업체이므로 수주업체나 주요 경쟁업체라고 표현하지 말고 투찰 경쟁업체로 분리하세요. "
             "질문 대상 기관은 filters의 agency_name에 적힌 기관으로만 한정하세요. "
             "other_agency_scope의 contract_count를 질문 대상 기관의 수주 건수로 절대 표현하지 마세요. "
             "다른 기관은 other_agency_scope의 실제 계약 행에 존재할 때만 거래기관으로 설명하세요. "
