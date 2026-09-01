@@ -232,6 +232,27 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("cy.resize();showAll()", rendered)
         self.assertIn("cy.ready(()=>requestAnimationFrame(resizeAndFit))", rendered)
 
+    def test_node_focus_expands_the_full_procurement_path(self) -> None:
+        rendered = relationship_graph_html(
+            [
+                {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+                {"id": "BidNotice:B", "label": "BidNotice", "name": "공고 B"},
+                {"id": "Contract:C", "label": "Contract", "name": "계약 C"},
+                {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+            ],
+            [
+                {"source": "Agency:A", "target": "BidNotice:B", "relationship": "ISSUED"},
+                {"source": "BidNotice:B", "target": "Contract:C", "relationship": "RESULTED_IN"},
+                {"source": "Contract:C", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            ],
+        )
+
+        self.assertIn("procurementPathNeighborhood", rendered)
+        self.assertIn("['BidNotice','Contract','Agency']", rendered)
+        self.assertIn("['BidNotice','Contract','Supplier']", rendered)
+        self.assertIn("수주 경로", rendered)
+        self.assertIn("removeClass('focused').addClass('faded')", rendered)
+
     def test_two_target_agencies_are_both_emphasized(self) -> None:
         rendered = relationship_graph_html(
             [

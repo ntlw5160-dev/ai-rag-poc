@@ -555,7 +555,7 @@ def relationship_graph_html(
         <div id="detailProperties" class="detail-properties"></div>
       </div>
     </aside>
-    <div id="nodeInfo" class="node-info">노드를 선택하면 전체 이름과 직접 연결 관계를 확인할 수 있습니다.</div>
+    <div id="nodeInfo" class="node-info">노드를 선택하면 업체·공고·계약·기관으로 이어지는 수주 경로를 확인할 수 있습니다.</div>
     <div id="loadError" class="load-error" hidden>동적 그래프 라이브러리를 불러오지 못했습니다. 네트워크 연결 후 새로고침해 주세요.</div>
   </div>
 </div>
@@ -625,23 +625,42 @@ def relationship_graph_html(
     }});
   }};
   const fitShown=()=>{{arrangeVisible();cy.animate({{fit:{{eles:shown(),padding:{34 if compact else 48}}},duration:220}});}};
-  const clearFocus=()=>{{cy.elements().removeClass('faded focused');info.textContent='노드를 선택하면 숨겨진 이웃을 확장하고 직접 연결 관계를 강조합니다.';}};
+  const clearFocus=()=>{{cy.elements().removeClass('faded focused');info.textContent='노드를 선택하면 숨겨진 수주 경로를 확장하고 관련 기관·사업·업체를 강조합니다.';}};
+  const procurementPathNeighborhood=node=>{{
+    const label=node.data('label');
+    let allowedLabels=null,terminalLabels=new Set(),maxDepth=1;
+    if(label==='Supplier'){{allowedLabels=new Set(['BidNotice','Contract','Agency']);terminalLabels=new Set(['Agency']);maxDepth=3;}}
+    else if(label==='Agency'){{allowedLabels=new Set(['BidNotice','Contract','Supplier']);terminalLabels=new Set(['Supplier']);maxDepth=3;}}
+    else if(label==='BidNotice'||label==='Contract'){{allowedLabels=new Set(['Agency','BidNotice','Contract','Supplier']);terminalLabels=new Set(['Agency','Supplier']);maxDepth=3;}}
+    if(!allowedLabels)return node.closedNeighborhood();
+    let focusNodes=cy.collection().union(node),frontier=cy.collection().union(node);
+    for(let depth=0;depth<maxDepth;depth++){{
+      const expandable=frontier.filter(item=>!terminalLabels.has(item.data('label')));
+      const next=expandable.neighborhood('node').filter(item=>allowedLabels.has(item.data('label'))).difference(focusNodes);
+      if(next.length===0)break;
+      focusNodes=focusNodes.union(next);frontier=next;
+    }}
+    return focusNodes.union(focusNodes.edgesWith(focusNodes));
+  }};
   cy.on('tap','node',event=>{{
-    const node=event.target, neighborhood=node.closedNeighborhood();
+    const node=event.target, neighborhood=procurementPathNeighborhood(node),focusNodes=neighborhood.nodes();
     neighborhood.removeClass('hidden');
     neighborhood.nodes().connectedEdges().filter(edge=>!edge.source().hasClass('hidden')&&!edge.target().hasClass('hidden')).removeClass('hidden');
     arrangeVisible();
-    cy.elements().addClass('faded');neighborhood.removeClass('faded').addClass('focused');
+    cy.elements().removeClass('focused').addClass('faded');neighborhood.removeClass('faded').addClass('focused');
     const relations=node.connectedEdges().map(edge=>edge.data('relationship')).filter(Boolean);
     const relationText=[...new Set(relations)].slice(0,4).join(' · ');
-    info.textContent=`${{node.data('type_name')}} · ${{node.data('name')}} · 직접 연결 ${{node.degree()}}건${{relationText?' · '+relationText:''}}`;
+    info.textContent=`${{node.data('type_name')}} · ${{node.data('name')}} · 수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드${{relationText?' · '+relationText:''}}`;
     detailEmpty.hidden=true;detailContent.hidden=false;
     document.getElementById('detailType').textContent=node.data('type_name');
     document.getElementById('detailName').textContent=node.data('name');
-    document.getElementById('detailCount').textContent=`직접 연결 ${{node.degree()}}건`;
+    document.getElementById('detailCount').textContent=`수주 경로 ${{Math.max(0,focusNodes.length-1)}}개 노드`;
     const relationCounts={{}};node.connectedEdges().forEach(edge=>{{const key=edge.data('relationship')||'관계';relationCounts[key]=(relationCounts[key]||0)+1;}});
     const relationList=document.getElementById('detailRelations');relationList.innerHTML='';Object.entries(relationCounts).slice(0,6).forEach(([name,count])=>{{const li=document.createElement('li');li.textContent=`${{name}} · ${{count}}건`;relationList.appendChild(li);}});
-    const neighborList=document.getElementById('detailNeighbors');neighborList.innerHTML='';node.neighborhood('node').slice(0,6).forEach(neighbor=>{{const li=document.createElement('li');li.textContent=`${{neighbor.data('type_name')}} · ${{neighbor.data('name')}}`;neighborList.appendChild(li);}});
+    const selectedLabel=node.data('label');
+    const targetPriority=target=>selectedLabel==='Supplier'&&target.data('label')==='Agency'?0:selectedLabel==='Agency'&&target.data('label')==='Supplier'?0:['Agency','Supplier'].includes(target.data('label'))?1:2;
+    const connectedTargets=focusNodes.filter(target=>target.id()!==node.id()).toArray().sort((a,b)=>targetPriority(a)-targetPriority(b)||String(a.data('name')).localeCompare(String(b.data('name')))).slice(0,8);
+    const neighborList=document.getElementById('detailNeighbors');neighborList.innerHTML='';connectedTargets.forEach(neighbor=>{{const li=document.createElement('li');li.textContent=`${{neighbor.data('type_name')}} · ${{neighbor.data('name')}}`;neighborList.appendChild(li);}});
     const propertyHost=document.getElementById('detailProperties');propertyHost.innerHTML='';const properties=node.data('properties')||{{}};Object.entries(properties).filter(([key,value])=>propertyLabels[key]&&value!==null&&value!==''&&typeof value!=='object').slice(0,6).forEach(([key,value])=>{{const tag=document.createElement('span');const readable=value===true?'예':value===false?'아니오':String(value).slice(0,28);tag.textContent=`${{propertyLabels[key]}} · ${{readable}}`;propertyHost.appendChild(tag);}});
   }});
   cy.on('tap',event=>{{if(event.target===cy)clearFocus();}});
