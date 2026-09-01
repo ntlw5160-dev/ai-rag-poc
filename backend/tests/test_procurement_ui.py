@@ -19,6 +19,7 @@ from procurement_ui import (  # noqa: E402
     merge_other_agency_business_rows,
     relationship_graph_html,
     result_graph_view_mode,
+    scoped_agency_graph,
     search_supplier_nodes,
 )
 
@@ -201,6 +202,32 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertNotIn(
             "BidNotice:unlinked",
             {str(edge[endpoint]) for edge in filtered_edges for endpoint in ("source", "target")},
+        )
+
+    def test_scoped_supplier_graph_removes_unrequested_procurement_agency(self) -> None:
+        nodes = [
+            {"id": "Agency:HIRA", "label": "Agency", "name": "건강보험심사평가원"},
+            {"id": "Agency:PPS", "label": "Agency", "name": "조달청"},
+            {"id": "Contract:C", "label": "Contract", "name": "IT 유지관리"},
+            {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+        ]
+        edges = [
+            {"source": "Agency:HIRA", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Agency:PPS", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Contract:C", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+        ]
+
+        filtered_nodes, filtered_edges = scoped_agency_graph(
+            nodes,
+            edges,
+            ["건강보험심사평가원"],
+        )
+
+        self.assertNotIn("Agency:PPS", {node["id"] for node in filtered_nodes})
+        self.assertIn("Agency:HIRA", {node["id"] for node in filtered_nodes})
+        self.assertIn("Contract:C", {node["id"] for node in filtered_nodes})
+        self.assertTrue(
+            all("Agency:PPS" not in (edge["source"], edge["target"]) for edge in filtered_edges)
         )
 
     def test_supplier_search_matches_partial_name_and_ignores_spaces(self) -> None:

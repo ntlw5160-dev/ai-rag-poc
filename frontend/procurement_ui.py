@@ -498,6 +498,44 @@ def awarded_supplier_path_graph(
     return filtered_nodes, filtered_edges
 
 
+def scoped_agency_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    agency_names: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Remove co-procuring agencies that were not named in a scoped question."""
+    normalize = lambda value: "".join(str(value or "").split()).casefold()
+    normalized_scope = {
+        normalize(name) for name in agency_names if normalize(name)
+    }
+    if not normalized_scope:
+        return nodes, edges
+    target_agency_ids = {
+        str(node.get("id"))
+        for node in nodes
+        if node.get("label") == "Agency"
+        and normalize(node.get("name")) in normalized_scope
+    }
+    if not target_agency_ids:
+        return nodes, edges
+    excluded_agency_ids = {
+        str(node.get("id"))
+        for node in nodes
+        if node.get("label") == "Agency"
+        and str(node.get("id")) not in target_agency_ids
+    }
+    filtered_nodes = [
+        node for node in nodes if str(node.get("id")) not in excluded_agency_ids
+    ]
+    filtered_edges = [
+        edge
+        for edge in edges
+        if str(edge.get("source")) not in excluded_agency_ids
+        and str(edge.get("target")) not in excluded_agency_ids
+    ]
+    return filtered_nodes, filtered_edges
+
+
 def _business_domain_pattern_graph(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],

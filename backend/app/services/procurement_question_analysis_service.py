@@ -662,6 +662,15 @@ class ProcurementQuestionAnalysisService:
             "it_categories": request.it_categories,
             "bid_notice_no": exact_bid_notice_no,
             "graph_view_mode": selected_graph_view,
+            "agency_names": (
+                agency_names
+                if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP
+                else supplier_agency_names
+                if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION
+                else [agency_name]
+                if question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP
+                else []
+            ),
         }
         answer = self._fallback_answer(question_type, builder)
         if request.generate_summary and builder.evidence:
@@ -821,6 +830,8 @@ class ProcurementQuestionAnalysisService:
               AND left(toString(bid.notice_date), 10) <= $end_date
             OPTIONAL MATCH (bid)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (bid)-[:RESULTED_IN]->(contract:Contract)-[:AWARDED_TO]->(supplier:Supplier)
+            OPTIONAL MATCH (direct_winner:Supplier)-[winner_participation:PARTICIPATED_IN]->(bid)
+            WHERE coalesce(winner_participation.is_winner, false)
             RETURN agency.agency_code AS agency_key, agency.name AS agency_name,
                    analyzed_bid_total, analyzed_contract_count, participant_supplier_count,
                    bid.bid_key AS bid_key, bid.bid_notice_no AS bid_notice_no,
@@ -830,11 +841,16 @@ class ProcurementQuestionAnalysisService:
                    toString(bid.notice_date) AS notice_date,
                    collect(DISTINCT category.name) AS categories,
                    collect(DISTINCT {key: supplier.supplier_key, name: supplier.name}) AS suppliers,
-                   collect(DISTINCT {
-                       key: supplier.supplier_key,
-                       name: supplier.name,
-                       contract_key: contract.contract_key
-                   }) AS awards
+                    collect(DISTINCT {
+                        key: supplier.supplier_key,
+                        name: supplier.name,
+                        contract_key: contract.contract_key
+                    }) AS awards,
+                    collect(DISTINCT {
+                        key: direct_winner.supplier_key,
+                        name: direct_winner.name,
+                        contract_key: contract.contract_key
+                    }) AS direct_awards
             ORDER BY notice_date DESC
             LIMIT $row_limit
             """,
@@ -898,7 +914,17 @@ class ProcurementQuestionAnalysisService:
                 category_counts[category] += 1
                 category_node = builder.node("Category", category, category)
                 builder.edge(bid_node, category_node, "IN_CATEGORY")
-            awards = row.get("awards") or row.get("suppliers") or []
+            direct_awards = [
+                supplier
+                for supplier in (row.get("direct_awards") or [])
+                if supplier and supplier.get("key")
+            ]
+            contract_awards = [
+                supplier
+                for supplier in (row.get("awards") or row.get("suppliers") or [])
+                if supplier and supplier.get("key")
+            ]
+            awards = direct_awards or contract_awards
             for supplier in awards:
                 if not supplier or not supplier.get("key"):
                     continue
@@ -1301,6 +1327,7 @@ class ProcurementQuestionAnalysisService:
                   }
               )
             OPTIONAL MATCH (agency:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
+            WHERE size($agency_names) = 0 OR agency.name IN $agency_names
             OPTIONAL MATCH (contract)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (contract)-[:USES_TECH]->(technology:Technology)
             RETURN supplier.supplier_key AS supplier_key, supplier.name AS supplier_name,
@@ -1583,7 +1610,7 @@ class ProcurementQuestionAnalysisService:
                 for item in (row.get("direct_winners") or [])
                 if item and item.get("key")
             ]
-            winners = contract_winners or direct_winners
+            winners = direct_winners or contract_winners
             for winner in winners:
                 key = (str(winner["key"]), str(winner.get("name") or winner["key"]))
                 award_identity = (str(contract_key or row.get("bid_key")), key[0])

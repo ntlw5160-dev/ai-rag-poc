@@ -138,11 +138,11 @@ class ProcurementAnalysisTests(unittest.TestCase):
                         "contract_title": "정보시스템 통합유지관리 계약",
                         "contract_date": "2022-12-01",
                         "contract_amount": 100,
-                        "contract_winners": [{"key": "W-1", "name": "(주)한국정보기술단"}],
-                        "direct_winners": [
+                        "contract_winners": [
                             {"key": "W-1", "name": "(주)한국정보기술단"},
-                            {"key": "P-1", "name": "투찰업체"},
+                            {"key": "P-1", "name": "계약 연결 오염업체"},
                         ],
+                        "direct_winners": [{"key": "W-1", "name": "(주)한국정보기술단"}],
                     }
                 ]
 
@@ -357,6 +357,46 @@ class ProcurementAnalysisTests(unittest.TestCase):
             supplier_ids,
             {"Supplier:W1", "Supplier:W2", "Supplier:W3"},
         )
+
+    def test_agency_graph_prefers_direct_bid_winner_over_contract_links(self) -> None:
+        class FakeGraph:
+            def run(self, query, parameters=None):
+                return [
+                    {
+                        "agency_key": "A1",
+                        "agency_name": "건강보험심사평가원",
+                        "bid_key": "20230334713:000",
+                        "bid_title": "2023-2025년 정보통신시스템 유지관리 용역",
+                        "business_type": "용역",
+                        "is_it": True,
+                        "it_categories": ["유지보수"],
+                        "notice_date": "2023-03-22",
+                        "categories": [],
+                        "awards": [
+                            {"key": "NDS", "name": "(주)엔디에스", "contract_key": "C1"},
+                            {"key": "M1", "name": "주식회사 엠티데이타", "contract_key": "C1"},
+                            {"key": "M2", "name": "(주)지에프티", "contract_key": "C1"},
+                            {"key": "M3", "name": "주식회사 태진티엔에스", "contract_key": "C1"},
+                        ],
+                        "direct_awards": [
+                            {"key": "NDS", "name": "(주)엔디에스", "contract_key": "C1"}
+                        ],
+                    }
+                ]
+
+        builder = ResultBuilder()
+        ProcurementQuestionAnalysisService(FakeGraph())._agency_relationship(
+            builder,
+            ProcurementAnalysisRequest(question="기관 수주업체를 보여줘"),
+            "건강보험심사평가원",
+        )
+
+        supplier_names = {
+            node["name"]
+            for node in builder.nodes.values()
+            if node.get("label") == "Supplier"
+        }
+        self.assertEqual(supplier_names, {"(주)엔디에스"})
 
     def test_extracts_explicit_subject_and_period_from_question(self) -> None:
         question = (
@@ -1119,6 +1159,7 @@ class ProcurementAnalysisTests(unittest.TestCase):
 
         self.assertIn("size($agency_names) = 0", graph.query)
         self.assertIn("scoped_agency.name IN $agency_names", graph.query)
+        self.assertIn("OR agency.name IN $agency_names", graph.query)
         self.assertEqual(
             graph.parameters["agency_names"],
             ["국민건강보험공단", "건강보험심사평가원"],

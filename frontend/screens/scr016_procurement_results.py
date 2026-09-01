@@ -16,6 +16,7 @@ from procurement_ui import (
     merge_other_agency_business_rows,
     relationship_graph_html,
     result_graph_view_mode,
+    scoped_agency_graph,
 )
 from utils import init_session, require_login, show_api_error
 
@@ -503,6 +504,16 @@ def _render_relationship_graph(result: dict, analysis_run_id: int) -> None:
     """Render graph controls without rerunning and resetting the parent tabs."""
     nodes, edges = result.get("graph_nodes") or [], result.get("graph_edges") or []
     graph_mode = result_graph_view_mode(result)
+    filters = result.get("filters") or {}
+    scoped_agency_names = list(filters.get("agency_names") or [])
+    if not scoped_agency_names and filters.get("agency_name"):
+        scoped_agency_names = [
+            name.strip()
+            for name in str(filters["agency_name"]).split(" · ")
+            if name.strip()
+        ]
+    if graph_mode == "supplier_timeline" and scoped_agency_names:
+        nodes, edges = scoped_agency_graph(nodes, edges, scoped_agency_names)
     ranking_mode = str((result.get("metrics") or {}).get("target_agency_ranking_mode") or "")
     if graph_mode == "procurement_path" and ranking_mode in {
         "single_agency_repeat_awards",
@@ -787,6 +798,20 @@ preview_nodes, preview_edges = filter_relationship_graph(
     result.get("graph_nodes") or [],
     result.get("graph_edges") or [],
 )
+preview_filters = result.get("filters") or {}
+preview_agency_names = list(preview_filters.get("agency_names") or [])
+if not preview_agency_names and preview_filters.get("agency_name"):
+    preview_agency_names = [
+        name.strip()
+        for name in str(preview_filters["agency_name"]).split(" · ")
+        if name.strip()
+    ]
+if graph_view_mode == "supplier_timeline" and preview_agency_names:
+    preview_nodes, preview_edges = scoped_agency_graph(
+        preview_nodes,
+        preview_edges,
+        preview_agency_names,
+    )
 preview_ranking_mode = str(
     (result.get("metrics") or {}).get("target_agency_ranking_mode") or ""
 )
