@@ -63,6 +63,17 @@ def classify_question(
     if requested_type != ProcurementQuestionType.AUTO:
         return requested_type
     text = (question or "").replace(" ", "")
+    # An explicitly named supplier followed across projects/years is a supplier
+    # timeline question even when the sentence also names one or more agencies.
+    supplier_timeline_keywords = (
+        "연도별로보여",
+        "연도별수주",
+        "수행분야가어떻게달라",
+        "기관과IT분야를연결",
+        "업체를따라",
+    )
+    if any(keyword.casefold() in text.casefold() for keyword in supplier_timeline_keywords):
+        return ProcurementQuestionType.SUPPLIER_EXPANSION
     rules = (
         (ProcurementQuestionType.MAINTENANCE_RELATIONSHIP, ("유지보수", "통합유지", "운영사업자")),
         (ProcurementQuestionType.MARKET_ECOSYSTEM, ("생태계", "전체관계", "연결돼", "연결되어")),
@@ -81,7 +92,10 @@ def classify_question(
                 "상위업체를선정",
             ),
         ),
-        (ProcurementQuestionType.SUPPLIER_EXPANSION, ("사업영역", "사업을넓", "확장", "새롭게거래")),
+        (
+            ProcurementQuestionType.SUPPLIER_EXPANSION,
+            ("사업영역", "사업을넓", "확장", "새롭게거래", "특정업체"),
+        ),
     )
     for question_type, keywords in rules:
         if any(keyword in text for keyword in keywords):
@@ -438,6 +452,11 @@ class ProcurementQuestionAnalysisService:
             raise ProcurementAnalysisError(
                 "업체 사업영역 확장 분석에는 분석할 업체명이 필요합니다. 질문에 업체명을 명시하세요."
             )
+        supplier_agency_names: list[str] = []
+        if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
+            # Resolve only agencies explicitly mentioned in a supplier question.
+            # If none are mentioned, keep the existing nationwide scope.
+            supplier_agency_names = self._resolve_entity_names("Agency", request.question)
         selected_graph_view = graph_view_mode(
             request.question,
             question_type,
@@ -538,7 +557,12 @@ class ProcurementQuestionAnalysisService:
                     common_only=selected_graph_view == "common_supplier",
                 )
             elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
-                self._supplier_expansion(builder, request, supplier_name)
+                self._supplier_expansion(
+                    builder,
+                    request,
+                    supplier_name,
+                    agency_names=supplier_agency_names,
+                )
             elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
                 self._maintenance_relationship(builder, request, agency_name)
             else:
@@ -563,7 +587,12 @@ class ProcurementQuestionAnalysisService:
                         common_only=selected_graph_view == "common_supplier",
                     )
                 elif question_type == ProcurementQuestionType.SUPPLIER_EXPANSION:
-                    self._supplier_expansion(type_builder, type_request, supplier_name)
+                    self._supplier_expansion(
+                        type_builder,
+                        type_request,
+                        supplier_name,
+                        agency_names=supplier_agency_names,
+                    )
                 elif question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP:
                     self._maintenance_relationship(type_builder, type_request, agency_name)
                 else:
@@ -620,6 +649,9 @@ class ProcurementQuestionAnalysisService:
                 if question_type == ProcurementQuestionType.AGENCY_RELATIONSHIP
                 else agency_name
                 if question_type == ProcurementQuestionType.MAINTENANCE_RELATIONSHIP
+                else " · ".join(supplier_agency_names)
+                if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION
+                and supplier_agency_names
                 else request.agency_name
             ),
             "supplier_name": supplier_name if question_type == ProcurementQuestionType.SUPPLIER_EXPANSION else request.supplier_name,
@@ -1193,7 +1225,10 @@ class ProcurementQuestionAnalysisService:
         builder: ResultBuilder,
         request: ProcurementAnalysisRequest,
         supplier_name: str,
+        *,
+        agency_names: list[str] | None = None,
     ) -> None:
+        agency_names = agency_names or []
         rows = self.graph.run(
             """
             MATCH (supplier:Supplier)
@@ -1208,6 +1243,13 @@ class ProcurementQuestionAnalysisService:
               AND contract.contract_date IS NOT NULL
               AND left(toString(contract.contract_date), 10) >= $start_date
               AND left(toString(contract.contract_date), 10) <= $end_date
+              AND (
+                  size($agency_names) = 0
+                  OR EXISTS {
+                      MATCH (scoped_agency:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
+                      WHERE scoped_agency.name IN $agency_names
+                  }
+              )
             OPTIONAL MATCH (agency:Agency)-[:SIGNED|DEMANDED_CONTRACT]->(contract)
             OPTIONAL MATCH (contract)-[:IN_CATEGORY]->(category:Category)
             OPTIONAL MATCH (contract)-[:USES_TECH]->(technology:Technology)
@@ -1225,7 +1267,11 @@ class ProcurementQuestionAnalysisService:
             ORDER BY contract_date
             LIMIT $row_limit
             """,
-            {**self._base_params(request), "supplier_name": supplier_name},
+            {
+                **self._base_params(request),
+                "supplier_name": supplier_name,
+                "agency_names": agency_names,
+            },
         )
         # One procurement contract can be connected to multiple IT domains or
         # can arrive through multiple contract API views. Count the business

@@ -635,6 +635,19 @@ class ProcurementAnalysisTests(unittest.TestCase):
             ProcurementQuestionType.AGENCY_RELATIONSHIP,
         )
 
+    def test_supplier_yearly_path_question_is_classified_as_supplier_expansion(self) -> None:
+        self.assertEqual(
+            classify_question(
+                (
+                    "주식회사 엠티데이타가 2022년부터 2025년까지 국민건강보험공단과 "
+                    "건강보험심사평가원에서 수주한 사업을 연도별로 보여줘. "
+                    "각 사업의 기관과 IT 분야를 연결해서 보여줘."
+                ),
+                ProcurementQuestionType.AUTO,
+            ),
+            ProcurementQuestionType.SUPPLIER_EXPANSION,
+        )
+
     def test_builds_safe_korean_fulltext_query(self) -> None:
         query = build_fulltext_query("AI 기반 공공조달 관계분석 시스템 (클라우드)")
         self.assertIn('"AI"', query)
@@ -1071,6 +1084,37 @@ class ProcurementAnalysisTests(unittest.TestCase):
         self.assertIn("ORDER BY notice_date DESC", graph.queries[2])
         self.assertNotIn("ORDER BY bid.notice_date", "\n".join(graph.queries))
         self.assertNotIn("ORDER BY contract.contract_date", "\n".join(graph.queries))
+
+    def test_supplier_expansion_can_scope_contracts_to_named_agencies(self) -> None:
+        class FakeGraph:
+            def __init__(self) -> None:
+                self.query = ""
+                self.parameters: dict[str, object] = {}
+
+            def run(self, query, parameters=None):
+                self.query = query
+                self.parameters = parameters or {}
+                return []
+
+        graph = FakeGraph()
+        service = ProcurementQuestionAnalysisService(graph)
+        service._supplier_expansion(
+            ResultBuilder(),
+            ProcurementAnalysisRequest(
+                question="엠티데이타의 연도별 사업",
+                generate_summary=False,
+                use_gds=False,
+            ),
+            "주식회사 엠티데이타",
+            agency_names=["국민건강보험공단", "건강보험심사평가원"],
+        )
+
+        self.assertIn("size($agency_names) = 0", graph.query)
+        self.assertIn("scoped_agency.name IN $agency_names", graph.query)
+        self.assertEqual(
+            graph.parameters["agency_names"],
+            ["국민건강보험공단", "건강보험심사평가원"],
+        )
 
     def test_other_agency_query_inherits_it_classification_from_related_bid(self) -> None:
         class FakeGraph:

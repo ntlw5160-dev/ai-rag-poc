@@ -57,6 +57,9 @@ RELATIONSHIP_LABELS = {
     "COMMON_AWARDEE": "공통 수주",
     "REPEAT_AWARDEE": "반복 수주",
     "SUPPLIED_AGENCY": "수행 기관",
+    "SUPPLIER_PROJECT": "수주 사업",
+    "PERFORMED_FOR": "수행 기관",
+    "OBSERVED_IN_YEAR": "수행 연도",
     "OPERATES_IN_DOMAIN": "사업영역",
     "ACTIVE_IN_YEAR": "연도별 수행",
     "IN_YEAR": "수행 연도",
@@ -407,16 +410,262 @@ def filter_relationship_graph(
     return filtered_nodes, filtered_edges
 
 
+def _business_domain_pattern_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build mirrored, evidence-backed domain-project-supplier paths."""
+    node_by_id = {str(node.get("id")): node for node in nodes}
+    work_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") in {"BidNotice", "Contract"}
+    }
+    supplier_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "Supplier"
+    }
+    domain_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "ITDomain"
+    }
+    supplier_works: dict[str, set[str]] = defaultdict(set)
+    work_domains: dict[str, set[str]] = defaultdict(set)
+    for edge in edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        relationship = str(edge.get("relationship") or "")
+        if relationship == "AWARDED_TO" and source in work_ids and target in supplier_ids:
+            supplier_works[target].add(source)
+        if relationship == "IN_IT_DOMAIN" and source in work_ids and target in domain_ids:
+            work_domains[source].add(target)
+
+    pattern_nodes: dict[str, dict[str, Any]] = {}
+    pattern_edges: list[dict[str, Any]] = []
+    for supplier_id in sorted(
+        supplier_works,
+        key=lambda item: str(node_by_id.get(item, {}).get("name") or item),
+    ):
+        domain_works: dict[str, set[str]] = defaultdict(set)
+        for work_id in supplier_works[supplier_id]:
+            for domain_id in work_domains.get(work_id, set()):
+                domain_works[domain_id].add(work_id)
+        distinct_works = set().union(*domain_works.values()) if domain_works else set()
+        if len(domain_works) < 2 or len(distinct_works) < 2:
+            continue
+
+        supplier = dict(node_by_id[supplier_id])
+        supplier_properties = dict(supplier.get("properties") or {})
+        supplier_properties.update({"visual_column": 2, "visual_column_name": "업체"})
+        supplier["properties"] = supplier_properties
+        pattern_nodes[supplier_id] = supplier
+
+        ordered_domains = sorted(
+            domain_works,
+            key=lambda domain_id: (
+                -len(domain_works[domain_id]),
+                str(node_by_id.get(domain_id, {}).get("name") or domain_id),
+            ),
+        )[:6]
+        work_domain_frequency = Counter(
+            work_id for works in domain_works.values() for work_id in works
+        )
+        representative_work_by_domain: dict[str, str] = {}
+        used_work_ids: set[str] = set()
+        for domain_id in ordered_domains:
+            candidates = sorted(
+                domain_works[domain_id],
+                key=lambda work_id: (
+                    work_domain_frequency[work_id],
+                    str(node_by_id.get(work_id, {}).get("name") or work_id),
+                ),
+            )
+            representative = next(
+                (work_id for work_id in candidates if work_id not in used_work_ids),
+                None,
+            )
+            if representative:
+                representative_work_by_domain[domain_id] = representative
+                used_work_ids.add(representative)
+        ordered_domains = [
+            domain_id
+            for domain_id in ordered_domains
+            if domain_id in representative_work_by_domain
+        ]
+        for domain_index, domain_id in enumerate(ordered_domains):
+            side = "left" if domain_index % 2 == 0 else "right"
+            domain_column = 0 if side == "left" else 4
+            work_column = 1 if side == "left" else 3
+            domain_clone_id = f"PatternDomain:{supplier_id}:{side}:{domain_id}"
+            domain = dict(node_by_id[domain_id])
+            domain["id"] = domain_clone_id
+            domain_properties = dict(domain.get("properties") or {})
+            domain_properties.update(
+                {
+                    "original_node_id": domain_id,
+                    "visual_column": domain_column,
+                    "visual_column_name": "IT 분야",
+                }
+            )
+            domain["properties"] = domain_properties
+            pattern_nodes[domain_clone_id] = domain
+
+            selected_works = [representative_work_by_domain[domain_id]]
+            for work_id in selected_works:
+                work_clone_id = f"PatternWork:{supplier_id}:{domain_id}:{work_id}"
+                work = dict(node_by_id[work_id])
+                work["id"] = work_clone_id
+                work_properties = dict(work.get("properties") or {})
+                work_properties.update(
+                    {
+                        "original_node_id": work_id,
+                        "visual_column": work_column,
+                        "visual_column_name": "수주사업",
+                    }
+                )
+                work["properties"] = work_properties
+                pattern_nodes[work_clone_id] = work
+                pattern_edges.append(
+                    {
+                        "source": work_clone_id,
+                        "target": domain_clone_id,
+                        "relationship": "IN_IT_DOMAIN",
+                        "properties": {"pattern_path": True},
+                    }
+                )
+                if side == "left":
+                    pattern_edges.append(
+                        {
+                            "source": work_clone_id,
+                            "target": supplier_id,
+                            "relationship": "AWARDED_TO",
+                            "properties": {"pattern_path": True},
+                        }
+                    )
+                else:
+                    pattern_edges.append(
+                        {
+                            "source": supplier_id,
+                            "target": work_clone_id,
+                            "relationship": "SUPPLIER_PROJECT",
+                            "properties": {"pattern_path": True},
+                        }
+                    )
+    return list(pattern_nodes.values()), pattern_edges
+
+
+def _supplier_timeline_graph(
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build supplier-project-agency/domain-year paths for timeline questions."""
+    node_by_id = {str(node.get("id")): node for node in nodes}
+    work_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") in {"BidNotice", "Contract"}
+    }
+    supplier_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "Supplier"
+    }
+    agency_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "Agency"
+    }
+    domain_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "ITDomain"
+    }
+    year_ids = {
+        node_id
+        for node_id, node in node_by_id.items()
+        if str(node.get("label") or "") == "Year"
+    }
+    work_suppliers: dict[str, set[str]] = defaultdict(set)
+    work_agencies: dict[str, set[str]] = defaultdict(set)
+    work_domains: dict[str, set[str]] = defaultdict(set)
+    work_years: dict[str, set[str]] = defaultdict(set)
+    for edge in edges:
+        source, target = str(edge.get("source")), str(edge.get("target"))
+        relationship = str(edge.get("relationship") or "")
+        if relationship == "AWARDED_TO" and source in work_ids and target in supplier_ids:
+            work_suppliers[source].add(target)
+        if source in agency_ids and target in work_ids:
+            work_agencies[target].add(source)
+        if relationship == "IN_IT_DOMAIN" and source in work_ids and target in domain_ids:
+            work_domains[source].add(target)
+        if relationship == "IN_YEAR" and source in work_ids and target in year_ids:
+            work_years[source].add(target)
+
+    timeline_nodes: dict[str, dict[str, Any]] = {}
+    timeline_edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def add_node(node_id: str, column: int, column_name: str) -> None:
+        if node_id not in node_by_id:
+            return
+        node = dict(node_by_id[node_id])
+        properties = dict(node.get("properties") or {})
+        properties.update({"visual_column": column, "visual_column_name": column_name})
+        node["properties"] = properties
+        timeline_nodes[node_id] = node
+
+    def add_edge(source: str, target: str, relationship: str) -> None:
+        timeline_edges[(source, target, relationship)] = {
+            "source": source,
+            "target": target,
+            "relationship": relationship,
+            "properties": {"timeline_path": True},
+        }
+
+    ordered_works = sorted(
+        (work_id for work_id in work_ids if work_suppliers.get(work_id)),
+        key=lambda work_id: (
+            str(
+                (node_by_id.get(work_id, {}).get("properties") or {}).get("notice_date")
+                or (node_by_id.get(work_id, {}).get("properties") or {}).get("contract_date")
+                or ""
+            ),
+            str(node_by_id.get(work_id, {}).get("name") or work_id),
+        ),
+    )
+    for work_id in ordered_works:
+        add_node(work_id, 1, "수주사업")
+        for supplier_id in work_suppliers[work_id]:
+            add_node(supplier_id, 0, "업체")
+            add_edge(supplier_id, work_id, "SUPPLIER_PROJECT")
+
+        for agency_id in sorted(work_agencies.get(work_id, set())):
+            add_node(agency_id, 2, "수행기관")
+            add_edge(work_id, agency_id, "PERFORMED_FOR")
+            for year_id in sorted(work_years.get(work_id, set())):
+                add_node(year_id, 4, "연도")
+                add_edge(agency_id, year_id, "OBSERVED_IN_YEAR")
+        for domain_id in sorted(work_domains.get(work_id, set())):
+            add_node(domain_id, 3, "IT 분야")
+            add_edge(work_id, domain_id, "IN_IT_DOMAIN")
+            for year_id in sorted(work_years.get(work_id, set())):
+                add_node(year_id, 4, "연도")
+                add_edge(domain_id, year_id, "OBSERVED_IN_YEAR")
+    return list(timeline_nodes.values()), list(timeline_edges.values())
+
+
 def graph_mode_relationships(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
     graph_mode: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Keep only the node types that explain the selected exploration mode."""
+    if graph_mode == "business_domain_pattern":
+        return _business_domain_pattern_graph(nodes, edges)
+    if graph_mode == "supplier_timeline":
+        return _supplier_timeline_graph(nodes, edges)
     allowed_labels_by_mode = {
         "common_supplier": {"Agency", "BidNotice", "Contract", "Supplier"},
-        "supplier_timeline": {"Supplier", "BidNotice", "Contract", "Agency", "ITDomain", "Year"},
-        "business_domain_pattern": {"Supplier", "BidNotice", "Contract", "ITDomain"},
     }
     allowed_labels = allowed_labels_by_mode.get(graph_mode)
     if not allowed_labels:
@@ -450,7 +699,7 @@ def relationship_graph_html(
     mode_config = GRAPH_VIEW_MODES[graph_mode]
     compact = canvas_height <= 400
     tailored_mode = graph_mode != "procurement_path"
-    default_view = "showCore" if compact or tailored_mode else "showAll"
+    default_view = "showCore" if compact else "showAll"
     graph_hint = (
         "미리보기는 핵심 공고·업체만 표시합니다 · 상세 화면에서 전체 관계를 확인할 수 있습니다"
         if compact
@@ -552,6 +801,12 @@ def relationship_graph_html(
     }
 
     def graph_column(node_id: str, label: str) -> tuple[int, str]:
+        visual_properties = node_by_id.get(node_id, {}).get("properties") or {}
+        if visual_properties.get("visual_column") is not None:
+            return (
+                int(visual_properties["visual_column"]),
+                str(visual_properties.get("visual_column_name") or NODE_LABELS.get(label, label)),
+            )
         if graph_mode == "common_supplier":
             if label == "Agency":
                 column = agency_columns.get(node_id, 0)
@@ -569,9 +824,9 @@ def relationship_graph_html(
                 "Supplier": (0, "업체"),
                 "BidNotice": (1, "수주사업"),
                 "Contract": (1, "수주사업"),
-                "Agency": (2, "기관 / IT 분야"),
-                "ITDomain": (2, "기관 / IT 분야"),
-                "Year": (3, "연도"),
+                "Agency": (2, "수행기관"),
+                "ITDomain": (3, "IT 분야"),
+                "Year": (4, "연도"),
             }
             if label in mapping:
                 return mapping[label]
@@ -686,7 +941,7 @@ def relationship_graph_html(
 <div class="graph-shell">
   <div class="graph-toolbar">
     <div><b class="graph-mode-title">{html.escape(mode_config['title'])}</b><div class="legend">{legend}</div></div>
-    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView" aria-pressed="true">{html.escape(mode_config['core_button'])}</button><button id="allView" aria-pressed="false">{html.escape(mode_config['all_button'])}</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
+    <div class="buttons"><select id="relationshipFilter" title="관계 유형 필터">{relationship_filter_options}</select><button id="coreView" aria-pressed="false">{html.escape(mode_config['core_button'])}</button><button id="allView" aria-pressed="true">{html.escape(mode_config['all_button'])}</button><button id="zoomIn" title="확대">＋</button><button id="zoomOut" title="축소">－</button><button id="reset">초기화</button></div>
   </div>
   <div class="hint">{graph_hint}</div>
   <div class="graph-stage">

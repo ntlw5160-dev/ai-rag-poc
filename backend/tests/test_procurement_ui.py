@@ -291,24 +291,74 @@ class ProcurementUiTests(unittest.TestCase):
         self.assertIn("수주사업 펼치기", rendered)
         self.assertIn('const graphMode="common_supplier"', rendered)
         self.assertIn("edge.data('summary')===true", rendered)
-        self.assertIn("cy.resize();showCore()", rendered)
+        self.assertIn("cy.resize();showAll()", rendered)
 
-    def test_supplier_timeline_mode_keeps_year_and_uses_full_width(self) -> None:
-        rendered = relationship_graph_html(
-            [
-                {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
-                {"id": "Year:2025", "label": "Year", "name": "2025년"},
-            ],
-            [
-                {"source": "Supplier:S", "target": "Year:2025", "relationship": "ACTIVE_IN_YEAR", "properties": {"summary": True}},
-            ],
-            graph_mode="supplier_timeline",
-        )
+    def test_supplier_timeline_mode_builds_supplier_project_target_year_path(self) -> None:
+        nodes = [
+            {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+            {"id": "Contract:C", "label": "Contract", "name": "수주 사업"},
+            {"id": "Agency:A", "label": "Agency", "name": "기관 A"},
+            {"id": "ITDomain:D", "label": "ITDomain", "name": "데이터"},
+            {"id": "Year:2025", "label": "Year", "name": "2025년"},
+        ]
+        edges = [
+            {"source": "Contract:C", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "Agency:A", "target": "Contract:C", "relationship": "SIGNED_OR_DEMANDED"},
+            {"source": "Contract:C", "target": "ITDomain:D", "relationship": "IN_IT_DOMAIN"},
+            {"source": "Contract:C", "target": "Year:2025", "relationship": "IN_YEAR"},
+        ]
+
+        mode_nodes, mode_edges = graph_mode_relationships(nodes, edges, "supplier_timeline")
+        rendered = relationship_graph_html(nodes, edges, graph_mode="supplier_timeline")
 
         self.assertIn("업체의 기관·사업 관계와 시간 변화", rendered)
         self.assertIn("2025년", rendered)
         self.assertIn("#cy{position:absolute;left:0;right:0", rendered)
         self.assertIn("detail-panel{display:none", rendered)
+        columns = {
+            node["label"]: (node.get("properties") or {}).get("visual_column")
+            for node in mode_nodes
+        }
+        self.assertEqual(columns["Supplier"], 0)
+        self.assertEqual(columns["Contract"], 1)
+        self.assertEqual(columns["Agency"], 2)
+        self.assertEqual(columns["ITDomain"], 3)
+        self.assertEqual(columns["Year"], 4)
+        self.assertEqual(
+            {edge["relationship"] for edge in mode_edges},
+            {"SUPPLIER_PROJECT", "PERFORMED_FOR", "IN_IT_DOMAIN", "OBSERVED_IN_YEAR"},
+        )
+
+    def test_business_domain_mode_builds_mirrored_project_paths(self) -> None:
+        nodes = [
+            {"id": "Supplier:S", "label": "Supplier", "name": "업체 S"},
+            {"id": "BidNotice:L", "label": "BidNotice", "name": "AI 사업"},
+            {"id": "BidNotice:R", "label": "BidNotice", "name": "보안 사업"},
+            {"id": "ITDomain:AI", "label": "ITDomain", "name": "AI"},
+            {"id": "ITDomain:SEC", "label": "ITDomain", "name": "보안"},
+        ]
+        edges = [
+            {"source": "BidNotice:L", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "BidNotice:R", "target": "Supplier:S", "relationship": "AWARDED_TO"},
+            {"source": "BidNotice:L", "target": "ITDomain:AI", "relationship": "IN_IT_DOMAIN"},
+            {"source": "BidNotice:R", "target": "ITDomain:SEC", "relationship": "IN_IT_DOMAIN"},
+        ]
+
+        mode_nodes, mode_edges = graph_mode_relationships(
+            nodes, edges, "business_domain_pattern"
+        )
+
+        self.assertEqual(
+            {(node.get("properties") or {}).get("visual_column") for node in mode_nodes},
+            {0, 1, 2, 3, 4},
+        )
+        self.assertEqual(
+            [node["label"] for node in mode_nodes].count("BidNotice"), 2
+        )
+        self.assertEqual(
+            {edge["relationship"] for edge in mode_edges},
+            {"AWARDED_TO", "SUPPLIER_PROJECT", "IN_IT_DOMAIN"},
+        )
 
 
 if __name__ == "__main__":
