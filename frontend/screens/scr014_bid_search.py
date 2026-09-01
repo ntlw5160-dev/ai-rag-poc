@@ -452,22 +452,19 @@ grid_builder.configure_default_column(
     resizable=True,
     suppressMovable=True,
 )
-# 고정 픽셀 너비의 합이 화면 폭을 넘지 않도록 각 컬럼의 실제 텍스트 길이에
-# 맞춘 비율형 너비를 사용한다. 짧은 컬럼은 maxWidth로 여백을 제한하고,
-# 공고명과 수요기관은 남는 공간을 우선 배분받는다.
-column_layouts = {
-    "No": {"flex": 5, "minWidth": 58, "maxWidth": 68},
-    "업무구분": {"flex": 7, "minWidth": 66, "maxWidth": 96},
-    "구분": {"flex": 7, "minWidth": 66, "maxWidth": 96},
-    "입찰공고번호": {"flex": 14, "minWidth": 120, "maxWidth": 180},
-    "공고명": {"flex": 30, "minWidth": 180},
-    "수요기관": {"flex": 16, "minWidth": 110},
-    "게시일시": {"flex": 14, "minWidth": 120, "maxWidth": 170},
-    "마감일시": {"flex": 14, "minWidth": 120, "maxWidth": 170},
-    "추정가격": {"flex": 12, "minWidth": 105, "maxWidth": 145},
+column_widths = {
+    "No": 58,
+    "업무구분": 92,
+    "구분": 92,
+    "입찰공고번호": 178,
+    "공고명": 310,
+    "수요기관": 165,
+    "게시일시": 165,
+    "마감일시": 165,
+    "추정가격": 130,
 }
-for column_name, layout in column_layouts.items():
-    grid_builder.configure_column(column_name, **layout)
+for column_name, width in column_widths.items():
+    grid_builder.configure_column(column_name, width=width, minWidth=width)
 for hidden_column in ("_notice_id", "_detail_url", "_summary"):
     grid_builder.configure_column(hidden_column, hide=True)
 
@@ -490,7 +487,6 @@ grid_options["tooltipShowDelay"] = 100
 grid_options["tooltipHideDelay"] = 10000
 grid_options["enableBrowserTooltips"] = False
 grid_options["suppressRowClickSelection"] = True
-grid_options["suppressHorizontalScroll"] = True
 grid_options["onCellClicked"] = JsCode(
     """
     function(event) {
@@ -514,12 +510,7 @@ grid_response = AgGrid(
             "max-width": "460px !important",
             "line-height": "1.55 !important",
             "padding": "10px 12px !important",
-        },
-        ".ag-body-horizontal-scroll": {
-            "display": "none !important",
-            "min-height": "0 !important",
-            "height": "0 !important",
-        },
+        }
     },
     allow_unsafe_jscode=True,
     update_mode=GridUpdateMode.SELECTION_CHANGED,
