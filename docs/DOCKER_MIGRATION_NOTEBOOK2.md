@@ -115,18 +115,18 @@ administration ports bind to `127.0.0.1` on Notebook 2.
 
 ## Prepare the local Docker environment
 
-Do not copy an existing `.env` over the Docker template because container
-addresses are service names such as `postgres`, `neo4j`, and `ollama`. From
-Windows PowerShell on Notebook 2:
+The root `.env` is the Docker-only environment file. It is separate from the
+legacy `backend/.env`, and container addresses must use service names such as
+`postgres`, `neo4j`, and `ollama`. From Windows PowerShell on Notebook 2:
 
 ```powershell
 cd 'C:\Users\KIM GA RYANG\Documents\GitHub\AI-Docker'
-Copy-Item -LiteralPath '.env.docker.example' -Destination '.env.docker'
-notepad '.env.docker'
+Copy-Item -LiteralPath '.env.docker.example' -Destination '.env'
+notepad '.env'
 ```
 
 Replace every `CHANGE_ME_...` value with the matching value from the existing
-local environment. The `.env.docker` file is ignored by Git and must not be
+local environment. The root `.env` file is ignored by Git and must not be
 committed. Validate it without starting containers:
 
 ```powershell

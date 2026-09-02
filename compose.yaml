@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
     init: true
     gpus: all
-    env_file: [.env.docker]
+    env_file: [.env]
     ports:
       - "${AI_BIND_ADDRESS:-127.0.0.1}:${RERANKER_HOST_PORT:-18004}:8004"
     volumes:
@@ -95,7 +95,7 @@ services:
       dockerfile: docker/backend.Dockerfile
     restart: unless-stopped
     init: true
-    env_file: [.env.docker]
+    env_file: [.env]
     ports:
       - "${APP_BIND_ADDRESS:-0.0.0.0}:${FASTAPI_HOST_PORT:-18002}:8002"
     volumes:
