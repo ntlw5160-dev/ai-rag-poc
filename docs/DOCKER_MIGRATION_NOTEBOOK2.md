@@ -75,3 +75,20 @@ wsl.exe -d Ubuntu -- bash '/mnt/c/Users/KIM GA RYANG/Documents/GitHub/AI-Docker/
 The script uses Docker's official Ubuntu apt repository, installs Docker
 Engine and the Compose plugin, starts Docker, and runs the `hello-world`
 verification container. It does not install Docker Desktop.
+
+## Enable NVIDIA GPU access in Docker on Notebook 2
+
+After WSL can see the NVIDIA GPU and the Docker Engine verification succeeds,
+run the toolkit installer from the `AI-Docker` worktree:
+
+```powershell
+cd 'C:\Users\KIM GA RYANG\Documents\GitHub\AI-Docker'
+git pull origin AI-Docker
+wsl.exe -d Ubuntu -- bash '/mnt/c/Users/KIM GA RYANG/Documents/GitHub/AI-Docker/scripts/install_nvidia_container_toolkit_wsl.sh'
+```
+
+The script installs the NVIDIA Container Toolkit from NVIDIA's production apt
+repository, configures the Docker runtime, restarts Docker, and runs NVIDIA's
+sample GPU workload. Do not continue to the application stack until the script
+ends with `NVIDIA Container Toolkit installation and Docker GPU verification
+completed` and the container output lists the Notebook 2 NVIDIA GPU.
