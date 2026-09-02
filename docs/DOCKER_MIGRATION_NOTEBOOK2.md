@@ -59,3 +59,19 @@ Do not continue to Step 2 unless the script ends with
 5. Restore Notebook 3 and Notebook 4 data into Docker volumes.
 6. Verify UI, question analysis, relationship graphs, and GPU usage.
 7. Preserve Notebook 3 and Notebook 4 as rollback sources.
+
+## Install Docker Engine in Notebook 2 WSL
+
+Docker Desktop is not required. After Ubuntu has been installed in WSL2, run
+the installer from Windows PowerShell. The project path is passed to Ubuntu as
+its `/mnt/c/...` equivalent:
+
+```powershell
+cd 'C:\Users\KIM GA RYANG\Documents\GitHub\AI-Docker'
+git pull origin AI-Docker
+wsl.exe -d Ubuntu -- bash '/mnt/c/Users/KIM GA RYANG/Documents/GitHub/AI-Docker/scripts/install_docker_engine_wsl.sh'
+```
+
+The script uses Docker's official Ubuntu apt repository, installs Docker
+Engine and the Compose plugin, starts Docker, and runs the `hello-world`
+verification container. It does not install Docker Desktop.
