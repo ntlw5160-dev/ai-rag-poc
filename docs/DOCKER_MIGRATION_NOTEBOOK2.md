@@ -92,3 +92,51 @@ repository, configures the Docker runtime, restarts Docker, and runs NVIDIA's
 sample GPU workload. Do not continue to the application stack until the script
 ends with `NVIDIA Container Toolkit installation and Docker GPU verification
 completed` and the container output lists the Notebook 2 NVIDIA GPU.
+
+## Docker service ports during parallel validation
+
+The existing native services and the Docker stack use separate host ports so
+they can be compared before cutover. Containers communicate with one another
+over `ai-docker-internal` using their standard internal ports.
+
+| Service | Existing host port | Docker host port | Container port |
+| --- | ---: | ---: | ---: |
+| FastAPI | 8002 | 18002 | 8002 |
+| Streamlit | 8502 | 18502 | 8502 |
+| ChromaDB | 8003 | 18003 | 8000 |
+| Reranker | 8004 | 18004 | 8004 |
+| PostgreSQL | 5432 | 15432 | 5432 |
+| Neo4j HTTP | 7474 | 17474 | 7474 |
+| Neo4j Bolt | 7687 | 17687 | 7687 |
+| Ollama | 11434 | 21434 | 11434 |
+
+Only FastAPI and Streamlit bind to the company LAN by default. Database and AI
+administration ports bind to `127.0.0.1` on Notebook 2.
+
+## Prepare the local Docker environment
+
+Do not copy an existing `.env` over the Docker template because container
+addresses are service names such as `postgres`, `neo4j`, and `ollama`. From
+Windows PowerShell on Notebook 2:
+
+```powershell
+cd 'C:\Users\KIM GA RYANG\Documents\GitHub\AI-Docker'
+Copy-Item -LiteralPath '.env.docker.example' -Destination '.env.docker'
+notepad '.env.docker'
+```
+
+Replace every `CHANGE_ME_...` value with the matching value from the existing
+local environment. The `.env.docker` file is ignored by Git and must not be
+committed. Validate it without starting containers:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File '.\scripts\docker_stack.ps1' -Action config
+```
+
+Do not start the full stack before PostgreSQL, ChromaDB, Neo4j, and upload data
+have been restored. The staged actions are:
+
+1. `infra-up` for PostgreSQL, Neo4j, and ChromaDB.
+2. Restore the Notebook 3 and Notebook 4 backups.
+3. `ai-up` and pull the required Ollama models.
+4. `app-up` for FastAPI and Streamlit.

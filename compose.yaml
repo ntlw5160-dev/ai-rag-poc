@@ -1,0 +1,162 @@
+name: ${COMPOSE_PROJECT_NAME:-ai-docker}
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16.14-bookworm}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-15432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks: [ai_internal]
+
+  neo4j:
+    image: ${NEO4J_IMAGE:-neo4j:2026.07.1}
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: "${NEO4J_USERNAME}/${NEO4J_PASSWORD}"
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 1G
+    ports:
+      - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${NEO4J_HTTP_HOST_PORT:-17474}:7474"
+      - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${NEO4J_BOLT_HOST_PORT:-17687}:7687"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 45s
+    networks: [ai_internal]
+
+  chroma:
+    image: ${CHROMA_IMAGE:-chromadb/chroma:1.5.8}
+    restart: unless-stopped
+    ports:
+      - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${CHROMA_HOST_PORT:-18003}:8000"
+    volumes:
+      - chroma_data:/data
+    networks: [ai_internal]
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.33.2}
+    restart: unless-stopped
+    gpus: all
+    ports:
+      - "${AI_BIND_ADDRESS:-127.0.0.1}:${OLLAMA_HOST_PORT:-21434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    networks: [ai_internal]
+
+  reranker:
+    build:
+      context: .
+      dockerfile: docker/reranker.Dockerfile
+      args:
+        PYTORCH_IMAGE: ${PYTORCH_IMAGE:-pytorch/pytorch:2.13.0-cuda13.0-cudnn9-runtime}
+    restart: unless-stopped
+    init: true
+    gpus: all
+    env_file: [.env.docker]
+    ports:
+      - "${AI_BIND_ADDRESS:-127.0.0.1}:${RERANKER_HOST_PORT:-18004}:8004"
+    volumes:
+      - huggingface_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks: [ai_internal]
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    init: true
+    env_file: [.env.docker]
+    ports:
+      - "${APP_BIND_ADDRESS:-0.0.0.0}:${FASTAPI_HOST_PORT:-18002}:8002"
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      chroma:
+        condition: service_started
+      ollama:
+        condition: service_healthy
+      reranker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+    networks: [ai_internal]
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      API_BASE_URL: http://backend:8002
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+    ports:
+      - "${APP_BIND_ADDRESS:-0.0.0.0}:${STREAMLIT_HOST_PORT:-18502}:8502"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8502/_stcore/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks: [ai_internal]
+
+networks:
+  ai_internal:
+    name: ai-docker-internal
+
+volumes:
+  postgres_data:
+    name: ai-docker-postgres-data
+  neo4j_data:
+    name: ai-docker-neo4j-data
+  neo4j_logs:
+    name: ai-docker-neo4j-logs
+  chroma_data:
+    name: ai-docker-chroma-data
+  ollama_data:
+    name: ai-docker-ollama-data
+  huggingface_cache:
+    name: ai-docker-huggingface-cache
+  uploads_data:
+    name: ai-docker-uploads-data
