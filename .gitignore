@@ -182,3 +182,8 @@ cython_debug/
 # Runtime uploads must never be committed.
 backend/storage/
 storage/uploads/
+
+# Database and file backups are machine-local and may contain internal data.
+migration-backups/
+*.dump
+*.backup
