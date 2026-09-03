@@ -132,6 +132,9 @@ function Set-StreamlitPortProxy {
         throw "Windows IP $WindowsIp is not currently assigned to this computer."
     }
 
+    Set-Service -Name iphlpsvc -StartupType Automatic -ErrorAction Stop
+    Start-Service -Name iphlpsvc -ErrorAction Stop
+
     $proxyText = (& netsh.exe interface portproxy show v4tov4 | Out-String)
     $listenPattern = "(?m)^\s*{0}\s+{1}\s+" -f [regex]::Escape($WindowsIp), $StreamlitPort
     $operation = if ($proxyText -match $listenPattern) { "set" } else { "add" }
@@ -145,7 +148,41 @@ function Set-StreamlitPortProxy {
         throw "Windows portproxy update failed with exit code $LASTEXITCODE."
     }
 
-    Write-RunnerLog "Port forwarding updated: ${WindowsIp}:${StreamlitPort} -> ${WslIp}:${StreamlitPort}"
+    Start-Sleep -Seconds 2
+    $listener = @(
+        Get-NetTCPConnection -LocalPort $StreamlitPort -State Listen -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalAddress -eq $WindowsIp }
+    )
+
+    if ($listener.Count -eq 0) {
+        Write-RunnerLog "Portproxy configuration exists but no Windows listener is active; rebuilding it."
+
+        & netsh.exe interface portproxy delete v4tov4 `
+            "listenaddress=$WindowsIp" `
+            "listenport=$StreamlitPort" | Out-Null
+
+        & netsh.exe interface portproxy add v4tov4 `
+            "listenaddress=$WindowsIp" `
+            "listenport=$StreamlitPort" `
+            "connectaddress=$WslIp" `
+            "connectport=$StreamlitPort" | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Windows portproxy rebuild failed with exit code $LASTEXITCODE."
+        }
+
+        Restart-Service -Name iphlpsvc -Force -ErrorAction Stop
+        Start-Sleep -Seconds 3
+
+        $listener = @(
+            Get-NetTCPConnection -LocalPort $StreamlitPort -State Listen -ErrorAction SilentlyContinue |
+                Where-Object { $_.LocalAddress -eq $WindowsIp }
+        )
+        if ($listener.Count -eq 0) {
+            throw "Portproxy was rebuilt, but ${WindowsIp}:${StreamlitPort} is still not listening."
+        }
+    }
+
+    Write-RunnerLog "Port forwarding listener is active: ${WindowsIp}:${StreamlitPort} -> ${WslIp}:${StreamlitPort}"
 }
 
 function Ensure-StreamlitFirewallRule {
@@ -157,7 +194,7 @@ function Ensure-StreamlitFirewallRule {
             -Action Allow `
             -Protocol TCP `
             -LocalPort $StreamlitPort `
-            -Profile Domain,Private `
+            -Profile Any `
             -RemoteAddress LocalSubnet | Out-Null
         Write-RunnerLog "Created internal Streamlit firewall rule."
         return
@@ -168,7 +205,11 @@ function Ensure-StreamlitFirewallRule {
         -Enabled True `
         -Direction Inbound `
         -Action Allow `
-        -Profile Domain,Private | Out-Null
+        -Profile Any | Out-Null
+
+    $rule |
+        Get-NetFirewallAddressFilter |
+        Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet | Out-Null
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $RepoPath "compose.yaml") -PathType Leaf)) {
