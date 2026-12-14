@@ -448,7 +448,7 @@ def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> 
             "keep_alive": "5m",
             "options": {
                 "temperature": 0.1,
-                "num_ctx": 4096,
+                "num_ctx": 2048,
             },
         }
     ).encode("utf-8")
@@ -1241,6 +1241,8 @@ def ask_rag(req: RagAskRequest):
                 sources.append(item)
 
             max_sim = sources[0]["similarity_score"] if sources else 0.0
+            max_sim = sources[0]["similarity_score"] if sources else 0.0
+            release_ollama_vram(EMBEDDING_MODEL)
 
             # 4) 임계값(0.35) 미만 할루시네이션 차단 vs 로컬 LLM(qwen3:8b) 답변 생성
             if not sources or max_sim < SIMILARITY_THRESHOLD:
