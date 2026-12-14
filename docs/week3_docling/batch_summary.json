@@ -1,0 +1,86 @@
+[
+  {
+    "file_name": "01_사내_보안_및_인프라_운영규정.pdf",
+    "status": "SUCCESS",
+    "pages": 3,
+    "tables": 3,
+    "elapsed_sec": 7.8,
+    "page_chars": {
+      "1": 1346,
+      "2": 1310,
+      "3": 920
+    },
+    "picture_pages": [],
+    "ocr_warning_pages": []
+  },
+  {
+    "file_name": "02_대기오염_방지시설_측정기기_부착기준_편람.pdf",
+    "status": "SUCCESS",
+    "pages": 3,
+    "tables": 4,
+    "elapsed_sec": 1.15,
+    "page_chars": {
+      "1": 1026,
+      "2": 1048,
+      "3": 476
+    },
+    "picture_pages": [],
+    "ocr_warning_pages": []
+  },
+  {
+    "file_name": "03_2026년_AI_RAG_기술검토_및_성능비교_보고서.pdf",
+    "status": "SUCCESS",
+    "pages": 2,
+    "tables": 1,
+    "elapsed_sec": 0.42,
+    "page_chars": {
+      "1": 1669,
+      "2": 1241
+    },
+    "picture_pages": [],
+    "ocr_warning_pages": []
+  },
+  {
+    "file_name": "04_현장설비_점검일지_및_스캔문서_OCR테스트.pdf",
+    "status": "SUCCESS",
+    "pages": 4,
+    "tables": 2,
+    "elapsed_sec": 3.17,
+    "page_chars": {
+      "1": 912,
+      "2": 567,
+      "3": 7,
+      "4": 0
+    },
+    "picture_pages": [
+      2,
+      4
+    ],
+    "ocr_warning_pages": [
+      {
+        "page_no": 3,
+        "reason": "EMPTY_TEXT",
+        "chars": 7
+      },
+      {
+        "page_no": 4,
+        "reason": "EMPTY_TEXT",
+        "chars": 0
+      }
+    ]
+  },
+  {
+    "file_name": "05_사내_장애대응_매뉴얼_및_연속표_FAQ.pdf",
+    "status": "SUCCESS",
+    "pages": 3,
+    "tables": 3,
+    "elapsed_sec": 1.32,
+    "page_chars": {
+      "1": 1559,
+      "2": 1056,
+      "3": 876
+    },
+    "picture_pages": [],
+    "ocr_warning_pages": []
+  }
+]

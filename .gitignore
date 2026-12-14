@@ -1,0 +1,16 @@
+.env
+*.env.local
+.venv*/
+__pycache__/
+*.pyc
+*.pdf
+rag_uploads/
+test_pdfs/
+outputs_batch/
+temp_jobs/
+sample_docling.md
+*_docling.md
+*_docling.json
+~$*.docx
+~$*.xlsx
+~$*.pptx
