@@ -1,4 +1,4 @@
-﻿
+
 import csv
 import hashlib
 import io
@@ -31,7 +31,7 @@ from psycopg2.extras import Json, RealDictCursor
 load_dotenv()
 
 # ============================================================
-# ?섍꼍蹂??濡쒕뱶 (.env 湲곗?)
+# 환경변수 로드 (.env 기준)
 # ============================================================
 DB_HOST = os.getenv("DB_HOST", "10.11.11.13")
 DB_PORT = int(os.getenv("DB_PORT", "5432"))
@@ -42,19 +42,19 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3:latest")
 PARSER_TYPE = os.getenv("PARSER_TYPE", "DOCLING")
 
-MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB ?쒗븳
+MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB 제한
 TABLE_MAX_CHARS = 3000
 SECTION_LABELS = {"section_header", "title"}
 
-# 8GB VRAM 蹂댄샇???꾩뿭 GPU Lock 諛?Docling 蹂?섍린 罹먯떆
+# 8GB VRAM 보호용 전역 GPU Lock 및 Docling 변환기 캐시
 GPU_LOCK = threading.Lock()
 _CONVERTER_LOCK = threading.Lock()
 _DOCLING_CONVERTER: Optional[DocumentConverter] = None
 
 app = FastAPI(
-    title="AI 臾몄꽌?꾩쿂由??뚯씠?꾨씪??API (1李? Docling)",
+    title="AI 문서전처리 파이프라인 API (1차: Docling)",
     version="1.1.0",
-    description="?명듃遺?2(GPU) FastAPI 諛깆뿏?????ъ뒪泥댄겕, 臾몄꽌 ?깅줉, Docling ?꾩쿂由?遺꾩꽍 ?ㅽ뻾쨌議고쉶 API",
+    description="노트북 2(GPU) FastAPI 백엔드 — 헬스체크, 문서 등록, Docling 전처리 분석 실행·조회 API",
 )
 
 
@@ -73,7 +73,7 @@ def get_db_conn(with_vector: bool = False):
 
 
 def get_docling_converter() -> DocumentConverter:
-    """Docling GPU + ?쒓뎅??EasyOCR ?붿쭊??理쒖큹 1??珥덇린?뷀븯???ъ궗?⑺빀?덈떎."""
+    """Docling GPU + 한국어 EasyOCR 엔진을 최초 1회 초기화하여 재사용합니다."""
     global _DOCLING_CONVERTER
     with _CONVERTER_LOCK:
         if _DOCLING_CONVERTER is None:
@@ -92,7 +92,7 @@ def get_docling_converter() -> DocumentConverter:
 
 
 def extract_pdf_page_count(pdf_bytes: bytes) -> int:
-    """PDF 諛붿씠?몄뿉??珥??섏씠吏 ?섎? 異붿텧?⑸땲??"""
+    """PDF 바이트에서 총 페이지 수를 추출합니다."""
     try:
         import pypdfium2 as pdfium
         pdf = pdfium.PdfDocument(pdf_bytes)
@@ -112,7 +112,7 @@ def extract_pdf_page_count(pdf_bytes: bytes) -> int:
 
 
 # ============================================================
-# ?뚯떛 ?꾩쿂由?쨌 OCR 寃쎄퀬 媛먯? 쨌 踰붿슜 泥?궧 쨌 ?꾨쿋???좏떥由ы떚
+# 파싱 후처리 · OCR 경고 감지 · 범용 청킹 · 임베딩 유틸리티
 # ============================================================
 def clean_identifier_spacing(text: str) -> str:
     prev = None
@@ -125,7 +125,7 @@ def clean_identifier_spacing(text: str) -> str:
 
 
 def is_meaningful_text(text: str) -> bool:
-    return len(re.findall(r"[媛-?쥱-Za-z0-9]", text)) >= 2
+    return len(re.findall(r"[가-힣A-Za-z0-9]", text)) >= 2
 
 
 def label_of(item) -> str:
@@ -134,7 +134,7 @@ def label_of(item) -> str:
 
 
 def analyze_pages_and_ocr(doc) -> tuple[dict, set[int], list[dict]]:
-    """?섏씠吏蹂?異붿텧 湲???? 洹몃┝(?ㅼ틪) ?ы븿 ?섏씠吏, OCR 寃쎄퀬 ?섏씠吏瑜?遺꾩꽍?⑸땲??"""
+    """페이지별 추출 글자 수, 그림(스캔) 포함 페이지, OCR 경고 페이지를 분석합니다."""
     page_chars = defaultdict(int)
     picture_pages = set()
     total_pages = len(doc.pages) if hasattr(doc, "pages") and doc.pages else 0
@@ -205,7 +205,7 @@ def split_markdown_table(md: str, max_chars: int) -> list[str]:
 
 def extract_blocks(doc, picture_pages: set[int]) -> list[dict]:
     blocks = []
-    cur_section = "媛쒖슂"
+    cur_section = "개요"
 
     for item, _level in doc.iterate_items():
         label = label_of(item)
@@ -269,7 +269,7 @@ def chunk_blocks(
     buf_texts: list[str] = []
     buf_len = 0
     buf_page = 1
-    buf_sec = "媛쒖슂"
+    buf_sec = "개요"
     buf_type = "TEXT"
     buf_is_tail_only = False
     split_on_title = chunk_strategy in ("BY_TITLE", "AUTO")
@@ -328,9 +328,9 @@ def chunk_blocks(
     if not chunks:
         chunks.append(
             {
-                "content": "(異붿텧 媛?ν븳 蹂몃Ц ?띿뒪?멸? ?녿뒗 臾몄꽌?낅땲??)",
+                "content": "(추출 가능한 본문 텍스트가 없는 문서입니다.)",
                 "page_no": 1,
-                "section_title": "?꾩껜",
+                "section_title": "전체",
                 "element_type": "OCR",
                 "is_ocr_warning": True,
             }
@@ -339,7 +339,7 @@ def chunk_blocks(
 
 
 def get_embedding(text: str, retries: int = 3) -> np.ndarray:
-    """Ollama bge-m3:latest API瑜??몄텧??1024李⑥썝 ?꾨쿋??踰≫꽣瑜??앹꽦?⑸땲??"""
+    """Ollama bge-m3:latest API를 호출해 1024차원 임베딩 벡터를 생성합니다."""
     payload = json.dumps(
         {
             "model": EMBEDDING_MODEL,
@@ -361,7 +361,7 @@ def get_embedding(text: str, retries: int = 3) -> np.ndarray:
                 data = json.loads(resp.read().decode("utf-8"))
             emb = data.get("embedding")
             if not emb or len(emb) != 1024:
-                raise ValueError(f"鍮꾩젙???꾨쿋??李⑥썝 諛섑솚: {len(emb) if emb else 0}")
+                raise ValueError(f"비정상 임베딩 차원 반환: {len(emb) if emb else 0}")
             return np.array(emb, dtype=np.float32)
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")[:300]
@@ -374,7 +374,7 @@ def get_embedding(text: str, retries: int = 3) -> np.ndarray:
 
 
 def release_ollama_vram():
-    """8GB VRAM 蹂댄샇瑜??꾪빐 ?묒뾽 醫낅즺 ???꾨쿋??紐⑤뜽 VRAM??利됱떆 諛섎궔?⑸땲??"""
+    """8GB VRAM 보호를 위해 작업 종료 시 임베딩 모델 VRAM을 즉시 반납합니다."""
     try:
         payload = json.dumps({"model": EMBEDDING_MODEL, "prompt": "", "keep_alive": 0}).encode("utf-8")
         req = urllib.request.Request(
@@ -398,13 +398,13 @@ def run_analysis_pipeline(
     chunk_size: int,
     chunk_overlap: int,
 ):
-    """諛깃렇?쇱슫???뚯빱: GPU Lock ?띾뱷 ???뚯떛 -> 泥?궧 -> ?꾨쿋??-> DB ??μ쓣 ?쒖감 ?ㅽ뻾?⑸땲??"""
+    """백그라운드 워커: GPU Lock 획득 후 파싱 -> 청킹 -> 임베딩 -> DB 저장을 순차 실행합니다."""
     conn = None
     try:
         with GPU_LOCK:
             conn = get_db_conn(with_vector=True)
 
-            # 1) PARSING ?④퀎 ?쒖옉
+            # 1) PARSING 단계 시작
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -423,7 +423,7 @@ def run_analysis_pipeline(
             warning_page_nos = {w["page_no"] for w in warning_pages}
             total_pages = max(len(page_chars), 1)
 
-            # 2) CHUNKING ?④퀎
+            # 2) CHUNKING 단계
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -445,7 +445,7 @@ def run_analysis_pipeline(
                 chunk_overlap=chunk_overlap,
             )
 
-            # 3) EMBEDDING ?④퀎 (bge-m3 1024李⑥썝)
+            # 3) EMBEDDING 단계 (bge-m3 1024차원)
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE analysis_jobs SET current_step='EMBEDDING', progress_pct=70 WHERE job_id=%s;",
@@ -455,7 +455,7 @@ def run_analysis_pipeline(
 
             embeddings = [get_embedding(ch["content"]) for ch in chunks]
 
-            # 4) SAVING ?④퀎 (?⑥씪 ?몃옖??뀡 踰꾩쟾 ???
+            # 4) SAVING 단계 (단일 트랜잭션 버전 저장)
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute(
                     "UPDATE analysis_jobs SET current_step='SAVING', progress_pct=90 WHERE job_id=%s;",
@@ -541,7 +541,7 @@ def run_analysis_pipeline(
                 conn.commit()
             except Exception:
                 conn.rollback()
-        print(f"[遺꾩꽍 ?ㅽ뙣] job_id={job_id}: {type(e).__name__}: {e}")
+        print(f"[분석 실패] job_id={job_id}: {type(e).__name__}: {e}")
     finally:
         if conn is not None:
             conn.close()
@@ -554,9 +554,9 @@ def run_analysis_pipeline(
 
 
 # ============================================================
-# 1. ?ъ뒪泥댄겕 API (FastAPI + Ollama + PostgreSQL ?곹깭 ?먭?)
+# 1. 헬스체크 API (FastAPI + Ollama + PostgreSQL 상태 점검)
 # ============================================================
-@app.get("/health", tags=["?쒖뒪??])
+@app.get("/health", tags=["시스템"])
 def health_check():
     ollama_status = "error"
     try:
@@ -589,18 +589,18 @@ def health_check():
 
 
 # ============================================================
-# 2. 臾몄꽌 ?깅줉 諛?紐⑸줉 議고쉶 API (SHA-256 以묐났 李⑤떒)
+# 2. 문서 등록 및 목록 조회 API (SHA-256 중복 차단)
 # ============================================================
-@app.post("/api/v1/documents", status_code=status.HTTP_201_CREATED, tags=["臾몄꽌 愿由?])
+@app.post("/api/v1/documents", status_code=status.HTTP_201_CREATED, tags=["문서 관리"])
 async def register_document(
-    file: UploadFile = File(..., description="?낅줈?쒗븷 PDF ?뚯씪 (50MB ?댄븯)"),
-    uploaded_by: int = Form(1, description="?낅줈??user_id (湲곕낯媛?1: admin1)"),
-    storage_path: Optional[str] = Form(None, description="?명듃遺?3 ???寃쎈줈 (誘몄엯?????먮룞 ?앹꽦)"),
+    file: UploadFile = File(..., description="업로드할 PDF 파일 (50MB 이하)"),
+    uploaded_by: int = Form(1, description="업로더 user_id (기본값 1: admin1)"),
+    storage_path: Optional[str] = Form(None, description="노트북 3 저장 경로 (미입력 시 자동 생성)"),
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="?뺤옣?먭? .pdf???뚯씪留??깅줉?????덉뒿?덈떎.",
+            detail="확장자가 .pdf인 파일만 등록할 수 있습니다.",
         )
 
     content = await file.read()
@@ -609,12 +609,12 @@ async def register_document(
     if file_size == 0 or file_size > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="50MB ?댄븯???뺤긽 PDF ?뚯씪留??낅줈?쒗븷 ???덉뒿?덈떎.",
+            detail="50MB 이하의 정상 PDF 파일만 업로드할 수 있습니다.",
         )
     if not content.startswith(b"%PDF"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="?먯긽?섏뿀嫄곕굹 ?щ컮瑜?PDF ?뺤떇(%PDF)???꾨떃?덈떎.",
+            detail="손상되었거나 올바른 PDF 형식(%PDF)이 아닙니다.",
         )
 
     file_hash = hashlib.sha256(content).hexdigest()
@@ -633,7 +633,7 @@ async def register_document(
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
                         detail={
-                            "message": "?대? ?깅줉???숈씪??臾몄꽌?낅땲??(SHA-256 ?댁떆 ?쇱튂).",
+                            "message": "이미 등록된 동일한 문서입니다 (SHA-256 해시 일치).",
                             "existing_document_id": dup["document_id"],
                             "existing_file_name": dup["file_name"],
                         },
@@ -654,7 +654,7 @@ async def register_document(
                 created = dict(cur.fetchone())
                 conn.commit()
                 return {
-                    "message": f"臾몄꽌 ?깅줉 ?꾨즺 (珥?{page_count}履?",
+                    "message": f"문서 등록 완료 (총 {page_count}쪽)",
                     "document": created,
                 }
     except HTTPException:
@@ -662,11 +662,11 @@ async def register_document(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"DB ?깅줉 以??ㅻ쪟 諛쒖깮: {e}",
+            detail=f"DB 등록 중 오류 발생: {e}",
         )
 
 
-@app.get("/api/v1/documents", tags=["臾몄꽌 愿由?])
+@app.get("/api/v1/documents", tags=["문서 관리"])
 def list_documents():
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -684,24 +684,24 @@ def list_documents():
 
 
 # ============================================================
-# 3. ?꾩쿂由?遺꾩꽍 ?ㅽ뻾 諛?吏꾪뻾瑜?議고쉶 API (POST/GET /api/v1/jobs)
+# 3. 전처리 분석 실행 및 진행률 조회 API (POST/GET /api/v1/jobs)
 # ============================================================
-@app.post("/api/v1/jobs", status_code=status.HTTP_202_ACCEPTED, tags=["?꾩쿂由?遺꾩꽍"])
+@app.post("/api/v1/jobs", status_code=status.HTTP_202_ACCEPTED, tags=["전처리 분석"])
 async def create_analysis_job(
     background_tasks: BackgroundTasks,
-    document_id: int = Form(..., description="遺꾩꽍??臾몄꽌 ID"),
-    file: Optional[UploadFile] = File(None, description="遺꾩꽍??PDF ?뚯씪 (?좏깮: 誘몄꺼遺 ???쒕쾭 寃쎈줈 ?먯깋)"),
-    chunk_strategy: str = Form("BY_TITLE", description="泥?궧 ?꾨왂 (AUTO / BY_TITLE / FIXED_SIZE)"),
-    chunk_size: int = Form(1000, description="泥?겕 理쒕? 湲????(湲곕낯 1000)"),
-    chunk_overlap: int = Form(150, description="泥?겕 ?ㅻ쾭??湲????(湲곕낯 150)"),
-    requested_by: int = Form(1, description="?붿껌??user_id (湲곕낯媛?1: admin1)"),
+    document_id: int = Form(..., description="분석할 문서 ID"),
+    file: Optional[UploadFile] = File(None, description="분석할 PDF 파일 (선택: 미첨부 시 서버 경로 탐색)"),
+    chunk_strategy: str = Form("BY_TITLE", description="청킹 전략 (AUTO / BY_TITLE / FIXED_SIZE)"),
+    chunk_size: int = Form(1000, description="청크 최대 글자 수 (기본 1000)"),
+    chunk_overlap: int = Form(150, description="청크 오버랩 글자 수 (기본 150)"),
+    requested_by: int = Form(1, description="요청자 user_id (기본값 1: admin1)"),
 ):
     if chunk_strategy not in ("AUTO", "BY_TITLE", "FIXED_SIZE"):
-        raise HTTPException(status_code=400, detail="chunk_strategy??AUTO, BY_TITLE, FIXED_SIZE 以??섎굹?ъ빞 ?⑸땲??")
+        raise HTTPException(status_code=400, detail="chunk_strategy는 AUTO, BY_TITLE, FIXED_SIZE 중 하나여야 합니다.")
     if chunk_size < 100 or chunk_size > 8000:
-        raise HTTPException(status_code=400, detail="chunk_size??100~8000 ?ъ씠?ъ빞 ?⑸땲??")
+        raise HTTPException(status_code=400, detail="chunk_size는 100~8000 사이여야 합니다.")
     if chunk_overlap < 0 or chunk_overlap >= chunk_size:
-        raise HTTPException(status_code=400, detail="chunk_overlap? 0 ?댁긽?대ŉ chunk_size蹂대떎 ?묒븘???⑸땲??")
+        raise HTTPException(status_code=400, detail="chunk_overlap은 0 이상이며 chunk_size보다 작아야 합니다.")
 
     temp_pdf_path: Optional[str] = None
     is_temp = False
@@ -709,7 +709,7 @@ async def create_analysis_job(
     if file is not None and file.filename:
         content = await file.read()
         if not content.startswith(b"%PDF"):
-            raise HTTPException(status_code=400, detail="?щ컮瑜?PDF ?뚯씪(%PDF)???꾨떃?덈떎.")
+            raise HTTPException(status_code=400, detail="올바른 PDF 파일(%PDF)이 아닙니다.")
         fd, tmp_path = tempfile.mkstemp(prefix="rag_job_", suffix=".pdf")
         os.close(fd)
         with open(tmp_path, "wb") as f:
@@ -726,7 +726,7 @@ async def create_analysis_job(
                 )
                 doc_row = cur.fetchone()
                 if not doc_row:
-                    raise HTTPException(status_code=404, detail=f"document_id={document_id} 臾몄꽌瑜?李얠쓣 ???놁뒿?덈떎.")
+                    raise HTTPException(status_code=404, detail=f"document_id={document_id} 문서를 찾을 수 없습니다.")
 
                 cur.execute(
                     """
@@ -739,7 +739,7 @@ async def create_analysis_job(
                 if active_job:
                     raise HTTPException(
                         status_code=409,
-                        detail=f"?대? 吏꾪뻾 以묒씤 遺꾩꽍 ?묒뾽(job_id={active_job['job_id']})???덉뒿?덈떎.",
+                        detail=f"이미 진행 중인 분석 작업(job_id={active_job['job_id']})이 있습니다.",
                     )
 
                 if temp_pdf_path is None:
@@ -751,7 +751,7 @@ async def create_analysis_job(
                     if not found:
                         raise HTTPException(
                             status_code=400,
-                            detail="遺꾩꽍??PDF ?뚯씪??李얠쓣 ???놁뒿?덈떎. Swagger ?뚯뒪????file ??ぉ??PDF瑜?泥⑤???二쇱꽭??",
+                            detail="분석할 PDF 파일을 찾을 수 없습니다. Swagger 테스트 시 file 항목에 PDF를 첨부해 주세요.",
                         )
                     temp_pdf_path = found
 
@@ -788,7 +788,7 @@ async def create_analysis_job(
             chunk_overlap,
         )
         return {
-            "message": "臾몄꽌 ?꾩쿂由?遺꾩꽍 ?묒뾽???묒닔?섏뿀?듬땲??",
+            "message": "문서 전처리 분석 작업이 접수되었습니다.",
             "job": job,
         }
     except Exception:
@@ -800,8 +800,8 @@ async def create_analysis_job(
         raise
 
 
-@app.get("/api/v1/jobs", tags=["?꾩쿂由?遺꾩꽍"])
-def list_jobs(document_id: Optional[int] = Query(None, description="?뱀젙 臾몄꽌 ID ?꾪꽣")):
+@app.get("/api/v1/jobs", tags=["전처리 분석"])
+def list_jobs(document_id: Optional[int] = Query(None, description="특정 문서 ID 필터")):
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if document_id is not None:
@@ -828,7 +828,7 @@ def list_jobs(document_id: Optional[int] = Query(None, description="?뱀젙 臾�
             return {"total": len(rows), "jobs": rows}
 
 
-@app.get("/api/v1/jobs/{job_id}", tags=["?꾩쿂由?遺꾩꽍"])
+@app.get("/api/v1/jobs/{job_id}", tags=["전처리 분석"])
 def get_job_status(job_id: int):
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -843,7 +843,7 @@ def get_job_status(job_id: int):
             )
             row = cur.fetchone()
             if not row:
-                raise HTTPException(status_code=404, detail=f"job_id={job_id} ?묒뾽??李얠쓣 ???놁뒿?덈떎.")
+                raise HTTPException(status_code=404, detail=f"job_id={job_id} 작업을 찾을 수 없습니다.")
 
             job = dict(row)
             elapsed_sec = 0.0
@@ -860,9 +860,9 @@ def get_job_status(job_id: int):
 
 
 # ============================================================
-# 4. 遺꾩꽍 寃곌낵 踰꾩쟾 쨌 泥?겕 ?곸꽭 쨌 CSV/MD ?대낫?닿린 API
+# 4. 분석 결과 버전 · 청크 상세 · CSV/MD 내보내기 API
 # ============================================================
-@app.get("/api/v1/documents/{document_id}/results", tags=["遺꾩꽍 寃곌낵"])
+@app.get("/api/v1/documents/{document_id}/results", tags=["분석 결과"])
 def list_document_results(document_id: int):
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -884,17 +884,17 @@ def list_document_results(document_id: int):
             return {"document_id": document_id, "total": len(rows), "results": rows}
 
 
-@app.get("/api/v1/results/{result_id}/chunks", tags=["遺꾩꽍 寃곌낵"])
+@app.get("/api/v1/results/{result_id}/chunks", tags=["분석 결과"])
 def list_result_chunks(
     result_id: int,
-    element_type: Optional[str] = Query(None, description="?붿냼 ?좏삎 ?꾪꽣 (TEXT / TABLE / OCR)"),
-    ocr_warning_only: bool = Query(False, description="True硫?OCR 寃쎄퀬 泥?겕留?議고쉶"),
+    element_type: Optional[str] = Query(None, description="요소 유형 필터 (TEXT / TABLE / OCR)"),
+    ocr_warning_only: bool = Query(False, description="True면 OCR 경고 청크만 조회"),
 ):
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute("SELECT result_id FROM analysis_results WHERE result_id=%s;", (result_id,))
             if not cur.fetchone():
-                raise HTTPException(status_code=404, detail=f"result_id={result_id} 寃곌낵瑜?李얠쓣 ???놁뒿?덈떎.")
+                raise HTTPException(status_code=404, detail=f"result_id={result_id} 결과를 찾을 수 없습니다.")
 
             sql = """
                 SELECT chunk_id, result_id, chunk_index, page_no, section_title,
@@ -915,14 +915,14 @@ def list_result_chunks(
             return {"result_id": result_id, "total": len(rows), "chunks": rows}
 
 
-@app.get("/api/v1/results/{result_id}/export", tags=["遺꾩꽍 寃곌낵"])
+@app.get("/api/v1/results/{result_id}/export", tags=["분석 결과"])
 def export_result(
     result_id: int,
-    fmt: str = Query("csv", description="?대낫?닿린 ?뺤떇: csv (utf-8-sig) ?먮뒗 md"),
+    fmt: str = Query("csv", description="내보내기 형식: csv (utf-8-sig) 또는 md"),
 ):
     fmt = fmt.lower()
     if fmt not in ("csv", "md"):
-        raise HTTPException(status_code=400, detail="fmt ?뚮씪誘명꽣??csv ?먮뒗 md留?吏?먰빀?덈떎.")
+        raise HTTPException(status_code=400, detail="fmt 파라미터는 csv 또는 md만 지원합니다.")
 
     with get_db_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -938,7 +938,7 @@ def export_result(
             )
             meta = cur.fetchone()
             if not meta:
-                raise HTTPException(status_code=404, detail=f"result_id={result_id} 寃곌낵瑜?李얠쓣 ???놁뒿?덈떎.")
+                raise HTTPException(status_code=404, detail=f"result_id={result_id} 결과를 찾을 수 없습니다.")
 
             cur.execute(
                 """
@@ -980,21 +980,21 @@ def export_result(
         )
 
     lines = [
-        f"# 臾몄꽌 ?꾩쿂由?遺꾩꽍 寃곌낵 蹂닿퀬??({meta['file_name']})",
+        f"# 문서 전처리 분석 결과 보고서 ({meta['file_name']})",
         "",
-        f"- **臾몄꽌 ID / 寃곌낵 ID:** `{meta['document_id']}` / `{result_id}` (v{ver})",
-        f"- **?뚯꽌 / ?꾨쿋??紐⑤뜽:** `{meta['parser_type']}` / `{meta['embedding_model']}`",
-        f"- **泥?궧 ?ㅼ젙:** `{meta.get('chunk_strategy')}` (size={meta.get('chunk_size')}, overlap={meta.get('chunk_overlap')})",
-        f"- **珥?泥?겕 ??/ OCR ?섏씠吏 ??** {meta['chunk_count']}媛?/ {meta['ocr_page_count']}履?,
-        f"- **OCR 寃쎄퀬 ?섏씠吏:** `{meta['ocr_warning_pages'] or '?놁쓬'}`",
+        f"- **문서 ID / 결과 ID:** `{meta['document_id']}` / `{result_id}` (v{ver})",
+        f"- **파서 / 임베딩 모델:** `{meta['parser_type']}` / `{meta['embedding_model']}`",
+        f"- **청킹 설정:** `{meta.get('chunk_strategy')}` (size={meta.get('chunk_size')}, overlap={meta.get('chunk_overlap')})",
+        f"- **총 청크 수 / OCR 페이지 수:** {meta['chunk_count']}개 / {meta['ocr_page_count']}쪽",
+        f"- **OCR 경고 페이지:** `{meta['ocr_warning_pages'] or '없음'}`",
         "",
         "---",
         "",
     ]
     for ch in chunks:
-        warn_tag = " ?좑툘 [OCR 寃쎄퀬]" if ch["is_ocr_warning"] else ""
+        warn_tag = " ⚠️ [OCR 경고]" if ch["is_ocr_warning"] else ""
         lines.append(
-            f"### 泥?겕 #{ch['chunk_index']} (p.{ch['page_no']} 쨌 {ch['element_type']} 쨌 {ch['section_title']}{warn_tag})"
+            f"### 청크 #{ch['chunk_index']} (p.{ch['page_no']} · {ch['element_type']} · {ch['section_title']}{warn_tag})"
         )
         lines.append("")
         lines.append(ch["content"])
