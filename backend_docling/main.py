@@ -1,4 +1,3 @@
-
 import csv
 import hashlib
 import io
@@ -42,7 +41,7 @@ DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "ragpass1234")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3:latest")
-LLM_MODEL = os.getenv("LLM_MODEL", "qwen3:8b")
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen3.5:4b")
 PARSER_TYPE = os.getenv("PARSER_TYPE", "DOCLING")
 
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB 제한
@@ -58,8 +57,8 @@ ACTIVE_SESSIONS: dict[str, dict] = {}
 
 app = FastAPI(
     title="AI 문서전처리 및 RAG 질의응답 API (1차: Docling)",
-    version="1.2.0",
-    description="노트북 2(GPU) FastAPI 백엔드 — 인증, 문서 등록, Docling 전처리 분석, pgvector + qwen3:8b RAG API",
+    version="1.2.1",
+    description="노트북 2(GPU) FastAPI 백엔드 — 인증, 문서 등록, Docling 전처리 분석, pgvector + qwen3.5:4b RAG API",
 )
 
 
@@ -68,11 +67,11 @@ app = FastAPI(
 # ============================================================
 class LoginRequest(BaseModel):
     login_id: str = Field(..., example="admin1", description="사전 발급 로그인 ID")
-    password: str = Field(..., example="admin1234", description="비밀번호")
+    password: str = Field(..., example="admin1234!", description="비밀번호")
 
 
 class RagAskRequest(BaseModel):
-    question: str = Field(..., example="여과집진시설에 부착해야 하는 측정기기는 무엇인가요?", description="질문 원문")
+    question: str = Field(..., example="폐쇄망 인프라 환경에서 개방해야 하는 포트 번호와 GPU VRAM 제한 기준은 무엇인가요?", description="질문 원문")
     result_id: Optional[int] = Field(
         None,
         example=None,
@@ -80,7 +79,7 @@ class RagAskRequest(BaseModel):
     )
     top_k: int = Field(5, ge=1, le=20, description="검색할 상위 근거 청크 수 (기본 5)")
     asked_by: int = Field(1, description="질의 사용자 user_id (기본값 1: admin1)")
-    llm_model: Optional[str] = Field(None, example="qwen3:8b", description="사용할 Ollama LLM (미지정 시 .env LLM_MODEL)")
+    llm_model: Optional[str] = Field(None, example="qwen3.5:4b", description="사용할 Ollama LLM (미지정 시 qwen3.5:4b)")
 
 
 # ============================================================
@@ -385,12 +384,12 @@ def chunk_blocks(
 
 
 def get_embedding(text: str, retries: int = 3) -> np.ndarray:
-    """Ollama bge-m3:latest API를 호출해 1024차원 임베딩 벡터를 생성합니다."""
+    """Ollama bge-m3:latest API를 호출해 1024차원 임베딩 벡터를 생성하고 즉시 VRAM을 반납합니다."""
     payload = json.dumps(
         {
             "model": EMBEDDING_MODEL,
             "prompt": text,
-            "keep_alive": "5m",
+            "keep_alive": 0,
         }
     ).encode("utf-8")
 
@@ -420,7 +419,7 @@ def get_embedding(text: str, retries: int = 3) -> np.ndarray:
 
 
 def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> str:
-    """검색된 근거 청크만 사용해 로컬 Ollama LLM(qwen3:8b)으로 한국어 답변을 생성합니다."""
+    """검색된 근거 청크만 사용해 로컬 Ollama LLM(qwen3.5:4b)으로 한국어 답변을 생성합니다."""
     context_blocks = []
     for idx, src in enumerate(sources, 1):
         context_blocks.append(
@@ -445,6 +444,7 @@ def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> 
                 {"role": "user", "content": user_prompt},
             ],
             "stream": False,
+            "think": False,
             "keep_alive": "5m",
             "options": {
                 "temperature": 0.1,
@@ -463,7 +463,6 @@ def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> 
         data = json.loads(resp.read().decode("utf-8"))
 
     raw_answer = (data.get("message", {}).get("content") or "").strip()
-    # qwen3 계열 모델의 <think>...</think> 사고 과정 태그 제거
     cleaned = re.sub(r"<think>.*?</think>", "", raw_answer, flags=re.DOTALL).strip()
     return cleaned or raw_answer or "(모델이 빈 응답을 반환했습니다.)"
 
@@ -818,7 +817,7 @@ def list_documents():
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT d.document_id, d.file_name, d.page_count, d.file_size_bytes,
+                SELECT d.document_id, d.file_name, d.file_path, d.page_count, d.file_size_bytes,
                        d.file_hash, d.doc_status, u.user_name AS uploader_name, d.uploaded_at,
                        lr.result_id AS latest_result_id,
                        lr.result_version AS latest_result_version,
@@ -1180,7 +1179,7 @@ def ask_rag(req: RagAskRequest):
 
     with GPU_LOCK:
         try:
-            # 1) 질문 임베딩 생성 (bge-m3 1024차원)
+            # 1) 질문 임베딩 생성 (bge-m3 1024차원, 완료 즉시 VRAM 반납)
             q_emb = get_embedding(question)
 
             # 2) 검색 대상 버전 결정 (result_id 지정 vs 전체 참고 문서 최신 버전 자동 선택)
@@ -1241,10 +1240,8 @@ def ask_rag(req: RagAskRequest):
                 sources.append(item)
 
             max_sim = sources[0]["similarity_score"] if sources else 0.0
-            max_sim = sources[0]["similarity_score"] if sources else 0.0
-            release_ollama_vram(EMBEDDING_MODEL)
 
-            # 4) 임계값(0.35) 미만 할루시네이션 차단 vs 로컬 LLM(qwen3:8b) 답변 생성
+            # 4) 임계값(0.35) 미만 할루시네이션 차단 vs 로컬 LLM(qwen3.5:4b) 답변 생성
             if not sources or max_sim < SIMILARITY_THRESHOLD:
                 is_grounded = False
                 answer = (
