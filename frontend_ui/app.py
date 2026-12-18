@@ -116,7 +116,7 @@ def render_login():
             c1.metric("FastAPI", svc.get("fastapi", "error"))
             c2.metric("Ollama", svc.get("ollama", "error"))
             c3.metric("PostgreSQL", svc.get("postgres", "error"))
-            st.json(
+            # st.json(
                 {
                     "parser_type": data.get("parser_type"),
                     "embedding_model": data.get("embedding_model"),
