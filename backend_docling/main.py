@@ -518,7 +518,7 @@ def encode_texts_kure(texts: list[str]) -> list[np.ndarray]:
 
     model = None
     try:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = "cpu"  # 기존: "cuda" if torch.cuda.is_available() else "cpu"
         model = SentenceTransformer(EMBEDDING_MODEL, device=device)
         if device == "cuda":
             try:
@@ -549,7 +549,7 @@ def rerank_candidates_bge(question: str, candidates: list[dict]) -> list[dict]:
 
     reranker = None
     try:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = "cpu"  # 기존: "cuda" if torch.cuda.is_available() else "cpu"
         reranker = CrossEncoder(RERANKER_MODEL, device=device)
         if device == "cuda":
             try:
