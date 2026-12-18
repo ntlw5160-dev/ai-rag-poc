@@ -1,4 +1,6 @@
+
 import csv
+import gc
 import hashlib
 import io
 import json
@@ -33,6 +35,8 @@ load_dotenv()
 
 # ============================================================
 # 환경변수 로드 (.env 기준)
+# 구버전 .env(EMBEDDING_MODEL=bge-m3:latest, LLM_MODEL=qwen3.5:4b)의
+# 간섭을 피하기 위해 최적 조합은 RAG_* 키로 분리합니다.
 # ============================================================
 DB_HOST = os.getenv("DB_HOST", "10.11.11.13")
 DB_PORT = int(os.getenv("DB_PORT", "5432"))
@@ -40,13 +44,21 @@ DB_NAME = os.getenv("DB_NAME", "postgres")
 DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "ragpass1234")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3:latest")
-LLM_MODEL = os.getenv("LLM_MODEL", "qwen3.5:4b")
 PARSER_TYPE = os.getenv("PARSER_TYPE", "DOCLING")
+
+EMBEDDING_MODEL = os.getenv("RAG_EMBEDDING_MODEL", "nlpai-lab/KURE-v1")
+RERANKER_MODEL = os.getenv("RAG_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+LLM_MODEL = os.getenv("RAG_LLM_MODEL", "qwen3:8b")
 
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB 제한
 TABLE_MAX_CHARS = 3000
-SIMILARITY_THRESHOLD = 0.35
+MIN_CHUNK_CHARS = 120             # 120자 미만 짧은 표지 조각 병합 기준
+DEFAULT_FETCH_K = 10              # 1차 pgvector 검색 후보 수
+DEFAULT_TOP_N = 3                 # 2차 리랭킹 후 최종 근거 수
+STAGE1_VEC_THRESHOLD = 0.55       # 1차 임베딩 입구 차단 임계값
+STAGE2_RERANK_THRESHOLD = 0.30    # 2차 리랭커 정밀 차단 임계값
+LLM_NUM_CTX = 4096
+LLM_TEMPERATURE = 0.0
 SECTION_LABELS = {"section_header", "title"}
 
 # 8GB VRAM 보호용 전역 GPU Lock 및 세션 저장소
@@ -56,9 +68,12 @@ _DOCLING_CONVERTER: Optional[DocumentConverter] = None
 ACTIVE_SESSIONS: dict[str, dict] = {}
 
 app = FastAPI(
-    title="AI 문서전처리 및 RAG 질의응답 API (1차: Docling)",
-    version="1.2.1",
-    description="노트북 2(GPU) FastAPI 백엔드 — 인증, 문서 등록, Docling 전처리 분석, pgvector + qwen3.5:4b RAG API",
+    title="AI 문서전처리 및 RAG 질의응답 API (1차: Docling 최적 조합)",
+    version="2.0.0",
+    description=(
+        "노트북 2(GPU) FastAPI 백엔드 — 인증, 문서 등록, Docling 전처리 분석, "
+        "KURE-v1(0.55) + bge-reranker-v2-m3(0.30) + qwen3:8b RAG API"
+    ),
 )
 
 
@@ -71,19 +86,38 @@ class LoginRequest(BaseModel):
 
 
 class RagAskRequest(BaseModel):
-    question: str = Field(..., example="폐쇄망 인프라 환경에서 개방해야 하는 포트 번호와 GPU VRAM 제한 기준은 무엇인가요?", description="질문 원문")
+    question: str = Field(
+        ...,
+        example="여과집진시설에 부착해야 하는 측정기기와 설치 기준은 무엇인가요?",
+        description="질문 원문",
+    )
     result_id: Optional[int] = Field(
         None,
         example=None,
-        description="특정 결과 버전 ID (비워두면 현재 파서의 문서별 최신 완료 버전 전체 자동 검색)",
+        description="특정 결과 버전 ID (비워두면 KURE-v1 최신 완료 버전 전체 자동 검색)",
     )
-    top_k: int = Field(5, ge=1, le=20, description="검색할 상위 근거 청크 수 (기본 5)")
+    top_k: int = Field(
+        DEFAULT_TOP_N,
+        ge=1,
+        le=10,
+        description="리랭킹 후 답변 생성에 전달할 최종 근거 청크 수 (기본 3)",
+    )
+    fetch_k: int = Field(
+        DEFAULT_FETCH_K,
+        ge=3,
+        le=30,
+        description="1차 pgvector 검색 후보 청크 수 (기본 10)",
+    )
     asked_by: int = Field(1, description="질의 사용자 user_id (기본값 1: admin1)")
-    llm_model: Optional[str] = Field(None, example="qwen3.5:4b", description="사용할 Ollama LLM (미지정 시 qwen3.5:4b)")
+    llm_model: Optional[str] = Field(
+        None,
+        example="qwen3:8b",
+        description="사용할 Ollama LLM (미지정 시 qwen3:8b)",
+    )
 
 
 # ============================================================
-# DB · Docling · 인증 유틸리티
+# DB · GPU 메모리 · Docling · 인증 유틸리티
 # ============================================================
 def get_db_conn(with_vector: bool = False):
     conn = psycopg2.connect(
@@ -97,6 +131,28 @@ def get_db_conn(with_vector: bool = False):
     if with_vector:
         register_vector(conn)
     return conn
+
+
+def clear_torch_vram(obj=None):
+    """PyTorch GPU 메모리(VRAM)를 즉시 해제합니다."""
+    if obj is not None:
+        del obj
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def release_docling_converter():
+    """분석 작업 종료 후 Docling 모델이 쥐고 있는 VRAM을 반납해 qwen3:8b 공간을 확보합니다."""
+    global _DOCLING_CONVERTER
+    with _CONVERTER_LOCK:
+        old = _DOCLING_CONVERTER
+        _DOCLING_CONVERTER = None
+    clear_torch_vram(old)
 
 
 def verify_password(plain_password: str, stored_hash: str) -> bool:
@@ -120,7 +176,7 @@ def verify_password(plain_password: str, stored_hash: str) -> bool:
 
 
 def get_docling_converter() -> DocumentConverter:
-    """Docling GPU + 한국어 EasyOCR 엔진을 최초 1회 초기화하여 재사용합니다."""
+    """Docling GPU + 한국어 EasyOCR 엔진을 초기화합니다."""
     global _DOCLING_CONVERTER
     with _CONVERTER_LOCK:
         if _DOCLING_CONVERTER is None:
@@ -158,7 +214,7 @@ def extract_pdf_page_count(pdf_bytes: bytes) -> int:
 
 
 # ============================================================
-# 파싱 후처리 · OCR 경고 감지 · 범용 청킹 · 임베딩/LLM 유틸리티
+# 파싱 후처리 · OCR 경고 감지 · 청킹 · 병합/이름표 · 모델 유틸리티
 # ============================================================
 def clean_identifier_spacing(text: str) -> str:
     prev = None
@@ -303,12 +359,81 @@ def extract_blocks(doc, picture_pages: set[int]) -> list[dict]:
     return blocks
 
 
+def merge_short_and_label_chunks(
+    chunks: list[dict],
+    file_name: str,
+    min_chars: int = MIN_CHUNK_CHARS,
+) -> list[dict]:
+    """120자 미만 짧은 표지 조각을 다음 본문 앞에 병합하고 [문서: 파일명] 이름표를 부착합니다."""
+    doc_stem = Path(file_name).stem
+    label_prefix = f"[문서: {doc_stem}]\n"
+
+    merged: list[dict] = []
+    pending_texts: list[str] = []
+    pending_page = 1
+    pending_sec = "개요"
+    pending_type = "TEXT"
+    pending_warn = False
+
+    for ch in chunks:
+        txt = (ch.get("content") or "").strip()
+        if not txt:
+            continue
+        if len(txt) < min_chars:
+            if not pending_texts:
+                pending_page = ch["page_no"]
+                pending_sec = ch["section_title"]
+                pending_type = ch["element_type"]
+                pending_warn = bool(ch["is_ocr_warning"])
+            else:
+                pending_warn = pending_warn or bool(ch["is_ocr_warning"])
+            pending_texts.append(txt)
+        else:
+            if pending_texts:
+                combined = "\n".join(pending_texts + [txt])
+                merged.append(
+                    {
+                        "content": combined,
+                        "page_no": pending_page,
+                        "section_title": ch["section_title"] or pending_sec,
+                        "element_type": ch["element_type"],
+                        "is_ocr_warning": pending_warn or bool(ch["is_ocr_warning"]),
+                    }
+                )
+                pending_texts = []
+                pending_warn = False
+            else:
+                merged.append(dict(ch, content=txt))
+
+    if pending_texts:
+        tail = "\n".join(pending_texts)
+        if merged:
+            merged[-1]["content"] = merged[-1]["content"] + "\n" + tail
+            merged[-1]["is_ocr_warning"] = bool(merged[-1]["is_ocr_warning"]) or pending_warn
+        else:
+            merged.append(
+                {
+                    "content": tail,
+                    "page_no": pending_page,
+                    "section_title": pending_sec,
+                    "element_type": pending_type,
+                    "is_ocr_warning": pending_warn,
+                }
+            )
+
+    for item in merged:
+        if not item["content"].startswith("[문서: "):
+            item["content"] = label_prefix + item["content"]
+    return merged
+
+
 def chunk_blocks(
     blocks: list[dict],
     warning_page_nos: set[int],
     chunk_strategy: str = "BY_TITLE",
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
+    file_name: Optional[str] = None,
 ) -> list[dict]:
     chunks = []
     buf_texts: list[str] = []
@@ -380,59 +505,91 @@ def chunk_blocks(
                 "is_ocr_warning": True,
             }
         )
+
+    if file_name:
+        chunks = merge_short_and_label_chunks(chunks, file_name=file_name, min_chars=MIN_CHUNK_CHARS)
     return chunks
 
 
-def get_embedding(text: str, retries: int = 3) -> np.ndarray:
-    """Ollama bge-m3:latest API를 호출해 1024차원 임베딩 벡터를 생성하고 즉시 VRAM을 반납합니다."""
-    payload = json.dumps(
-        {
-            "model": EMBEDDING_MODEL,
-            "prompt": text,
-            "keep_alive": 0,
-        }
-    ).encode("utf-8")
+def encode_texts_kure(texts: list[str]) -> list[np.ndarray]:
+    """nlpai-lab/KURE-v1 (FP16)로 1024차원 정규화 벡터를 생성하고 즉시 VRAM을 반납합니다."""
+    import torch
+    from sentence_transformers import SentenceTransformer
 
-    last_err = None
-    for attempt in range(1, retries + 1):
-        try:
-            req = urllib.request.Request(
-                f"{OLLAMA_BASE_URL}/api/embeddings",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            emb = data.get("embedding")
-            if not emb or len(emb) != 1024:
-                raise ValueError(f"비정상 임베딩 차원 반환: {len(emb) if emb else 0}")
-            return np.array(emb, dtype=np.float32)
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")[:300]
-            last_err = RuntimeError(f"Ollama HTTP {e.code}: {body}")
-        except Exception as e:
-            last_err = e
-        if attempt < retries:
-            time.sleep(2)
-    raise last_err
+    model = None
+    try:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = SentenceTransformer(EMBEDDING_MODEL, device=device)
+        if device == "cuda":
+            try:
+                model.half()
+            except Exception:
+                pass
+        vecs = model.encode(
+            texts,
+            batch_size=8,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        vecs = np.asarray(vecs, dtype=np.float32)
+        if vecs.ndim != 2 or vecs.shape[1] != 1024:
+            raise ValueError(f"비정상 KURE-v1 임베딩 차원 반환: {vecs.shape}")
+        return [vecs[i] for i in range(vecs.shape[0])]
+    finally:
+        clear_torch_vram(model)
 
 
-def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> str:
-    """검색된 근거 청크만 사용해 로컬 Ollama LLM(qwen3.5:4b)으로 한국어 답변을 생성합니다."""
+def rerank_candidates_bge(question: str, candidates: list[dict]) -> list[dict]:
+    """BAAI/bge-reranker-v2-m3 (FP16)로 후보 청크를 재채점하고 즉시 VRAM을 반납합니다."""
+    if not candidates:
+        return []
+
+    import torch
+    from sentence_transformers import CrossEncoder
+
+    reranker = None
+    try:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        reranker = CrossEncoder(RERANKER_MODEL, device=device)
+        if device == "cuda":
+            try:
+                reranker.model.half()
+            except Exception:
+                pass
+        pairs = [[question, c["content"]] for c in candidates]
+        raw_scores = reranker.predict(pairs, batch_size=8, show_progress_bar=False)
+        scores = [float(s) for s in raw_scores]
+        if any(s < 0.0 or s > 1.0 for s in scores):
+            scores = [float(1.0 / (1.0 + np.exp(-max(min(s, 30.0), -30.0)))) for s in scores]
+    finally:
+        clear_torch_vram(reranker)
+
+    ranked = []
+    for c, sc in zip(candidates, scores):
+        item = dict(c)
+        item["rerank_score"] = round(sc, 4)
+        ranked.append(item)
+    ranked.sort(key=lambda x: x["rerank_score"], reverse=True)
+    return ranked
+
+
+def generate_llm_answer(question: str, sources: list[dict], model_name: str, retries: int = 3) -> str:
+    """로컬 Ollama LLM(qwen3:8b, num_ctx=4096, temp=0.0, think=False)으로 한국어 답변을 생성합니다."""
     context_blocks = []
     for idx, src in enumerate(sources, 1):
         context_blocks.append(
-            f"[근거 {idx}] 문서명: {src['file_name']} | 페이지: p.{src['page_no']} | 섹션: {src['section_title']} | 유사도: {src['similarity_score']}\n"
+            f"[근거 {idx}] 문서명: {src['file_name']} | 페이지: p.{src['page_no']} | "
+            f"1차 유사도: {src['vec_score']} | 2차 리랭커: {src.get('rerank_score')}\n"
             f"{src['content']}"
         )
     context_text = "\n\n---\n\n".join(context_blocks)
 
     system_prompt = (
         "당신은 사내 문서를 기반으로 정확하게 답변하는 AI 어시스턴트입니다. "
-        "반드시 아래 제공된 [참고 근거]에 적힌 사실만을 바탕으로 한국어로 명확하게 답변하세요. "
-        "근거에 없는 내용은 절대 추측하거나 지어내지 마세요. "
-        "답변 내용에는 출처 문서명과 페이지 번호(예: [문서명, p.3])를 함께 표기하세요."
+        "반드시 아래 제공된 [참고 근거]에 적힌 사실과 숫자만을 바탕으로 한국어로 명확하게 답변하세요. "
+        "근거에 없는 내용은 절대 추측하거나 지어내지 말고 "
+        "'제공된 문서에 해당 정보가 없습니다.'라고 답하세요. "
+        "답변 내용에는 출처 문서명과 페이지 번호(예: [문서명, p.1])를 함께 표기하세요."
     )
     user_prompt = f"[참고 근거]\n{context_text}\n\n[질문]\n{question}\n\n[답변]"
 
@@ -445,53 +602,64 @@ def generate_llm_answer(question: str, sources: list[dict], model_name: str) -> 
             ],
             "stream": False,
             "think": False,
-            "keep_alive": "5m",
+            "keep_alive": 0,  # 응답 완료 즉시 Ollama VRAM 반납
             "options": {
-                "temperature": 0.1,
-                "num_ctx": 2048,
+                "temperature": LLM_TEMPERATURE,
+                "num_ctx": LLM_NUM_CTX,
             },
         }
     ).encode("utf-8")
 
-    req = urllib.request.Request(
-        f"{OLLAMA_BASE_URL}/api/chat",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            req = urllib.request.Request(
+                f"{OLLAMA_BASE_URL}/api/chat",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
 
-    raw_answer = (data.get("message", {}).get("content") or "").strip()
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_answer, flags=re.DOTALL).strip()
-    return cleaned or raw_answer or "(모델이 빈 응답을 반환했습니다.)"
+            raw_answer = (data.get("message", {}).get("content") or "").strip()
+            cleaned = re.sub(r"<think>.*?</think>", "", raw_answer, flags=re.DOTALL).strip()
+            return cleaned or raw_answer or "(모델이 빈 응답을 반환했습니다.)"
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")[:300]
+            last_err = RuntimeError(f"Ollama HTTP {e.code}: {body}")
+        except Exception as e:
+            # Windows Ollama 간헐적 WinError 10054 연결 끊김 자동 재시도
+            last_err = e
+        if attempt < retries:
+            print(f"[Ollama 재시도 {attempt}/{retries}] {type(last_err).__name__}: {last_err}")
+            time.sleep(2.0)
+    raise last_err
 
 
 def release_ollama_vram(model_name: Optional[str] = None):
-    """8GB VRAM 보호를 위해 작업 종료 시 모델 VRAM을 즉시 반납합니다."""
-    targets = [model_name] if model_name else [EMBEDDING_MODEL, LLM_MODEL]
-    for m in targets:
-        if not m:
-            continue
-        for endpoint in ("/api/embeddings", "/api/generate"):
-            try:
-                payload = json.dumps({"model": m, "prompt": "", "keep_alive": 0}).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{OLLAMA_BASE_URL}{endpoint}",
-                    data=payload,
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
-                break
-            except Exception:
-                continue
+    """8GB VRAM 보호를 위해 작업 종료 시 Ollama 모델 VRAM을 반납합니다."""
+    target = model_name or LLM_MODEL
+    if not target:
+        return
+    try:
+        payload = json.dumps({"model": target, "prompt": "", "keep_alive": 0}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{OLLAMA_BASE_URL}/api/generate",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception:
+        pass
 
 
 def run_analysis_pipeline(
     job_id: int,
     document_id: int,
+    file_name: str,
     pdf_path: str,
     is_temp_file: bool,
     chunk_strategy: str,
@@ -540,7 +708,11 @@ def run_analysis_pipeline(
                 chunk_strategy=chunk_strategy,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
+                file_name=file_name,
             )
+
+            # Docling VRAM 반납 후 KURE-v1 임베딩 실행
+            release_docling_converter()
 
             with conn.cursor() as cur:
                 cur.execute(
@@ -549,7 +721,7 @@ def run_analysis_pipeline(
                 )
             conn.commit()
 
-            embeddings = [get_embedding(ch["content"]) for ch in chunks]
+            embeddings = encode_texts_kure([ch["content"] for ch in chunks])
 
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute(
@@ -640,7 +812,8 @@ def run_analysis_pipeline(
     finally:
         if conn is not None:
             conn.close()
-        release_ollama_vram(EMBEDDING_MODEL)
+        release_docling_converter()
+        clear_torch_vram()
         if is_temp_file and pdf_path and os.path.exists(pdf_path):
             try:
                 os.remove(pdf_path)
@@ -676,7 +849,12 @@ def health_check():
         "status": overall,
         "parser_type": PARSER_TYPE,
         "embedding_model": EMBEDDING_MODEL,
+        "reranker_model": RERANKER_MODEL,
         "llm_model": LLM_MODEL,
+        "thresholds": {
+            "stage1_vec": STAGE1_VEC_THRESHOLD,
+            "stage2_rerank": STAGE2_RERANK_THRESHOLD,
+        },
         "services": {
             "fastapi": "ok",
             "ollama": ollama_status,
@@ -821,19 +999,20 @@ def list_documents():
                        d.file_hash, d.doc_status, u.user_name AS uploader_name, d.uploaded_at,
                        lr.result_id AS latest_result_id,
                        lr.result_version AS latest_result_version,
-                       lr.chunk_count AS latest_chunk_count
+                       lr.chunk_count AS latest_chunk_count,
+                       lr.embedding_model AS latest_embedding_model
                 FROM documents d
                 JOIN users u ON d.uploaded_by = u.user_id
                 LEFT JOIN LATERAL (
-                    SELECT result_id, result_version, chunk_count
+                    SELECT result_id, result_version, chunk_count, embedding_model
                     FROM analysis_results
                     WHERE document_id = d.document_id AND parser_type = %s
-                    ORDER BY result_version DESC
+                    ORDER BY (embedding_model = %s) DESC, result_version DESC
                     LIMIT 1
                 ) lr ON TRUE
                 ORDER BY d.uploaded_at DESC;
                 """,
-                (PARSER_TYPE,),
+                (PARSER_TYPE, EMBEDDING_MODEL),
             )
             rows = [dict(r) for r in cur.fetchall()]
             return {"total": len(rows), "documents": rows}
@@ -937,6 +1116,7 @@ async def create_analysis_job(
             run_analysis_pipeline,
             job["job_id"],
             document_id,
+            doc_row["file_name"],
             temp_pdf_path,
             is_temp,
             chunk_strategy,
@@ -1166,7 +1346,7 @@ def export_result(
 
 
 # ============================================================
-# 5. RAG 질의응답 및 이력 조회 API (POST /api/v1/rag/ask, GET /queries)
+# 5. RAG 질의응답 API (KURE-v1 0.55 → bge-reranker 0.30 → qwen3:8b)
 # ============================================================
 @app.post("/api/v1/rag/ask", tags=["RAG 질의응답"])
 def ask_rag(req: RagAskRequest):
@@ -1175,24 +1355,37 @@ def ask_rag(req: RagAskRequest):
         raise HTTPException(status_code=400, detail="질문을 입력해 주세요.")
 
     active_llm = (req.llm_model or LLM_MODEL).strip()
+    actual_fetch_k = max(req.fetch_k, req.top_k, DEFAULT_FETCH_K)
     t0 = time.perf_counter()
 
     with GPU_LOCK:
         try:
-            # 1) 질문 임베딩 생성 (bge-m3 1024차원, 완료 즉시 VRAM 반납)
-            q_emb = get_embedding(question)
+            # 1) 질문 임베딩 생성 (KURE-v1 FP16 · 완료 즉시 VRAM 반납)
+            q_emb = encode_texts_kure([question])[0]
 
-            # 2) 검색 대상 버전 결정 (result_id 지정 vs 전체 참고 문서 최신 버전 자동 선택)
+            # 2) 검색 대상 버전 결정 (KURE-v1 벡터 공간 일관성 보장)
             with get_db_conn(with_vector=True) as conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
                     if req.result_id is not None:
                         cur.execute(
-                            "SELECT result_id, document_id FROM analysis_results WHERE result_id = %s;",
+                            """
+                            SELECT result_id, document_id, embedding_model
+                            FROM analysis_results
+                            WHERE result_id = %s;
+                            """,
                             (req.result_id,),
                         )
                         target_row = cur.fetchone()
                         if not target_row:
                             raise HTTPException(status_code=404, detail=f"result_id={req.result_id} 결과를 찾을 수 없습니다.")
+                        if target_row["embedding_model"] != EMBEDDING_MODEL:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=(
+                                    f"선택한 result_id={req.result_id}는 '{target_row['embedding_model']}'로 적재되어 "
+                                    f"현재 검색 모델('{EMBEDDING_MODEL}')과 좌표계가 다릅니다."
+                                ),
+                            )
                         target_result_ids = [req.result_id]
                         searched_doc_count = 1
                     else:
@@ -1200,21 +1393,24 @@ def ask_rag(req: RagAskRequest):
                             """
                             SELECT DISTINCT ON (r.document_id) r.result_id, r.document_id
                             FROM analysis_results r
-                            WHERE r.parser_type = %s
+                            WHERE r.parser_type = %s AND r.embedding_model = %s
                             ORDER BY r.document_id, r.result_version DESC;
                             """,
-                            (PARSER_TYPE,),
+                            (PARSER_TYPE, EMBEDDING_MODEL),
                         )
                         latest_rows = cur.fetchall()
                         if not latest_rows:
                             raise HTTPException(
                                 status_code=400,
-                                detail="검색 가능한 전처리 완료 문서가 없습니다. 먼저 문서를 등록하고 분석해 주세요.",
+                                detail=(
+                                    f"'{EMBEDDING_MODEL}' 기준으로 적재된 분석 결과가 없습니다. "
+                                    "먼저 문서를 적재하거나 분석해 주세요."
+                                ),
                             )
                         target_result_ids = [r["result_id"] for r in latest_rows]
                         searched_doc_count = len(latest_rows)
 
-                    # 3) pgvector 코사인 유사도 Top-K 검색
+                    # 3) pgvector 코사인 유사도 1차 후보 검색 (fetch_k=10)
                     cur.execute(
                         """
                         SELECT c.chunk_id, c.result_id, r.document_id, d.file_name,
@@ -1229,29 +1425,49 @@ def ask_rag(req: RagAskRequest):
                         ORDER BY c.embedding <=> %s ASC
                         LIMIT %s;
                         """,
-                        (q_emb, target_result_ids, q_emb, req.top_k),
+                        (q_emb, target_result_ids, q_emb, actual_fetch_k),
                     )
                     rows = cur.fetchall()
 
-            sources = []
+            candidates = []
             for r in rows:
                 item = dict(r)
-                item["similarity_score"] = float(item["similarity_score"])
-                sources.append(item)
+                score_val = float(item["similarity_score"])
+                item["similarity_score"] = score_val
+                item["vec_score"] = score_val
+                item["rerank_score"] = None
+                candidates.append(item)
 
-            max_sim = sources[0]["similarity_score"] if sources else 0.0
+            max_vec_sim = candidates[0]["vec_score"] if candidates else 0.0
+            max_rerank_score = None
+            blocked_stage = None
 
-            # 4) 임계값(0.35) 미만 할루시네이션 차단 vs 로컬 LLM(qwen3.5:4b) 답변 생성
-            if not sources or max_sim < SIMILARITY_THRESHOLD:
+            # 4) 1차 입구 차단 (0.55 미만) -> 2차 리랭커 (0.30 미만) -> LLM 답변 생성
+            if not candidates or max_vec_sim < STAGE1_VEC_THRESHOLD:
                 is_grounded = False
+                blocked_stage = "STAGE1_VECTOR"
+                sources = candidates[: req.top_k]
                 answer = (
                     "업로드된 참고 문서에서 해당 질문과 충분히 일치하는 근거를 찾지 못했습니다 "
-                    f"(최고 유사도: {max_sim:.2f} / 기준치: {SIMILARITY_THRESHOLD}). "
+                    f"(1차 벡터 유사도: {max_vec_sim:.4f} / 기준치: {STAGE1_VEC_THRESHOLD}). "
                     "질문을 구체화하거나 관련 문서를 추가로 등록해 주세요."
                 )
             else:
-                is_grounded = True
-                answer = generate_llm_answer(question, sources, active_llm)
+                ranked = rerank_candidates_bge(question, candidates)
+                max_rerank_score = ranked[0]["rerank_score"] if ranked else 0.0
+                sources = ranked[: req.top_k]
+
+                if not ranked or max_rerank_score < STAGE2_RERANK_THRESHOLD:
+                    is_grounded = False
+                    blocked_stage = "STAGE2_RERANK"
+                    answer = (
+                        "키워드가 일부 겹치는 문서는 있으나 질문에 정확히 부합하는 근거가 부족합니다 "
+                        f"(1차 유사도: {max_vec_sim:.4f} / 2차 리랭커: {max_rerank_score:.4f} / "
+                        f"기준치: {STAGE2_RERANK_THRESHOLD}). 질문을 더 구체화해 주세요."
+                    )
+                else:
+                    is_grounded = True
+                    answer = generate_llm_answer(question, sources, active_llm)
 
             latency_ms = int((time.perf_counter() - t0) * 1000)
 
@@ -1264,10 +1480,16 @@ def ask_rag(req: RagAskRequest):
                     "page_no": s["page_no"],
                     "section_title": s["section_title"],
                     "similarity_score": s["similarity_score"],
+                    "vec_score": s["vec_score"],
+                    "rerank_score": s["rerank_score"],
                 }
                 for s in sources
             ]
-            log_result_id = req.result_id if req.result_id is not None else (target_result_ids[0] if target_result_ids else None)
+            log_result_id = (
+                req.result_id
+                if req.result_id is not None
+                else (target_result_ids[0] if target_result_ids else None)
+            )
 
             with get_db_conn() as conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -1335,9 +1557,17 @@ def ask_rag(req: RagAskRequest):
                 "question": question,
                 "answer": answer,
                 "is_grounded": is_grounded,
-                "max_similarity": max_sim,
+                "blocked_stage": blocked_stage,
+                "max_similarity": max_vec_sim,
+                "max_rerank_score": max_rerank_score,
+                "thresholds": {
+                    "stage1_vec": STAGE1_VEC_THRESHOLD,
+                    "stage2_rerank": STAGE2_RERANK_THRESHOLD,
+                },
                 "searched_doc_count": searched_doc_count,
                 "target_result_ids": target_result_ids,
+                "embedding_model": EMBEDDING_MODEL,
+                "reranker_model": RERANKER_MODEL,
                 "llm_model": active_llm,
                 "latency_ms": latency_ms,
                 "sources": sources,
@@ -1345,7 +1575,7 @@ def ask_rag(req: RagAskRequest):
             }
         except HTTPException:
             raise
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"노트북 2번 Ollama 서버 연결에 실패했습니다: {e}",
@@ -1356,8 +1586,8 @@ def ask_rag(req: RagAskRequest):
                 detail=f"RAG 질의응답 처리 중 오류 발생: {e}",
             )
         finally:
-            release_ollama_vram(EMBEDDING_MODEL)
             release_ollama_vram(active_llm)
+            clear_torch_vram()
 
 
 @app.get("/api/v1/rag/queries", tags=["RAG 질의응답"])
