@@ -1,0 +1,13 @@
+# Streamlit 설정 (frontend_ui 폴더에서 `streamlit run app.py` 로 실행해야 적용됩니다)
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#2563EB"
+backgroundColor = "#F4F6FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"
+font = "sans serif"
+
+[server]
+headless = true
